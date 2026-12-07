@@ -4,12 +4,16 @@
 // show a notification in the app, download ONLY after the user clicks "Update", install ONLY after
 // the user clicks "Restart and install". Never downloads or restarts on its own, so recording or
 // processing is never interrupted.
-const { app, BrowserWindow, protocol, ipcMain, shell, session, Menu, dialog } = require('electron');
+const { app, BrowserWindow, protocol, ipcMain, shell, session, Menu, dialog, systemPreferences } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { resolveAppUrl, mimeFor } = require('./paths');
 
 const ORIGIN = 'app://studio';
+const RELEASES_URL = 'https://github.com/inkbeatstudio/inkbeat-dub-studio/releases/latest';
+// macOS installs updates only for code-signed apps (Apple Developer ID is a paid service, not set up),
+// so on macOS "Update" opens the download page instead of installing in place.
+const MANUAL_UPDATE = process.platform === 'darwin';
 const WEB_ROOT = app.isPackaged ? path.join(process.resourcesPath, 'web') : path.join(__dirname, '..', 'dist');
 
 // A stable, privileged origin: IndexedDB projects survive app updates (same origin every version).
@@ -44,9 +48,11 @@ async function check() {
 
 ipcMain.handle('inkbeat:update-check', () => check());
 ipcMain.handle('inkbeat:update-download', async () => {
+  if (MANUAL_UPDATE) { shell.openExternal(RELEASES_URL); return; }
   if (!updater || updateState !== 'available') return;
   updateState = 'downloading';
-  try { await updater.downloadUpdate(); } catch (e) { updateState = 'available'; send({ type: 'error', message: String(e.message || e) }); }
+  try { await updater.downloadUpdate(); }
+  catch (e) { updateState = 'available'; send({ type: 'error', message: String(e.message || e), fallbackUrl: RELEASES_URL }); }
 });
 ipcMain.handle('inkbeat:update-install', () => {
   if (!updater || updateState !== 'ready') return;
@@ -58,7 +64,7 @@ function createWindow() {
     width: 1440, height: 900, minWidth: 900, minHeight: 600, backgroundColor: '#101114', show: false,
     title: 'INKBEAT DUB STUDIO', icon: path.join(__dirname, 'build', 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false,
-      additionalArguments: ['--inkbeat-version=' + app.getVersion()] },
+      additionalArguments: ['--inkbeat-version=' + app.getVersion(), '--inkbeat-manual-update=' + (MANUAL_UPDATE ? '1' : '0')] },
   });
   win.once('ready-to-show', () => win.show());
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
@@ -87,10 +93,16 @@ app.whenReady().then(() => {
   const ses = session.defaultSession;
   ses.setPermissionRequestHandler((wc, perm, cb, details) => cb((perm === 'media' || perm === 'clipboard-sanitized-write' || perm === 'fullscreen') && String(details.requestingUrl || '').startsWith(ORIGIN)));
   ses.setPermissionCheckHandler((wc, perm, origin) => (perm === 'media' || perm === 'clipboard-sanitized-write') && String(origin).startsWith(ORIGIN));
-  Menu.setApplicationMenu(null);
+  if (process.platform === 'darwin') {
+    // macOS asks the user for microphone access once; without it recording gets silence.
+    systemPreferences.askForMediaAccess('microphone').catch(() => {});
+    // Keep standard Edit shortcuts (copy/paste) and Quit on macOS.
+    Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]));
+  } else Menu.setApplicationMenu(null);
   setupUpdater();
   createWindow();
   setInterval(check, 30 * 60 * 1000);
 });
 
 app.on('window-all-closed', () => app.quit());
+app.on('activate', () => { if (app.isReady() && BrowserWindow.getAllWindows().length === 0) createWindow(); });

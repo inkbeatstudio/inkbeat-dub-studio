@@ -12,11 +12,13 @@ export const REPO = 'inkbeatstudio/inkbeat-dub-studio';
 
 export type Platform = 'desktop' | 'android' | 'web';
 export type UpdateState = 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'none' | 'error';
-export interface UpdateStatus { platform: Platform; current: string; latest?: string; notes?: string; url?: string; apkUrl?: string; state: UpdateState; progress?: number; error?: string; dismissed?: boolean }
+export interface UpdateStatus { manual?: boolean; platform: Platform; current: string; latest?: string; notes?: string; url?: string; apkUrl?: string; state: UpdateState; progress?: number; error?: string; dismissed?: boolean }
 
 export interface DesktopBridge {
   version: string;
-  onUpdate(cb: (e: { type: string; version?: string; notes?: string; percent?: number; message?: string }) => void): void;
+  /** macOS (unsigned app): "Update" opens the download page instead of installing in place. */
+  manualUpdate?: boolean;
+  onUpdate(cb: (e: { type: string; version?: string; notes?: string; percent?: number; message?: string; fallbackUrl?: string }) => void): void;
   check(): Promise<void>; download(): Promise<void>; install(): Promise<void>;
 }
 declare global { interface Window { inkbeatDesktop?: DesktopBridge; Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string } } }
@@ -74,7 +76,7 @@ async function checkGithub(manifestUrl?: string) {
 
 export function initUpdates() {
   const platform = detectPlatform();
-  set({ platform, current: platform === 'desktop' ? window.inkbeatDesktop!.version : APP_VERSION });
+  set({ platform, current: platform === 'desktop' ? window.inkbeatDesktop!.version : APP_VERSION, manual: platform !== 'desktop' || !!window.inkbeatDesktop?.manualUpdate });
   const params = new URLSearchParams(location.search);
   const testManifest = params.get('updateManifest') ?? undefined;   // E2E/test hook only
   if (platform === 'desktop') {
@@ -85,7 +87,11 @@ export function initUpdates() {
       else if (e.type === 'none') set({ state: 'none' });
       else if (e.type === 'progress') set({ state: 'downloading', progress: e.percent });
       else if (e.type === 'downloaded') set({ state: 'ready', progress: 100 });
-      else if (e.type === 'error') set({ state: 'error', error: e.message });
+      else if (e.type === 'error') {
+        // A failed download after the user clicked: keep the banner and offer the download page instead.
+        if (e.fallbackUrl) set({ state: 'available', manual: true, url: e.fallbackUrl, error: e.message });
+        else if (status.state !== 'available') set({ state: 'error', error: e.message });
+      }
     });
     b.check().catch(() => {});
     setInterval(() => { if (status.state === 'none' || status.state === 'error') b.check().catch(() => {}); }, 30 * 60 * 1000);
@@ -101,6 +107,10 @@ export function dismissUpdate() { set({ dismissed: true }); }
 export async function startUpdate(save: () => Promise<void>): Promise<string | null> {
   const busy = busyReason();
   if (busy) return busy;
+  if (status.platform === 'desktop' && status.manual) {
+    if (status.url) window.open(status.url, '_blank'); else await window.inkbeatDesktop!.download();
+    return null;
+  }
   if (status.platform === 'desktop') {
     await save();
     runtime.stop();
