@@ -1,0 +1,119 @@
+// Optional ML: model registry, consent, worker client and project actions
+// (transcribe cues, translate cues, re-detect voices with embeddings).
+// Model sizes are approximate and must be confirmed on first download; model
+// availability on the hub and licenses are listed as "to verify" until checked.
+import { store, runtime, edit, toast, getKv, setKv } from './store';
+import { byId, Project } from '../core/model';
+import { mixToMono } from '../core/vad';
+import { resampleTo } from '../core/resample';
+import { applyTexts, clusterEmbeddings, cleanTranscript } from '../core/mlcore';
+import * as E from '../core/edit';
+import type { Tier } from './device';
+
+export type MlTask = 'asr' | 'translate' | 'speaker';
+export interface ModelEntry { id: string; task: MlTask; hf: string; approxMb: number; tiers: Tier[]; license: string; note: string; dtype: string }
+
+export const MODEL_REGISTRY: ModelEntry[] = [
+  { id: 'whisper-tiny', task: 'asr', hf: 'onnx-community/whisper-tiny', approxMb: 45, tiers: ['lite', 'standard', 'pro'], license: 'MIT (Whisper weights) — to verify', note: 'Fastest, lowest accuracy; multilingual', dtype: 'q8' },
+  { id: 'whisper-base', task: 'asr', hf: 'onnx-community/whisper-base', approxMb: 80, tiers: ['standard', 'pro'], license: 'MIT (Whisper weights) — to verify', note: 'Balanced', dtype: 'q8' },
+  { id: 'whisper-small', task: 'asr', hf: 'onnx-community/whisper-small', approxMb: 250, tiers: ['pro'], license: 'MIT (Whisper weights) — to verify', note: 'Best quality here; slow on weak devices', dtype: 'q8' },
+  { id: 'opus-mt-en-uk', task: 'translate', hf: 'Xenova/opus-mt-en-uk', approxMb: 110, tiers: ['standard', 'pro'], license: 'CC-BY-4.0 (OPUS-MT) — to verify', note: 'English → Ukrainian (model id to verify on the hub)', dtype: 'q8' },
+  { id: 'wavlm-sv', task: 'speaker', hf: 'Xenova/wavlm-base-plus-sv', approxMb: 100, tiers: ['pro'], license: 'MIT (WavLM) — to verify', note: 'Speaker embeddings (x-vector) for voice grouping', dtype: 'q8' },
+];
+
+let worker: Worker | null = null;
+const listeners = new Set<(m: any) => void>();
+function getWorker(): Worker {
+  if (!worker) {
+    worker = new Worker('ml-worker.js', { type: 'module' });
+    worker.onmessage = ev => { for (const l of listeners) l(ev.data); };
+  }
+  return worker;
+}
+
+export async function consentedModels(): Promise<string[]> { return (await getKv<string[]>('ml.consent')) ?? []; }
+export async function setConsent(id: string, on: boolean) {
+  const c = new Set(await consentedModels()); on ? c.add(id) : c.delete(id); await setKv('ml.consent', [...c]);
+}
+export const preferredDevice = async (): Promise<'webgpu' | 'wasm'> => {
+  try { const g = (navigator as any).gpu; return g && (await g.requestAdapter()) ? 'webgpu' : 'wasm'; } catch { return 'wasm'; }
+};
+
+function call(msg: any, transfer: Transferable[] = [], onProgress?: (stage: string, f: number) => void): Promise<any> {
+  const w = getWorker();
+  return new Promise((resolve, reject) => {
+    const l = (m: any) => {
+      if (m.type === 'progress') onProgress?.(m.stage, m.f);
+      else if (m.type === 'download') onProgress?.(`Downloading ${m.file ?? ''}`, m.total ? m.loaded / m.total : 0);
+      else if (m.type === 'result' || m.type === 'loaded') { listeners.delete(l); resolve(m); }
+      else if (m.type === 'error') { listeners.delete(l); reject(new Error(m.message)); }
+    };
+    listeners.add(l);
+    w.postMessage(msg, transfer);
+  });
+}
+export function cancelMl() { worker?.postMessage({ type: 'cancel' }); }
+
+async function ensure(entry: ModelEntry) {
+  if (!(await consentedModels()).includes(entry.id)) throw new Error(`Model ${entry.id} not downloaded — enable it in Models (≈${entry.approxMb} MB download)`);
+}
+
+export async function downloadModel(entry: ModelEntry, onProgress?: (stage: string, f: number) => void) {
+  await setConsent(entry.id, true);
+  try { await call({ type: 'load', task: entry.task, model: entry.hf, device: await preferredDevice(), dtype: entry.dtype }, [], onProgress); }
+  catch (e) { await setConsent(entry.id, false); throw e; }
+}
+export async function deleteModel(entry: ModelEntry) {
+  await setConsent(entry.id, false);
+  try { for (const name of await caches.keys()) { const c = await caches.open(name); for (const req of await c.keys()) if (req.url.includes(entry.hf)) await c.delete(req); } } catch { /* no cache api */ }
+}
+
+function cueAudio(p: Project, cueId: string): Float32Array | null {
+  const cue = byId(p.cues, cueId); if (!cue) return null;
+  const oc = p.clips.find(c => byId(p.tracks, c.trackId)?.kind === 'original' && c.start < cue.end && c.start + c.length > cue.start);
+  const pcm = oc && runtime.pcm.get(oc.mediaId); if (!oc || !pcm) return null;
+  const a = Math.max(cue.start, oc.start), b = Math.min(cue.end, oc.start + oc.length);
+  return resampleTo(mixToMono(pcm).slice(oc.srcOffset + a - oc.start, oc.srcOffset + b - oc.start), p.sampleRate, 16000);
+}
+
+export async function transcribeCues(entry: ModelEntry, language: string, onProgress?: (s: string, f: number) => void): Promise<number> {
+  await ensure(entry);
+  const p = store.state.project!; const items: { id: string; pcm: Float32Array }[] = [];
+  for (const c of p.cues) if (!c.original.trim()) { const a = cueAudio(p, c.id); if (a && a.length > 1600) items.push({ id: c.id, pcm: a }); }
+  if (!items.length) { toast('No cues without original text (with Original audio) to transcribe', 'info'); return 0; }
+  const r = await call({ type: 'asr', model: entry.hf, device: await preferredDevice(), dtype: entry.dtype, language, items }, items.map(i => i.pcm.buffer), onProgress);
+  let n = 0;
+  edit('ASR: transcribe cues', d => { n = applyTexts(d, r.items.map((x: any) => ({ cueId: x.id, text: cleanTranscript(x.text) })), 'original', `ASR (${entry.id}) — review`); });
+  return n;
+}
+
+export async function translateCues(entry: ModelEntry, onProgress?: (s: string, f: number) => void): Promise<number> {
+  await ensure(entry);
+  const p = store.state.project!;
+  const items = p.cues.filter(c => c.original.trim() && !c.translation.trim()).map(c => ({ id: c.id, text: c.original }));
+  if (!items.length) { toast('Nothing to translate (all cues translated or no original text)', 'info'); return 0; }
+  const r = await call({ type: 'translate', model: entry.hf, device: await preferredDevice(), dtype: entry.dtype, items }, [], onProgress);
+  let n = 0;
+  edit('MT: translate cues', d => { n = applyTexts(d, r.items.map((x: any) => ({ cueId: x.id, text: x.text })), 'translation', `MT (${entry.id}) — adapt & approve`); });
+  return n;
+}
+
+export async function regroupVoices(entry: ModelEntry, k = 0, onProgress?: (s: string, f: number) => void): Promise<{ k: number; silhouette: number }> {
+  await ensure(entry);
+  const p = store.state.project!;
+  const items: { id: string; pcm: Float32Array }[] = [];
+  for (const c of p.cues) { const a = cueAudio(p, c.id); if (a && a.length > 8000) items.push({ id: c.id, pcm: a.slice(0, 16000 * 6) }); }
+  if (items.length < 2) throw new Error('Need at least two cues with Original audio');
+  const r = await call({ type: 'speaker', model: entry.hf, device: await preferredDevice(), dtype: entry.dtype, items }, items.map(i => i.pcm.buffer), onProgress);
+  const cl = clusterEmbeddings(r.items.map((x: any) => x.vec), k);
+  edit('ML: regroup voices', d => {
+    const ids: string[] = [];
+    for (let s = 0; s < cl.k; s++) { const name = `Voice ${s + 1}`; ids.push((d.characters.find(c => c.name === name) ?? E.addCharacter(d, name, { notes: 'Speaker-embedding cluster — rename or merge' })).id); }
+    r.items.forEach((x: any, i: number) => {
+      const cue = byId(d.cues, x.id); if (!cue) return;
+      const cur = byId(d.characters, cue.characterId);
+      if (!cur || /^(Speaker|Voice) \d+$/.test(cur.name)) { cue.characterId = ids[cl.labels[i]]; E.ensureCharacterTrack(d, cue.characterId); }
+    });
+  });
+  return { k: cl.k, silhouette: cl.silhouette };
+}

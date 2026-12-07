@@ -3,13 +3,19 @@
 // project (origin 'vad', notes, "Speaker N" characters) and fully editable.
 import { store, runtime, edit, getVideoUrl, saveNow, getDb, computePeaks, toast } from './store';
 import { byId, Project, uid, MediaAsset, ID, ProjectSettings } from '../core/model';
-import { detectSpeech, mixToMono, firstOnset, VadRegion } from '../core/vad';
-import { voiceFeatures, clusterSpeakers, alignCuesToSpeech, detectSceneCuts } from '../core/autoanalysis';
+import { mixToMono, firstOnset, VadRegion } from '../core/vad';
+import { alignCuesToSpeech, detectSceneCuts } from '../core/autoanalysis';
 import { encodeWav } from '../core/wav';
 import { msToSamples } from '../core/time';
 import * as E from '../core/edit';
 import type { Analysis } from '../engine/wasm';
 import { originalReference } from './process';
+import { startAnalysis, AnalysisJob } from './analysisClient';
+import { DEFAULT_POLICY, ProcessingPolicy } from './device';
+
+export let currentJob: AnalysisJob | null = null;
+export let policy: ProcessingPolicy = { ...DEFAULT_POLICY };
+export function setPolicy(p: ProcessingPolicy) { policy = p; }
 
 export interface AutoPrepOptions { cues: boolean; align: boolean; speakers: 'auto' | 'off' | number; scenes: boolean }
 export const DEFAULT_AUTOPREP: AutoPrepOptions = { cues: true, align: true, speakers: 'auto', scenes: true };
@@ -21,7 +27,7 @@ export const autoProcessSettings = (s: ProjectSettings): AutoProcessSettings => 
 export interface AutoPrepReport {
   ms: number; speechRegions: VadRegion[]; cuesCreated: number; cuesAligned: number;
   speakers: { k: number; silhouette: number; assigned: number }; sceneCuts: number[];
-  original?: Analysis; log: string[]; regionSpeaker: number[];
+  original?: Analysis; log: string[]; regionSpeaker: number[]; engine?: 'silero' | 'energy';
 }
 
 function originalPcm(p: Project): { mono: Float32Array; offset: number } | null {
@@ -31,12 +37,6 @@ function originalPcm(p: Project): { mono: Float32Array; offset: number } | null 
   return { mono: mixToMono(pcm).subarray(orig.srcOffset, orig.srcOffset + orig.length), offset: orig.start };
 }
 
-/** Decimate 48k -> 16k with a 3-tap box prefilter (sufficient for pitch analysis). */
-function to16k(x: Float32Array): Float32Array {
-  const n = Math.floor(x.length / 3), y = new Float32Array(n);
-  for (let i = 0; i < n; i++) y[i] = (x[3 * i] + x[3 * i + 1] + x[3 * i + 2]) / 3;
-  return y;
-}
 
 /** Sample the reference video and return scene-cut times (seconds). */
 export async function scanSceneCuts(url: string, duration: number, onProgress?: (f: number) => void): Promise<number[]> {
@@ -68,19 +68,20 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
   const rep: AutoPrepReport = { ms: 0, speechRegions: [], cuesCreated: 0, cuesAligned: 0, speakers: { k: 0, silhouette: 0, assigned: 0 }, sceneCuts: [], log: [], regionSpeaker: [] };
   const r = p.sampleRate;
   const orig = originalPcm(p);
-  let regionFeats: ReturnType<typeof voiceFeatures>[] = [];
+  let cluster: { k: number; silhouette: number; labels: number[] } | null = null;
   if (orig) {
     onProgress?.('Analysing original audio');
     rep.original = w.analyze([orig.mono], r);
-    rep.speechRegions = detectSpeech(orig.mono, r).map(x => ({ ...x, start: x.start + orig.offset, end: x.end + orig.offset }));
-    rep.log.push(`${rep.speechRegions.length} speech regions (energy VAD)`);
-    if (opts.speakers !== 'off') {
-      onProgress?.('Estimating voices');
-      regionFeats = rep.speechRegions.map(reg => {
-        const a = reg.start - orig.offset, b = reg.end - orig.offset, mid = (a + b) / 2, half = Math.min((b - a) / 2, 0.75 * r);
-        return voiceFeatures(to16k(orig.mono.subarray(Math.max(0, Math.round(mid - half)), Math.round(mid + half))), 16000);
-      });
-    }
+    // Speech + voices run in a background worker (Silero VAD v5 via onnxruntime-web, single thread).
+    currentJob = startAnalysis(orig.mono, r, { engine: policy.engine, speakers: opts.speakers }, (stage, f) => onProgress?.(`${stage} ${Math.round(f * 100)}%`));
+    try {
+      const res = await currentJob.promise;
+      rep.speechRegions = res.regions.map(x => ({ ...x, start: x.start + orig.offset, end: x.end + orig.offset }));
+      rep.log.push(`${rep.speechRegions.length} speech regions (${res.engine === 'silero' ? 'Silero VAD v5' : 'energy VAD'}, ${(res.ms / 1000).toFixed(1)} s in background)`);
+      if (res.engineNote) rep.log.push(res.engineNote);
+      rep.engine = res.engine;
+      if (opts.speakers !== 'off') cluster = { k: res.k, silhouette: res.silhouette, labels: res.labels };
+    } finally { currentJob = null; }
   } else rep.log.push('No Original track audio — speech/voice analysis skipped');
 
   let sceneTimes: number[] = [];
@@ -93,7 +94,6 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
   }
   rep.sceneCuts = sceneTimes;
 
-  const cluster = regionFeats.length ? clusterSpeakers(regionFeats, typeof opts.speakers === 'number' ? opts.speakers : 0) : null;
   rep.regionSpeaker = cluster?.labels ?? [];
   if (cluster) rep.speakers = { k: cluster.k, silhouette: cluster.silhouette, assigned: 0 };
 
@@ -126,7 +126,7 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
       d.markers = d.markers.filter(m => !m.name.startsWith('Scene '));
       sceneTimes.forEach((t, i) => E.addMarker(d, Math.round(t * r) + (d.video?.offset ?? 0), `Scene ${i + 2}`));
     }
-    d.analysis = { at: new Date().toISOString(), speechRegions: regions.map(x => [x.start, x.end]), regionSpeaker: rep.regionSpeaker, sceneCuts: sceneTimes, original: rep.original ? { lufs: rep.original.integratedLufs, tp: rep.original.truePeakDb, noise: rep.original.noiseFloorDb, lra: rep.original.lra } : undefined, speakers: rep.speakers };
+    d.analysis = { engine: rep.engine, at: new Date().toISOString(), speechRegions: regions.map(x => [x.start, x.end]), regionSpeaker: rep.regionSpeaker, sceneCuts: sceneTimes, original: rep.original ? { lufs: rep.original.integratedLufs, tp: rep.original.truePeakDb, noise: rep.original.noiseFloorDb, lra: rep.original.lra } : undefined, speakers: rep.speakers };
   });
   await saveNow();
   rep.ms = performance.now() - t0;

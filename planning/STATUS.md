@@ -68,6 +68,15 @@ Flutter SDK недоступний у середовищі розробки (sto
 | Вкладка «Аналіз»: огляд (мовлення за голосами, репліки, сцени), звіт, налаштування автообробки, перевірка довжини перекладу | Implemented | docs/previews/00_analysis_autoprep.png |
 | Ліміт ліпсинку для кожної репліки (символи/с, паритет складів) у «Сценарії» | Implemented+Tested | autoanalysis.test.ts |
 
+## Сесія 3b — легкий ML і контроль навантаження
+| Функція | Статус | Доказ |
+|---|---|---|
+| Silero VAD v5 (вбудована модель 2.3 МБ, onnxruntime-web, 1 потік CPU) у фоновому воркері | Implemented+Tested | silero.test.ts: 4/4 фрази eSpeak, акорд відкинуто; E2E: демо — 4 ділянки, Silero |
+| Фоновий аналіз: пауза / продовження / скасування, кешування результатів у проєкті | Implemented (E2E — запуск і результат) | analysis.worker.ts |
+| Рівні пристроїв (lite/standard/pro) і політика навантаження (рушій, лише під час заряджання) | Implemented+Tested | device.test.ts; E2E Models |
+| Менеджер моделей зі згодою; ASR (Whisper tiny/base/small), переклад (OPUS-MT en→uk), ембедінги голосу (WavLM) через transformers.js | **Implemented, NOT verified with real weights** (Hugging Face недоступний із середовища) | mlcore.test.ts (логіка з заглушками); E2E: без моделі — чесна відмова |
+| Демо: синтетичне мовлення eSpeak (2 голоси) + музичний акорд, SRT з реальних тривалостей | Implemented | scripts/make_fixtures.sh |
+
 ## Що залишилось і чому (стан «завершення» в межах цього середовища)
 - **Blocked середовищем:** Flutter/Android/iOS-збірки, нативний аудіо I/O (Oboe/AAudio/Core Audio), ML-моделі (ASR/MT/сепарація/TTS) — хости SDK і моделей повертають 403. Перевірка BAT/PS1 на Windows і фізичні тести телефона — немає обладнання.
 - **Not started (реалізовні тут у наступних сесіях):** формант-шифт, sidechain-компресія, stream-copy відео (без перекодування), PTS-демукс для VFR, режими write/touch/latch автоматизації, синхронізація команди/ролі.

@@ -83,7 +83,7 @@ export interface Project {
   buses: AuxBus[];
   macros?: import('./macros').Macro[];
   glossary?: import('./library').GlossaryTerm[];
-  analysis?: { at: string; speechRegions: [number, number][]; regionSpeaker: number[]; sceneCuts: number[]; original?: { lufs: number; tp: number; noise: number; lra: number }; speakers: { k: number; silhouette: number; assigned: number } };
+  analysis?: { engine?: 'silero' | 'energy'; at: string; speechRegions: [number, number][]; regionSpeaker: number[]; sceneCuts: number[]; original?: { lufs: number; tp: number; noise: number; lra: number }; speakers: { k: number; silhouette: number; assigned: number } };
   settings: ProjectSettings;
 }
 

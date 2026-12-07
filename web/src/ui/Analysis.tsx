@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useStore, edit, store, seek, toast } from '../app/store';
-import { autoPrepare, AutoPrepOptions, DEFAULT_AUTOPREP, autoProcessSettings, AutoProcessSettings } from '../app/autoprep';
+import { autoPrepare, AutoPrepOptions, DEFAULT_AUTOPREP, autoProcessSettings, AutoProcessSettings, currentJob } from '../app/autoprep';
+import { MODEL_REGISTRY, transcribeCues, translateCues, regroupVoices, cancelMl, consentedModels } from '../app/ml';
 import { projectEnd, cueText, byId } from '../core/model';
 import { lengthBudget } from '../core/autoanalysis';
 import { formatClock } from '../core/time';
@@ -40,6 +41,7 @@ export function Analysis() {
   const [opts, setOpts] = useState<AutoPrepOptions>(DEFAULT_AUTOPREP);
   const [log, setLog] = useState<string[]>([]);
   const [prog, setProg] = useState('');
+  const [paused, setPaused] = useState(false);
   const a = p.analysis;
   const ap = autoProcessSettings(p.settings);
   const setAp = (k: keyof AutoProcessSettings, v: boolean) => edit('Auto-process settings', d => { d.settings.autoProcess = { ...autoProcessSettings(d.settings), [k]: v }; });
@@ -59,6 +61,7 @@ export function Analysis() {
           <Toggle label={t('Scene cuts → markers')} value={opts.scenes} onChange={v => setOpts({ ...opts, scenes: v })} />
           <div style={{ width: '190px' }}><Select label="voices" value={String(opts.speakers)} options={[['auto', t('Voices: auto')], ['off', t('Voices: off')], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5'], ['6', '6']]} onChange={v => setOpts({ ...opts, speakers: v === 'auto' || v === 'off' ? v : Number(v) })} /></div>
           <Btn kind="primary" data-testid="run-autoprep" onClick={run}>✦ {t('Auto-prepare project')}</Btn>
+          {prog && <><Btn small onClick={() => { if (paused) currentJob?.resume(); else currentJob?.pause(); setPaused(!paused); }}>{paused ? '▶ ' + t('Resume') : '⏸ ' + t('Pause')}</Btn><Btn small kind="danger" onClick={() => currentJob?.cancel()}>{t('Cancel')}</Btn></>}
           <span class="small mono">{prog}</span>
         </div>
         <div class="row" style={{ marginTop: '6px' }}>
@@ -69,7 +72,7 @@ export function Analysis() {
         {a ? <>
           <Overview />
           <div class="grid4 small" style={{ marginTop: '8px' }} data-testid="analysis-stats">
-            <div>{t('Speech regions')}: <b>{a.speechRegions.length}</b></div>
+            <div>{t('Speech regions')}: <b>{a.speechRegions.length}</b> <span class="muted">({a.engine === 'silero' ? 'Silero VAD v5' : t('energy VAD')})</span></div>
             <div>{t('Voices')}: <b>{a.speakers.k}</b> <span class="muted">(silhouette {a.speakers.silhouette.toFixed(2)})</span></div>
             <div>{t('Scene cuts')}: <b>{a.sceneCuts.length}</b></div>
             <div>{t('Cues')}: <b>{p.cues.length}</b></div>
@@ -79,6 +82,7 @@ export function Analysis() {
         </> : <div class="muted small">{t('Not analysed yet. Import a video or press “Auto-prepare project”.')}</div>}
         {log.length > 0 && <div class="small muted" style={{ marginTop: '6px' }}>{log.join(' · ')}</div>}
       </Panel>
+      <MlActions />
       <div class="grid2">
         <Panel title={t('Automatic take processing')}>
           <div class="small muted">{t('Applied to every new recorded or imported take (originals kept; result is a processed copy and one undo step).')}</div>
@@ -103,5 +107,33 @@ export function Analysis() {
         </Panel>
       </div>
     </div>
+  );
+}
+
+function MlActions() {
+  const [consent, setConsent] = useState<string[]>([]);
+  const [asr, setAsr] = useState('whisper-base');
+  const [lang, setLang] = useState('');
+  const [busy, setBusy] = useState('');
+  useEffect(() => { consentedModels().then(setConsent); }, []);
+  const asrModels = MODEL_REGISTRY.filter(m => m.task === 'asr');
+  const mt = MODEL_REGISTRY.find(m => m.task === 'translate')!, sp = MODEL_REGISTRY.find(m => m.task === 'speaker')!;
+  const run = async (label: string, fn: () => Promise<unknown>) => {
+    try { setBusy(label); const r = await fn(); toast(`${t(label)}: ${typeof r === 'number' ? r + ' ' + t('cues updated') : JSON.stringify(r)}`, 'ok', 8000); }
+    catch (e) { toast((e as Error).message, 'error', 10000); } finally { setBusy(''); }
+  };
+  const has = (id: string) => consent.includes(id);
+  return (
+    <Panel title={t('ML assistance (optional models)')} extra={<Badge kind="partial" />}>
+      <div class="small muted">{t('Uses models you downloaded in Models; runs in a background worker. Results only fill empty fields and are tagged for review. Not verified with real models in the development environment.')}</div>
+      <div class="row" style={{ marginTop: '8px' }}>
+        <div style={{ width: '160px' }}><Select label="asr" value={asr} options={asrModels.map(m => [m.id, m.id + (has(m.id) ? ' ✓' : '')] as [string, string])} onChange={setAsr} /></div>
+        <div style={{ width: '130px' }}><Select label="lang" value={lang} options={[['', t('auto language')], ['en', 'English'], ['ja', '日本語'], ['uk', 'Українська'], ['ko', '한국어'], ['zh', '中文'], ['es', 'Español'], ['de', 'Deutsch'], ['fr', 'Français'], ['pl', 'Polski']]} onChange={setLang} /></div>
+        <Btn data-testid="ml-asr" disabled={!!busy} title={has(asr) ? '' : t('Download the model in Models first')} onClick={() => run('Transcribe cues', () => transcribeCues(MODEL_REGISTRY.find(m => m.id === asr)!, lang, (s, f) => setBusy(`${s} ${Math.round(f * 100)}%`)))}>🗣 {t('Transcribe cues')}{has(asr) ? '' : ' 🔒'}</Btn>
+        <Btn disabled={!!busy} onClick={() => run('Translate cues', () => translateCues(mt, (s, f) => setBusy(`${s} ${Math.round(f * 100)}%`)))}>🌐 {t('Translate cues')}{has(mt.id) ? '' : ' 🔒'}</Btn>
+        <Btn disabled={!!busy} onClick={() => run('Regroup voices', () => regroupVoices(sp, 0, (s, f) => setBusy(`${s} ${Math.round(f * 100)}%`)))}>👥 {t('Regroup voices (embeddings)')}{has(sp.id) ? '' : ' 🔒'}</Btn>
+        {busy && <><span class="small mono">{busy}</span><Btn small kind="danger" onClick={cancelMl}>{t('Cancel')}</Btn></>}
+      </div>
+    </Panel>
   );
 }

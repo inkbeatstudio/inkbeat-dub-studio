@@ -94,6 +94,7 @@ export async function boot() {
     db = await DB.open();
     runtime.onError = m => toast('Engine: ' + m, 'error');
     store.set({ ready: true, projects: await db.listProjects(), unfinished: (await db.unfinishedSessions()).length, storage: await storageEstimate() });
+    const pol = await db.kvGet<any>('policy'); if (pol) (await import('./autoprep')).setPolicy(pol);
     const last = await db.kvGet<string>('lastProject');
     const want = params.get('project');
     if (params.has('demo')) await loadDemo();
@@ -271,7 +272,12 @@ export async function importFiles(files: File[]) {
 }
 
 export async function runAutoPrepare() {
-  const { autoPrepare } = await import('./autoprep');
+  const { autoPrepare, policy } = await import('./autoprep');
+  if (policy.chargingOnly) {
+    const { detectDevice } = await import('./device');
+    const d = await detectDevice();
+    if (d.charging === false) { toast('Automatic analysis postponed: device is not charging (Models → Load policy). Run it from Analysis any time.', 'info', 9000); return; }
+  }
   try {
     store.set({ busy: tr('Auto-preparing project…') });
     const r = await autoPrepare(undefined, s => store.set({ busy: tr(s) + '…' }));
