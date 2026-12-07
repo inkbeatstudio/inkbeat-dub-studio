@@ -50,3 +50,8 @@ boot → create project/autosave → import MP4+SRT (4 репліки) → за�
 - **Калібрування затримки loopback** — немає фізичного loopback; автотесту немає.
 - **Фізичні тести телефона** (latency, USB, Bluetooth, переривання, нагрів, батарея) — Deferred до появи обладнання.
 - Golden-тести Flutter — не застосовно (Flutter відсутній); замінено браузерними скриншотами `docs/previews/`.
+
+## Перший запуск на Windows (користувач, 2026-12-07, Git Bash / MINGW64)
+- `git clone` — OK (521 об'єкт, 16.9 MiB).
+- `START_PREVIEW.bat` — **FAIL**: «Server did not become ready … Processing -File 'D:\…' failed because the file does not have a '.ps1' extension». Причина: Windows PowerShell 5.1 склеює `Start-Process -ArgumentList` без лапок, а шлях проєкту `D:\Нова папка (2)\…` містить пробіли.
+- Виправлення: гілка `fix/windows-launcher-paths` — дочірнім процесам передаються лише відносні шляхи, `serve.ps1` визначає `dist\` у тілі скрипта. **Очікує повторної перевірки на Windows.**
