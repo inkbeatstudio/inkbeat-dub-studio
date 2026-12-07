@@ -10,6 +10,7 @@ import { importMediaFile, isSubtitleFile, isVideoFile, PeakCache, decodeToPcm } 
 import { parseSubtitles } from '../core/subtitles';
 import { encodeWav, decodeWav } from '../core/wav';
 import { msToSamples } from '../core/time';
+import { firstOnset } from '../core/vad';
 import { FpsId } from '../core/time';
 import { t as tr } from '../ui/i18n';
 
@@ -431,6 +432,42 @@ export async function requestPersistence() {
 export async function setKv(key: string, v: unknown) { await db?.kvSet(key, v); }
 export async function getKv<T>(key: string) { return db?.kvGet<T>(key); }
 export function getDb() { return db; }
+
+/** Import a ZIP returned by an actor: WAV files named <number>_<cueId>.wav are matched by stable cue ID. */
+export async function importActorReturn(file: File) {
+  const p = store.state.project; if (!p) return;
+  const { readZip } = await import('../core/zip');
+  const { matchReturnedTakes } = await import('../core/archive');
+  store.set({ busy: 'Importing actor takes…' });
+  let ok = 0; const unmatched: string[] = [];
+  try {
+    const files = await readZip(new Uint8Array(await file.arrayBuffer()));
+    const wavs = [...files.keys()].filter(n => /\.wav$/i.test(n));
+    for (const m of matchReturnedTakes(p, wavs)) {
+      if (!m.cueId) { unmatched.push(m.name); continue; }
+      const cue = byId(store.state.project!.cues, m.cueId)!;
+      const dec = await decodeToPcm(files.get(m.name)!.slice().buffer, p.sampleRate);
+      if (await commitTake(m.cueId, dec.channels, cue.start, 'import', 0, m.name.split('/').pop())) ok++;
+    }
+    toast(`${ok} take(s) imported${unmatched.length ? `, ${unmatched.length} not matched: ${unmatched.slice(0, 3).join(', ')}` : ''}`, unmatched.length ? 'warn' : 'ok', 9000);
+  } catch (e) { toast('Actor package import failed: ' + (e as Error).message, 'error'); }
+  finally { store.set({ busy: undefined }); }
+}
+
+/** Suggest/apply alignment: move the take clip so its first speech onset lands on the cue start. */
+export function alignTake(takeId: ID) {
+  const p = store.state.project; if (!p) return;
+  const tk = byId(p.takes, takeId); const clip = tk && byId(p.clips, tk.clipId); const cue = tk && byId(p.cues, tk.cueId);
+  const pcm = clip && runtime.pcm.get(clip.mediaId);
+  if (!tk || !clip || !cue || !pcm) { toast('Take audio not available', 'warn'); return; }
+  const seg = pcm[0].subarray(clip.srcOffset, clip.srcOffset + clip.length);
+  const onset = firstOnset(seg, p.sampleRate);
+  if (onset === null) { toast('No speech onset detected in this take', 'warn'); return; }
+  const delta = cue.start - (clip.start + onset);
+  if (Math.abs(delta) > 2 * p.sampleRate) { toast(`Onset is ${(delta / p.sampleRate).toFixed(2)} s away from the cue — not applied (check the take)`, 'warn', 8000); return; }
+  edit('Align take to cue', d => E.moveClip(d, clip.id, clip.start + delta));
+  toast(`Take shifted ${delta >= 0 ? '+' : ''}${(delta / p.sampleRate * 1000).toFixed(0)} ms (energy-based onset; undo with Ctrl+Z)`, 'ok', 7000);
+}
 
 export async function importArchiveFile(file: File) {
   const { parseArchive } = await import('../core/archive');

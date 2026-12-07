@@ -36,6 +36,8 @@ function Strip({ tr, index, selected }: { tr: Track; index: number; selected: bo
         <Btn small pressed={tr.phase} title={t('Phase invert')} onClick={() => edit('Phase', d => E.updateTrack(d, tr.id, { phase: !tr.phase }))}>Ø</Btn>
       </div>
       <GrReadout index={index} />
+      {tr.kind !== 'dialogue' && <Btn small title={t('Duck this track under dialogue takes (volume automation)')} onClick={() => edit('Auto-duck', d => E.setAutomation(d, tr.id, E.duckingPoints(d, tr.id)))}>{t('Duck')}</Btn>}
+      {tr.automation?.length ? <Btn small kind="danger" title={t('Clear volume automation')} onClick={() => edit('Clear automation', d => E.setAutomation(d, tr.id, []))}>{t('auto')} ✕</Btn> : null}
     </div>
   );
 }

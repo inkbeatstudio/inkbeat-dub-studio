@@ -137,6 +137,27 @@ struct Track {
   float curGainL = 1, curGainR = 1;  // smoothed
   FxChain fx;
   float peakL = 0, peakR = 0, rms = 0;
+  // Volume automation: points (sample position, dB), linear in dB between points.
+  double* autoPos = nullptr; float* autoDb = nullptr; int autoN = 0;
+  void clearAutomation() { if (autoPos) { dealloc(autoPos); dealloc(autoDb); } autoPos = nullptr; autoDb = nullptr; autoN = 0; }
+  bool setAutomation(const double* pos, const float* db, int n) {
+    clearAutomation();
+    if (n <= 0) return true;
+    for (int i = 1; i < n; ++i) if (pos[i] < pos[i - 1]) return false;   // must be sorted
+    autoPos = allocArray<double>(n); autoDb = allocArray<float>(n);
+    if (!autoPos || !autoDb) { clearAutomation(); return false; }
+    for (int i = 0; i < n; ++i) { autoPos[i] = pos[i]; autoDb[i] = clampf(db[i], -96, 24); }
+    autoN = n; return true;
+  }
+  inline float automationDb(double x, int& seg) const {
+    if (x <= autoPos[0]) { seg = 0; return autoDb[0]; }
+    if (x >= autoPos[autoN - 1]) { seg = autoN - 1; return autoDb[autoN - 1]; }
+    while (seg + 1 < autoN && autoPos[seg + 1] <= x) seg++;
+    while (seg > 0 && autoPos[seg] > x) seg--;
+    const double a = autoPos[seg], b = autoPos[seg + 1];
+    const double f = b > a ? (x - a) / (b - a) : 1.0;
+    return (float)(autoDb[seg] + (autoDb[seg + 1] - autoDb[seg]) * f);
+  }
 };
 
 struct Engine {
@@ -155,7 +176,7 @@ struct Engine {
     tl = allocArray<float>(maxBlock); tr = allocArray<float>(maxBlock);
   }
   void destroy() {
-    for (auto& t : tracks) t.fx.destroy();
+    for (auto& t : tracks) { t.fx.destroy(); t.clearAutomation(); }
     master.destroy();
     for (auto& b : buffers) freeBuffer(b);
     dealloc(tl); dealloc(tr);
@@ -218,6 +239,10 @@ struct Engine {
         }
       }
       t.fx.process(tl, tr, n);
+      if (t.autoN > 0) {
+        int seg = 0;
+        for (int i = 0; i < n; ++i) { const float g = dbToLin(t.automationDb(pos + i, seg)); tl[i] *= g; tr[i] *= g; }
+      }
       const bool audible = !t.mute && (!anySolo || t.solo);
       // Constant-power pan law (-3 dB centre), smoothed per block.
       const double a = (clampf(t.pan, -1, 1) + 1) * kPi / 4;

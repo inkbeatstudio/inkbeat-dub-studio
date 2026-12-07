@@ -3,7 +3,7 @@
 // C++ processing.
 import type { Project } from '../core/model';
 
-export interface GraphTrack { index: number; id: string; gainDb: number; pan: number; mute: boolean; solo: boolean; phase: boolean; fx: number[] }
+export interface GraphTrack { index: number; id: string; gainDb: number; pan: number; mute: boolean; solo: boolean; phase: boolean; fx: number[]; automation: { pos: number; db: number }[] }
 export interface GraphClip { track: number; mediaId: string; start: number; srcOffset: number; length: number; gainDb: number; fadeIn: number; fadeOut: number; muted: boolean }
 export interface Graph { tracks: GraphTrack[]; clips: GraphClip[]; master: { gainDb: number; fx: number[] } }
 
@@ -11,7 +11,7 @@ export interface GraphOptions { soloTrackId?: string; muteTrackIds?: string[]; i
 
 export function buildGraph(p: Project, opt: GraphOptions = {}): Graph {
   const tracks: GraphTrack[] = p.tracks.slice(0, 24).map((t, index) => ({
-    index, id: t.id, gainDb: t.gainDb, pan: t.pan, phase: t.phase, fx: t.fx,
+    index, id: t.id, gainDb: t.gainDb, pan: t.pan, phase: t.phase, fx: t.fx, automation: t.automation ?? [],
     mute: t.mute || (opt.muteTrackIds?.includes(t.id) ?? false) || (!!opt.soloTrackId && t.id !== opt.soloTrackId),
     solo: opt.soloTrackId ? false : t.solo,
   }));
@@ -33,6 +33,7 @@ export interface EngineSink {
   setTrack(t: number, gainDb: number, pan: number, mute: boolean, solo: boolean, phase: boolean): void;
   addClip(t: number, buf: number, start: number, src: number, len: number, gainDb: number, fadeIn: number, fadeOut: number, muted: boolean): number;
   setFx(track: number, params: number[]): void;
+  setAutomation(track: number, pts: { pos: number; db: number }[]): void;
   setMasterGain(db: number): void;
 }
 
@@ -40,8 +41,8 @@ export interface EngineSink {
 export function applyGraph(e: EngineSink, g: Graph, bufferFor: (mediaId: string) => number | undefined, maxTracks = 24) {
   e.clearClips();
   // reset all tracks first so removed tracks fall silent
-  for (let i = 0; i < maxTracks; i++) e.setTrack(i, -120, 0, true, false, false);
-  for (const t of g.tracks) { e.setTrack(t.index, t.gainDb, t.pan, t.mute, t.solo, t.phase); e.setFx(t.index, t.fx); }
+  for (let i = 0; i < maxTracks; i++) { e.setTrack(i, -120, 0, true, false, false); e.setAutomation(i, []); }
+  for (const t of g.tracks) { e.setTrack(t.index, t.gainDb, t.pan, t.mute, t.solo, t.phase); e.setFx(t.index, t.fx); if (t.automation?.length) e.setAutomation(t.index, t.automation); }
   for (const c of g.clips) {
     const b = bufferFor(c.mediaId);
     if (b === undefined || b < 0) continue;

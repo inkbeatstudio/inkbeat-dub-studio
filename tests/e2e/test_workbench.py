@@ -121,6 +121,10 @@ async def main():
         fx_count = await page.locator(".strip").nth(1).locator("button:has-text('FX')").inner_text()
         await page.click("[data-testid=fx-bypass]"); await page.click("[data-testid=fx-bypass]")
         record("apply EQ preset (telephone) on track 2", re.search(r"FX\s*\d", fx_count) is not None, fx_count.strip())
+        await page.locator(".strip").nth(0).locator("button:has-text('Duck')").click()
+        await page.wait_for_timeout(300)
+        ducked = await page.locator(".strip").nth(0).locator("button:has-text('auto')").count()
+        record("auto-duck Original under dialogue (volume automation)", ducked == 1)
         await page.screenshot(path=str(PREV / "02_mixer_fx.png"))
 
         # 7. playback: transport advances

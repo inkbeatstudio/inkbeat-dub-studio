@@ -16,4 +16,5 @@ await build({ ...common, entryPoints: [join(web, 'src/engine/worklet.ts')], outf
 cpSync(join(web, 'public'), out, { recursive: true });
 const pkg = JSON.parse(readFileSync(join(web, 'package.json'), 'utf8'));
 writeFileSync(join(out, 'build-info.json'), JSON.stringify({ version: pkg.version, builtAt: new Date().toISOString(), wasm: existsSync(join(out, 'ib_engine.wasm')) }, null, 1));
+if (existsSync(join(root, 'tests/e2e/out/report.json')) || existsSync(join(root, 'docs/previews'))) await import('./make_report.mjs');
 console.log('dist ready:', out);

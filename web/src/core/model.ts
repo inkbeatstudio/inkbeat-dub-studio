@@ -25,6 +25,7 @@ export interface Track {
   id: ID; name: string; kind: TrackKind; color: string;
   gainDb: number; pan: number; mute: boolean; solo: boolean; arm: boolean; phase: boolean; locked: boolean;
   fx: number[]; characterId?: ID; height?: number;
+  automation?: { pos: number; db: number }[];  // volume envelope (samples, dB)
 }
 
 export interface Clip {

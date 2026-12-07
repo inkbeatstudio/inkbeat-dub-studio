@@ -18,10 +18,10 @@ node scripts/build.mjs && node scripts/serve.mjs 8799 & python3 tests/e2e/test_w
 ## Результати останнього прогону (2026-12-07)
 | Рівень | Набір | Результат |
 |---|---|---|
-| Native C++ (host) | dsp (16), loudness (7), engine (11) | **3/3 suites, 34/34 cases pass** |
-| Web unit (51) | time, model/edit/history/migration, formats (SRT/VTT/ASS/CSV/WAV/ZIP/RPP), wasm (спільний рушій), storage (IndexedDB), archive, VAD/QC | **51/51 pass** (включно з інспектором MP4 на фікстурі) |
+| Native C++ (host) | dsp (16), loudness (7), engine (12) | **3/3 suites, 35/35 cases pass** |
+| Web unit (52) | time, model/edit/history/migration, formats (SRT/VTT/ASS/CSV/WAV/ZIP/RPP), wasm (спільний рушій), storage (IndexedDB), archive, VAD/QC | **52/52 pass** (включно з інспектором MP4 і автоматизацією/дакінгом через wasm) |
 | Type check | `tsc --noEmit` strict | pass |
-| Browser E2E | tests/e2e/test_workbench.py | **20/20 pass** |
+| Browser E2E | tests/e2e/test_workbench.py | **21/21 pass** |
 
 ### Ключові виміряні значення (а не цілі)
 - EQ peak +6 дБ @1 кГц: виміряно 6.0 ± 0.1 дБ; HPF 80 Гц: −3.0 ± 0.2 дБ на 80 Гц, < −20 дБ на 20 Гц.
@@ -29,6 +29,7 @@ node scripts/build.mjs && node scripts/serve.mjs 8799 & python3 tests/e2e/test_w
 - Лімітер −1 dBFS: жодного семпла вище стелі на сигналі +6 dBFS.
 - Loudness: стерео синус 1 кГц −23 dBFS → −23.0 ± 0.1 LUFS (host і wasm); EBU 3342-подібний тест LRA → 10 ± 1 LU; true-peak інтерсемпл-пік детектується (семпл-пік −3.01 дБ, TP > −0.6 дБ).
 - Спектральний денойз (синтетичний шум + тон 440 Гц): шум ≤ −12 дБ, кореляція з тоном > 0.98. **Синтетичний тест, не гарантія на реальних записах.**
+- Автоматизація гучності: лінійна в дБ, 0 → −6.02 дБ за 1000 семплів: у середині −3.01 дБ (±1e-4), незалежна від розбиття на блоки.
 - Рендер незалежний від розбиття на блоки (preview == export): макс. різниця < 1e-6 (host і wasm).
 - E2E експорт міксу: 48000 Гц, 24-bit, 2 канали, 768000 кадрів = точна довжина таймлайну 16 с; пік ≈ 0.44.
 - Відеоекспорт E2E: MP4 `h264` + `opus` (AAC-енкодер відсутній у Chrome for Testing на Linux), тривалість 16.020 с (Opus priming), ffmpeg декодує без помилок, кадр 1.5 с показує таймкод 00:00:01:13 (кадр 38 = 1.52 с) з вшитим текстом репліки.
@@ -36,7 +37,7 @@ node scripts/build.mjs && node scripts/serve.mjs 8799 & python3 tests/e2e/test_w
 - Дрейф A/V у headless Chrome: середній ≈ 21 мс, макс. ≈ 53 мс, 0 жорстких ресинхронізацій (вимір через `HTMLVideoElement.currentTime`; headless без реального аудіовиходу — **не репрезентативно** для ПК користувача чи телефона).
 
 ## E2E сценарій (усі pass)
-boot → create project/autosave → import MP4+SRT (4 репліки) → запис дубля з simulated mic (пре-рол, відлік, автостоп) → імпорт WAV-дубля → затвердження → пресет EQ + A/B → відтворення → експорт WAV (перевірено декодуванням) → експорт SRT → експорт MP4 з вшитими субтитрами (ffprobe/ffmpeg) → reload (персистентність) → QC з LUFS → «краш» під час запису (reload) → відновлення з журналу → 5 візуальних знімків без горизонтального переповнення → без помилок консолі.
+boot → create project/autosave → import MP4+SRT (4 репліки) → запис дубля з simulated mic (пре-рол, відлік, автостоп) → імпорт WAV-дубля → затвердження → пресет EQ + A/B → авто-дакінг → відтворення → експорт WAV (перевірено декодуванням) → експорт SRT → експорт MP4 з вшитими субтитрами (ffprobe/ffmpeg) → reload (персистентність) → QC з LUFS → «краш» під час запису (reload) → відновлення з журналу → 5 візуальних знімків без горизонтального переповнення → без помилок консолі.
 
 ## Skipped / Blocked / Not executed
 - **BAT/PS1 на Windows** — не виконувались (немає Windows; завантаження PowerShell для Linux заблоковане політикою середовища).

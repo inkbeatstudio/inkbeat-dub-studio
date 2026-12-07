@@ -2,7 +2,7 @@
 // AudioWorkletGlobalScope and Node (unit tests).
 import { FX_COUNT } from './fxparams';
 
-export const ABI_VERSION = 3;
+export const ABI_VERSION = 4;
 
 export interface IbExports {
   memory: WebAssembly.Memory;
@@ -13,6 +13,7 @@ export interface IbExports {
   ib_engine_buffer_free(e: number, id: number): void; ib_engine_clear_clips(e: number): void;
   ib_engine_set_track(e: number, t: number, gainDb: number, pan: number, mute: number, solo: number, phase: number): void;
   ib_engine_add_clip(e: number, t: number, buf: number, start: number, src: number, len: number, gainDb: number, fi: number, fo: number, muted: number): number;
+  ib_engine_set_automation(e: number, t: number, pos: number, db: number, n: number): number;
   ib_engine_fx_params(e: number, t: number): number; ib_engine_fx_commit(e: number, t: number): void; ib_engine_fx_reset(e: number): void;
   ib_engine_fx_response_db(e: number, t: number, f: number): number; ib_engine_set_master_gain(e: number, db: number): void;
   ib_engine_render(e: number, pos: number, frames: number, l: number, r: number): void; ib_engine_meters(e: number, out: number): number;
@@ -122,6 +123,16 @@ export class IbEngine {
     const p = this.w.x.ib_engine_fx_params(this.ptr, track);
     this.w.write(p, Float32Array.from(params.slice(0, FX_COUNT)));
     this.w.x.ib_engine_fx_commit(this.ptr, track);
+  }
+  setAutomation(track: number, pts: { pos: number; db: number }[]) {
+    const x = this.w.x;
+    if (!pts.length) { x.ib_engine_set_automation(this.ptr, track, 0, 0, 0); return; }
+    const pp = x.ib_malloc(pts.length * 8), dp = x.ib_malloc(pts.length * 4);
+    try {
+      new Float64Array(x.memory.buffer, pp, pts.length).set(pts.map(p => p.pos));
+      new Float32Array(x.memory.buffer, dp, pts.length).set(pts.map(p => p.db));
+      if (x.ib_engine_set_automation(this.ptr, track, pp, dp, pts.length) !== 0) throw new Error('Invalid automation (points must be sorted)');
+    } finally { x.ib_free(pp); x.ib_free(dp); }
   }
   getFx(track: number): number[] { return Array.from(this.w.read(this.w.x.ib_engine_fx_params(this.ptr, track), FX_COUNT)); }
   responseDb(track: number, f: number) { return this.w.x.ib_engine_fx_response_db(this.ptr, track, f); }
