@@ -1,4 +1,4 @@
 {
-  "version": "0.5.0",
-  "notes": "Desktop app (Windows) with update notifications, Android build, Silero VAD, auto-dub pipeline."
+  "version": "0.5.1",
+  "notes": "Нові версії для macOS (dmg) і Linux (AppImage, deb). На macOS кнопка оновлення відкриває сторінку завантаження. Якщо автоматичне встановлення не вдалося, програма пропонує завантажити версію з GitHub."
 }
