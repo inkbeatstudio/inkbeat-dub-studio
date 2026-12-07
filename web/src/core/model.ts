@@ -2,9 +2,9 @@
 // at project.sampleRate. Media payloads live outside the document (IndexedDB /
 // archive), referenced by stable IDs; originals are never modified.
 import { DEFAULT_RATE, FpsId } from './time';
-import { fxDefaults } from '../engine/fxparams';
+import { fxDefaults, FX } from '../engine/fxparams';
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export type ID = string;
 export const uid = (): ID =>
@@ -26,7 +26,10 @@ export interface Track {
   gainDb: number; pan: number; mute: boolean; solo: boolean; arm: boolean; phase: boolean; locked: boolean;
   fx: number[]; characterId?: ID; height?: number;
   automation?: { pos: number; db: number }[];  // volume envelope (samples, dB)
+  sends?: [number, number];  // post-fader send levels to bus A/B in dB (-120 = off)
 }
+
+export interface AuxBus { name: string; gainDb: number; fx: number[] }
 
 export interface Clip {
   id: ID; trackId: ID; mediaId: ID; name: string;
@@ -75,17 +78,24 @@ export interface Project {
   tracks: Track[]; clips: Clip[]; cues: Cue[]; takes: Take[]; characters: Character[];
   subtitles: SubtitleCue[]; markers: Marker[];
   master: { gainDb: number; fx: number[] };
+  buses: AuxBus[];
   settings: ProjectSettings;
 }
 
 export const TRACK_COLORS = ['#d6a36c', '#62b88a', '#6c9bd6', '#c27bd6', '#d6706c', '#6cd6c9', '#d6c96c', '#9aa5b1'];
+
+export function defaultBuses(): AuxBus[] {
+  const a = fxDefaults(); a[FX.REV_ON] = 1; a[FX.REV_MIX] = 1; a[FX.REV_SIZE] = 0.7; a[FX.REV_PRE] = 20; a[FX.HP_ON] = 1; a[FX.HP_FREQ] = 200;
+  const b = fxDefaults(); b[FX.DLY_ON] = 1; b[FX.DLY_MIX] = 1; b[FX.DLY_TIME] = 320; b[FX.DLY_FB] = 0.3; b[FX.LP_ON] = 1; b[FX.LP_FREQ] = 6000;
+  return [{ name: 'Bus A · Reverb', gainDb: 0, fx: a }, { name: 'Bus B · Delay', gainDb: 0, fx: b }];
+}
 
 export function defaultSettings(): ProjectSettings {
   return { preRollMs: 2000, postRollMs: 1000, beeps: true, countdown: true, latencyMs: 0, autoNext: false, snap: true, loopCue: false, loudnessProfile: 'ebu-r128', recordFormat: 'wav24' };
 }
 
 export function makeTrack(name: string, kind: TrackKind, idx = 0): Track {
-  return { id: uid(), name, kind, color: TRACK_COLORS[idx % TRACK_COLORS.length], gainDb: 0, pan: 0, mute: false, solo: false, arm: false, phase: false, locked: false, fx: fxDefaults() };
+  return { id: uid(), name, kind, color: TRACK_COLORS[idx % TRACK_COLORS.length], gainDb: 0, pan: 0, mute: false, solo: false, arm: false, phase: false, locked: false, fx: fxDefaults(), sends: [-120, -120] };
 }
 
 export function createProject(name: string, fps: FpsId = '25'): Project {
@@ -94,7 +104,7 @@ export function createProject(name: string, fps: FpsId = '25'): Project {
   return {
     schema: SCHEMA_VERSION, id: uid(), name, createdAt: now, modifiedAt: now,
     sampleRate: DEFAULT_RATE, fps, media: [], tracks: [], clips: [], cues: [], takes: [], characters: [],
-    subtitles: [], markers: [], master: { gainDb: 0, fx: masterFx }, settings: defaultSettings(),
+    subtitles: [], markers: [], master: { gainDb: 0, fx: masterFx }, buses: defaultBuses(), settings: defaultSettings(),
   };
 }
 
@@ -120,6 +130,13 @@ export function migrateProject(raw: unknown): Project {
     p.settings = { ...defaultSettings(), ...(p.settings ?? {}) };
     p.schema = 3;
   }
+  if (p.schema < 4) {
+    // v3 -> v4: aux buses + per-track sends
+    p.buses = defaultBuses();
+    for (const t of p.tracks ?? []) t.sends ??= [-120, -120];
+    p.schema = 4;
+  }
+  if (!Array.isArray(p.buses) || p.buses.length < 2) p.buses = defaultBuses();
   p.settings = { ...defaultSettings(), ...(p.settings ?? {}) };
   for (const k of ['media', 'tracks', 'clips', 'cues', 'takes', 'characters', 'subtitles', 'markers']) {
     if (p[k] == null) p[k] = [];
@@ -132,6 +149,7 @@ export function migrateProject(raw: unknown): Project {
   const fixFx = (fx: any) => { const d = fxDefaults(); if (Array.isArray(fx)) for (let i = 0; i < Math.min(fx.length, fxLen); i++) if (Number.isFinite(fx[i])) d[i] = fx[i]; return d; };
   p.master.fx = fixFx(p.master.fx);
   for (const t of p.tracks) t.fx = fixFx(t.fx);
+  for (const b of p.buses) b.fx = fixFx(b.fx);
   const ints = (o: any, keys: string[]) => keys.forEach(k => { if (!Number.isFinite(o[k])) throw new ProjectFormatError(`Invalid ${k}`); o[k] = Math.round(o[k]); });
   const trackIds = new Set(p.tracks.map((t: Track) => t.id));
   const mediaIds = new Set(p.media.map((m: MediaAsset) => m.id));

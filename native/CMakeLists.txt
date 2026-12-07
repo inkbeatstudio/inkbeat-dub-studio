@@ -15,7 +15,7 @@ add_library(ib_engine STATIC dsp/ib_capi.cpp)
 target_include_directories(ib_engine PUBLIC dsp)
 
 enable_testing()
-foreach(suite dsp loudness engine)
+foreach(suite dsp loudness engine restore)
   add_executable(test_${suite} tests/test_${suite}.cpp)
   target_link_libraries(test_${suite} PRIVATE ib_engine)
   add_test(NAME ${suite} COMMAND test_${suite})

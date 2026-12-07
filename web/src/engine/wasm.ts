@@ -2,7 +2,7 @@
 // AudioWorkletGlobalScope and Node (unit tests).
 import { FX_COUNT } from './fxparams';
 
-export const ABI_VERSION = 4;
+export const ABI_VERSION = 5;
 
 export interface IbExports {
   memory: WebAssembly.Memory;
@@ -14,6 +14,10 @@ export interface IbExports {
   ib_engine_set_track(e: number, t: number, gainDb: number, pan: number, mute: number, solo: number, phase: number): void;
   ib_engine_add_clip(e: number, t: number, buf: number, start: number, src: number, len: number, gainDb: number, fi: number, fo: number, muted: number): number;
   ib_engine_set_automation(e: number, t: number, pos: number, db: number, n: number): number;
+  ib_engine_set_sends(e: number, t: number, a: number, b: number): void; ib_engine_set_bus_gain(e: number, bus: number, db: number): void;
+  ib_dehum(x: number, n: number, fs: number, f0: number, h: number, q: number): number; ib_declick(x: number, n: number, thr: number, w: number): number;
+  ib_time_stretch(x: number, n: number, y: number, m: number, win: number): number; ib_pitch_shift(x: number, n: number, y: number, semis: number, win: number): number;
+  ib_resample(x: number, n: number, y: number, m: number): number; ib_spectrogram(x: number, n: number, fft: number, hop: number, out: number, maxFrames: number): number;
   ib_engine_fx_params(e: number, t: number): number; ib_engine_fx_commit(e: number, t: number): void; ib_engine_fx_reset(e: number): void;
   ib_engine_fx_response_db(e: number, t: number, f: number): number; ib_engine_set_master_gain(e: number, db: number): void;
   ib_engine_render(e: number, pos: number, frames: number, l: number, r: number): void; ib_engine_meters(e: number, out: number): number;
@@ -89,6 +93,24 @@ export class IbWasm {
       });
     } finally { this.free(pp); }
   }
+  dehum(x: Float32Array, rate: number, f0: number, harmonics = 8, q = 30): { out: Float32Array; notches: number } {
+    return this.withBuffers([x], ([p]) => { const k = this.x.ib_dehum(p, x.length, rate, f0, harmonics, q); if (k < 0) throw new Error('Invalid hum frequency'); return { out: this.read(p, x.length), notches: k }; });
+  }
+  declick(x: Float32Array, threshold = 6, maxWidth = 64): { out: Float32Array; clicks: number } {
+    return this.withBuffers([x], ([p]) => { const k = this.x.ib_declick(p, x.length, threshold, maxWidth); return { out: this.read(p, x.length), clicks: k }; });
+  }
+  timeStretch(x: Float32Array, outLen: number, win = 1024): Float32Array {
+    const yp = this.alloc(outLen);
+    try { return this.withBuffers([x], ([p]) => { if (this.x.ib_time_stretch(p, x.length, yp, outLen, win) < 0) throw new Error('time-stretch failed'); return this.read(yp, outLen); }); } finally { this.free(yp); }
+  }
+  pitchShift(x: Float32Array, semitones: number, win = 1024): Float32Array {
+    const yp = this.alloc(x.length);
+    try { return this.withBuffers([x], ([p]) => { if (this.x.ib_pitch_shift(p, x.length, yp, semitones, win) < 0) throw new Error('pitch shift failed'); return this.read(yp, x.length); }); } finally { this.free(yp); }
+  }
+  spectrogram(x: Float32Array, fftSize = 1024, maxFrames = 600): { data: Float32Array; frames: number; bins: number } {
+    const bins = fftSize / 2; const op = this.alloc(maxFrames * bins);
+    try { return this.withBuffers([x], ([p]) => { const f = this.x.ib_spectrogram(p, x.length, fftSize, Math.max(1, Math.floor((x.length - fftSize) / maxFrames)), op, maxFrames); return { data: this.read(op, f * bins), frames: f, bins }; }); } finally { this.free(op); }
+  }
   fxDefaults(): number[] { const p = this.alloc(FX_COUNT); try { this.x.ib_fx_defaults(p); return Array.from(this.read(p, FX_COUNT)); } finally { this.free(p); } }
   createEngine(rate: number, block = 128): IbEngine { return new IbEngine(this, rate, block); }
 }
@@ -101,7 +123,7 @@ export class IbEngine {
   constructor(public w: IbWasm, public rate: number, public block: number) {
     this.ptr = w.x.ib_engine_create(rate, block);
     if (!this.ptr) throw new Error('engine create failed');
-    this.meterPtr = w.alloc(w.x.ib_max_tracks() * 4 + 4);
+    this.meterPtr = w.alloc(w.x.ib_max_tracks() * 4 + 4 + 4);
   }
   destroy() { const x = this.w.x; x.ib_engine_destroy(this.ptr); if (this.outL) { x.ib_free(this.outL); x.ib_free(this.outR); } x.ib_free(this.meterPtr); }
   /** Copy PCM into an engine-owned buffer; returns buffer id. */
@@ -134,6 +156,8 @@ export class IbEngine {
       if (x.ib_engine_set_automation(this.ptr, track, pp, dp, pts.length) !== 0) throw new Error('Invalid automation (points must be sorted)');
     } finally { x.ib_free(pp); x.ib_free(dp); }
   }
+  setSends(track: number, aDb: number, bDb: number) { this.w.x.ib_engine_set_sends(this.ptr, track, aDb, bDb); }
+  setBusGain(bus: number, db: number) { this.w.x.ib_engine_set_bus_gain(this.ptr, bus, db); }
   getFx(track: number): number[] { return Array.from(this.w.read(this.w.x.ib_engine_fx_params(this.ptr, track), FX_COUNT)); }
   responseDb(track: number, f: number) { return this.w.x.ib_engine_fx_response_db(this.ptr, track, f); }
   setMasterGain(db: number) { this.w.x.ib_engine_set_master_gain(this.ptr, db); }
