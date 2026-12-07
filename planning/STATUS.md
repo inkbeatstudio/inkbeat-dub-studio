@@ -29,8 +29,8 @@ Flutter SDK недоступний у середовищі розробки (sto
 | P0-10 | Таймлайн/мікшер (move/trim/split/gain/mute/solo/undo) | Implemented+Tested (domain), UI — Implemented | model_edit.test.ts; engine tests mute/solo/pan |
 | P0-11 | EQ/компресор (вимірюваний відгук, bypass, A/B) | Implemented+Tested | test_dsp (EQ ±0.1 дБ, compressor curve, bypass bit-exact) |
 | P0-12 | SRT import/edit/export | Implemented+Tested | formats.test.ts; E2E SRT |
-| P0-13 | Відеоекспорт (mux) | **Not started** | Потребує WebCodecs-муксера після ліцензійного рішення |
-| P0-14 | Web workbench E2E | Implemented+Tested | tests/e2e/test_workbench.py 19/19 |
+| P0-13 | Відеоекспорт (mux) | Implemented+Tested (Partial) | E2E: MP4 H.264+Opus (у Linux Chrome немає AAC-енкодера), 16.02 с, ffprobe 2 потоки, ffmpeg-декодування без помилок, вшиті субтитри (docs/previews/04c). Покадрове перекодування — повільно для довгих відео |
+| P0-14 | Web workbench E2E | Implemented+Tested | tests/e2e/test_workbench.py 20/20 |
 | P0-15 | Host QA (CTest, browser E2E, screenshots) | Implemented; Android compile — Blocked | RUN_TESTS.sh |
 | P0-16 | Лаунчер | Implemented, **не перевірено на Windows** | START_PREVIEW.bat/.ps1, STOP_PREVIEW, serve.ps1 |
 | P0-17 | Capability report | Implemented | вкладка «Моделі» (матриця REAL/PARTIAL/NATIVE/DEMO/UNAVAILABLE) |
@@ -46,7 +46,7 @@ Flutter SDK недоступний у середовищі розробки (sto
 
 ## Точка продовження (наступні ID)
 1. Перевірити `START_PREVIEW.bat` на Windows 10 (8 GB) і зафіксувати результат.
-2. P0-13: відеоекспорт через WebCodecs (H.264/AAC де підтримується) + MP4-муксер — спершу ліцензійне рішення (mp4-muxer MIT / mediabunny MPL-2.0).
+2. P0-13+: копіювання відеопотоку без перекодування (потрібен демуксер), MOV/MKV, міграція з застарілого mp4-muxer на mediabunny після рішення щодо MPL-2.0.
 3. PTS-точний seek: демуксер для отримання реальних timestamp кадрів (VFR).
 4. Automation envelopes (volume/pan) у C++ рушії + UI.
 5. Sends/buses, sidechain ducking (музика під діалог).

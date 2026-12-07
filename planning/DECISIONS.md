@@ -29,3 +29,6 @@ AudioWorklet виконує той самий wasm `Engine`, що й офлай�
 
 ## D-009 — Mock-и
 Mock лише в тестах (fake-indexeddb, fake capture device Chrome). У застосунку немає імітації результатів: недоступні функції позначені UNAVAILABLE у матриці можливостей, демо-медіа позначені DEMO.
+
+## D-010 — Відеоекспорт: WebCodecs + mp4-muxer (MIT)
+Покадровий seek → canvas (з можливістю вшити субтитри) → VideoEncoder (H.264, fallback VP9); аудіо — мікс спільного рушія → AudioEncoder (AAC, fallback Opus); мукс — `mp4-muxer` 5.2.2 (MIT). Пакет позначений автором як superseded by mediabunny (MPL-2.0) — міграція лише після ліцензійного рішення власника. Результат перевіряється власним ISO-BMFF-інспектором (треки, кодеки, тривалості, faststart) і в E2E — ffprobe/ffmpeg. Обмеження: перекодування (втрата якості, повільно), немає stream copy.

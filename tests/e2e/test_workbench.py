@@ -159,6 +159,26 @@ async def main():
         srt = srt_path.read_text(encoding="utf-8")
         record("export SRT roundtrip timing", "00:00:01,000 --> 00:00:03,200" in srt and srt.count("-->") == 4, f"{srt.count('-->')} cues")
 
+        # 10b. export MP4 (WebCodecs + mp4-muxer) with burned-in cue text; verify with ffprobe
+        await page.select_option("select[aria-label=burn]", "cues")
+        async with page.expect_download(timeout=180000) as dl:
+            await page.click("[data-testid=export-video]")
+        d = await dl.value
+        mp4_path = OUT / "export_test.mp4"
+        await d.save_as(str(mp4_path))
+        import subprocess
+        probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,sample_rate,channels:format=duration", "-of", "json", str(mp4_path)], capture_output=True, text=True)
+        pj = json.loads(probe.stdout or "{}")
+        kinds = sorted(st.get("codec_type") for st in pj.get("streams", []))
+        dur = float(pj.get("format", {}).get("duration", 0))
+        app_ok = await page.locator("[data-testid=video-report] .badge.real").count()
+        dec = subprocess.run(["ffmpeg", "-v", "error", "-i", str(mp4_path), "-f", "null", "-"], capture_output=True, text=True)
+        record("export MP4 (video+audio, burned subtitles): ffprobe streams, duration, decodes cleanly, app-verified",
+               kinds == ["audio", "video"] and abs(dur - 16) < 0.1 and app_ok == 1 and dec.returncode == 0 and not dec.stderr.strip(),
+               f"streams={[(st.get('codec_type'), st.get('codec_name')) for st in pj.get('streams', [])]}, duration={dur:.3f}, ffmpeg-decode-errors={len(dec.stderr.strip())}")
+        await page.screenshot(path=str(PREV / "04b_video_export.png"))
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "1.5", "-i", str(mp4_path), "-frames:v", "1", str(PREV / "04c_exported_frame_burned_subs.png")])
+
         # 11. reopen: reload page, project comes back from IndexedDB
         await page.reload()
         try:

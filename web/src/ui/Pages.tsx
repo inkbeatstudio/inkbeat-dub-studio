@@ -10,6 +10,8 @@ import { pickFiles } from '../app/media';
 import { Btn, Panel, Select, Toggle, NumIn, Empty, Badge, fmtBytes } from './widgets';
 import { t } from './i18n';
 import type { WavFormat } from '../core/wav';
+import { exportVideo, videoExportSupported, VideoExportResult } from '../app/videoexport';
+import { downloadBytes } from '../app/media';
 
 export function Projects() {
   const projects = useStore(s => s.projects);
@@ -166,9 +168,7 @@ export function ExportPage() {
             <Btn onClick={() => exportActor(ch || undefined)}>⤓ {t('Actor package')}</Btn>
           </div>
         </Panel>
-        <Panel title={t('Video')} extra={<Badge kind="unavailable" />}>
-          <div class="small muted">{t('MP4/MOV export with the new mix and burned-in subtitles is not implemented yet (needs a WebCodecs muxer or a local encoder after license review). Export the WAV mix and mux it in your editor.')}</div>
-        </Panel>
+        <VideoExportPanel />
       </div>
       <div class="col">
         <Panel title={t('Last export verification')}>
@@ -182,6 +182,41 @@ export function ExportPage() {
         </Panel>
       </div>
     </div>
+  );
+}
+
+function VideoExportPanel() {
+  const p = useStore(s => s.project)!;
+  const [burn, setBurn] = useState<'none' | 'cues' | 'subtitles'>('none');
+  const [prog, setProg] = useState('');
+  const [res, setRes] = useState<VideoExportResult | null>(null);
+  const [ctl, setCtl] = useState<AbortController | null>(null);
+  const unsupported = videoExportSupported();
+  const run = async () => {
+    const ac = new AbortController(); setCtl(ac); setRes(null);
+    try {
+      const r = await exportVideo({ burn, signal: ac.signal, onProgress: (f, l) => setProg(`${t(l)} — ${Math.round(f * 100)}%`) });
+      setRes(r); setProg('');
+      downloadBytes(r.bytes, `${p.name.replace(/[^\p{L}\p{N}_ -]/gu, '_')}_dub.mp4`, 'video/mp4');
+      toast(r.verified ? t('Video exported and verified') : t('Video exported, verification failed — see details'), r.verified ? 'ok' : 'warn');
+    } catch (e) { setProg(''); toast((e as Error).message, (e as Error).name === 'AbortError' ? 'info' : 'error'); }
+    finally { setCtl(null); }
+  };
+  return (
+    <Panel title={t('Video (MP4 with new mix)')} extra={<Badge kind={unsupported ? 'unavailable' : 'partial'} />}>
+      {unsupported ? <div class="small muted">{unsupported}</div> : !p.video ? <div class="small muted">{t('Import a reference video first.')}</div> : <>
+        <div class="row">
+          <div style={{ width: '220px' }}><Select label="burn" value={burn} options={[['none', t('No burned-in subtitles')], ['cues', t('Burn in cue text')], ['subtitles', t('Burn in subtitle track')]]} onChange={setBurn} /></div>
+          {!ctl ? <Btn kind="primary" data-testid="export-video" onClick={run}>⤓ MP4</Btn> : <Btn kind="danger" onClick={() => ctl.abort()}>{t('Cancel')}</Btn>}
+          <span class="small mono">{prog}</span>
+        </div>
+        <div class="small muted" style={{ marginTop: '6px' }}>{t('Re-encodes the video frame by frame in the browser (WebCodecs, H.264 or VP9) — slow for long videos. Audio: the engine mix (AAC or Opus, depending on the browser).')}</div>
+        {res && <div style={{ marginTop: '8px' }} data-testid="video-report">
+          <div>{res.verified ? <span class="badge real">VERIFIED</span> : <span class="badge unavailable">NOT VERIFIED</span>} <span class="small mono">{res.videoCodec} + {res.audioCodec} · {res.frames} {t('frames')} · {(res.bytes.length / 1e6).toFixed(1)} MB · {(res.ms / 1000).toFixed(1)} s</span></div>
+          <div class="small muted">{res.checks.join(' · ')}</div>
+        </div>}
+      </>}
+    </Panel>
   );
 }
 

@@ -163,3 +163,17 @@ describe('speaker detection on import', () => {
     expect(r.cues[1].speaker).toBeUndefined();
   });
 });
+
+import { inspectMp4 } from '../src/core/mp4inspect';
+import { readFileSync } from 'node:fs';
+describe('mp4 inspector', () => {
+  it('reads tracks/durations of the ffmpeg-generated fixture', () => {
+    const info = inspectMp4(new Uint8Array(readFileSync(new URL('../public/fixtures/demo_episode.mp4', import.meta.url))));
+    const v = info.tracks.find(t => t.handler === 'vide')!, a = info.tracks.find(t => t.handler === 'soun')!;
+    expect(v.codec).toBe('avc1'); expect(v.width).toBe(640); expect(v.height).toBe(360);
+    expect(v.durationSec).toBeCloseTo(16, 1);
+    expect(a.codec).toBe('mp4a'); expect(a.sampleRate).toBe(48000); expect(a.channels).toBe(2);
+    expect(info.fastStart).toBe(true);
+    expect(() => inspectMp4(new Uint8Array(64))).toThrow();
+  });
+});

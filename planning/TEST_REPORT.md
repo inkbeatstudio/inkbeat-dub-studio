@@ -19,9 +19,9 @@ node scripts/build.mjs && node scripts/serve.mjs 8799 & python3 tests/e2e/test_w
 | Рівень | Набір | Результат |
 |---|---|---|
 | Native C++ (host) | dsp (16), loudness (7), engine (11) | **3/3 suites, 34/34 cases pass** |
-| Web unit | time, model/edit/history/migration, formats (SRT/VTT/ASS/CSV/WAV/ZIP/RPP), wasm (спільний рушій), storage (IndexedDB), archive, VAD/QC | **50/50 pass** |
+| Web unit (51) | time, model/edit/history/migration, formats (SRT/VTT/ASS/CSV/WAV/ZIP/RPP), wasm (спільний рушій), storage (IndexedDB), archive, VAD/QC | **51/51 pass** (включно з інспектором MP4 на фікстурі) |
 | Type check | `tsc --noEmit` strict | pass |
-| Browser E2E | tests/e2e/test_workbench.py | **19/19 pass** |
+| Browser E2E | tests/e2e/test_workbench.py | **20/20 pass** |
 
 ### Ключові виміряні значення (а не цілі)
 - EQ peak +6 дБ @1 кГц: виміряно 6.0 ± 0.1 дБ; HPF 80 Гц: −3.0 ± 0.2 дБ на 80 Гц, < −20 дБ на 20 Гц.
@@ -31,11 +31,12 @@ node scripts/build.mjs && node scripts/serve.mjs 8799 & python3 tests/e2e/test_w
 - Спектральний денойз (синтетичний шум + тон 440 Гц): шум ≤ −12 дБ, кореляція з тоном > 0.98. **Синтетичний тест, не гарантія на реальних записах.**
 - Рендер незалежний від розбиття на блоки (preview == export): макс. різниця < 1e-6 (host і wasm).
 - E2E експорт міксу: 48000 Гц, 24-bit, 2 канали, 768000 кадрів = точна довжина таймлайну 16 с; пік ≈ 0.44.
+- Відеоекспорт E2E: MP4 `h264` + `opus` (AAC-енкодер відсутній у Chrome for Testing на Linux), тривалість 16.020 с (Opus priming), ffmpeg декодує без помилок, кадр 1.5 с показує таймкод 00:00:01:13 (кадр 38 = 1.52 с) з вшитим текстом репліки.
 - QC-рендер міксу демо (16 с): ≈ 0.4 с, ≈ 39× реального часу (headless Chrome, цей контейнер).
 - Дрейф A/V у headless Chrome: середній ≈ 21 мс, макс. ≈ 53 мс, 0 жорстких ресинхронізацій (вимір через `HTMLVideoElement.currentTime`; headless без реального аудіовиходу — **не репрезентативно** для ПК користувача чи телефона).
 
 ## E2E сценарій (усі pass)
-boot → create project/autosave → import MP4+SRT (4 репліки) → запис дубля з simulated mic (пре-рол, відлік, автостоп) → імпорт WAV-дубля → затвердження → пресет EQ + A/B → відтворення → експорт WAV (перевірено декодуванням) → експорт SRT → reload (персистентність) → QC з LUFS → «краш» під час запису (reload) → відновлення з журналу → 5 візуальних знімків без горизонтального переповнення → без помилок консолі.
+boot → create project/autosave → import MP4+SRT (4 репліки) → запис дубля з simulated mic (пре-рол, відлік, автостоп) → імпорт WAV-дубля → затвердження → пресет EQ + A/B → відтворення → експорт WAV (перевірено декодуванням) → експорт SRT → експорт MP4 з вшитими субтитрами (ffprobe/ffmpeg) → reload (персистентність) → QC з LUFS → «краш» під час запису (reload) → відновлення з журналу → 5 візуальних знімків без горизонтального переповнення → без помилок консолі.
 
 ## Skipped / Blocked / Not executed
 - **BAT/PS1 на Windows** — не виконувались (немає Windows; завантаження PowerShell для Linux заблоковане політикою середовища).
