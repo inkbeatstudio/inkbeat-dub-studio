@@ -4,6 +4,7 @@
 | Залежність | Версія | Роль | Ліцензія коду | Ваги | Розповсюджується в dist? | Рішення |
 |---|---|---|---|---|---|---|
 | preact | 10.29.8 | UI runtime | MIT | — | так (у app.js) | Approved; текст ліцензії в THIRD_PARTY_NOTICES.md |
+| mp4-muxer | 5.2.2 | MP4 мукс (відеоекспорт) | MIT | — | так (у app.js) | Approved; deprecated upstream (→ mediabunny, MPL-2.0 — потребує рішення) |
 | esbuild | 0.28.2 | збірка | MIT | — | ні | Approved (dev) |
 | typescript | 5.9.3 | type-check | Apache-2.0 | — | ні | Approved (dev) |
 | vitest | 2.1.9 | unit-тести | MIT | — | ні | Approved (dev) |
