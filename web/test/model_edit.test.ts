@@ -108,3 +108,34 @@ describe('migration', () => {
     expect(migrateProject(JSON.parse(JSON.stringify(p)))).toEqual(p);
   });
 });
+
+describe('ripple, slip, automation editing', () => {
+  const setup = () => {
+    const p = createProject('r'); const a = E.addTrack(p, 'A'), b = E.addTrack(p, 'B');
+    const m = media(48000 * 10); E.addMedia(p, m);
+    const mk = (tr: string, start: number, src = 0) => E.addClip(p, { trackId: tr, mediaId: m.id, name: 'c', start, srcOffset: src, length: 1000, gainDb: 0, fadeIn: 0, fadeOut: 0, muted: false });
+    return { p, a, b, c1: mk(a.id, 0), c2: mk(a.id, 2000), c3: mk(a.id, 5000), d1: mk(b.id, 5000, 100) };
+  };
+  it('ripple delete closes the gap on the same track only', () => {
+    const { p, c1, c2, c3, d1 } = setup();
+    expect(E.rippleDelete(p, c1.id)).toBe(2);
+    expect(p.clips.find(c => c.id === c2.id)!.start).toBe(1000);
+    expect(p.clips.find(c => c.id === c3.id)!.start).toBe(4000);
+    expect(p.clips.find(c => c.id === d1.id)!.start).toBe(5000);
+  });
+  it('slip shifts source offset within media bounds', () => {
+    const { p, d1 } = setup();
+    E.slipClip(p, d1.id, 500); expect(d1.srcOffset).toBe(600); expect(d1.start).toBe(5000);
+    E.slipClip(p, d1.id, -10000); expect(d1.srcOffset).toBe(0);
+    E.slipClip(p, d1.id, 1e9); expect(d1.srcOffset).toBe(48000 * 10 - 1000);
+  });
+  it('automation points stay sorted and moves are bounded by neighbours', () => {
+    const { p, a } = setup();
+    E.addAutomationPoint(p, a.id, 1000, 0); E.addAutomationPoint(p, a.id, 3000, -6);
+    expect(E.addAutomationPoint(p, a.id, 2000, -3)).toBe(1);
+    E.moveAutomationPoint(p, a.id, 1, 5000, -100);
+    expect(a.automation![1]).toEqual({ pos: 3000, db: -96 });
+    E.deleteAutomationPoint(p, a.id, 0); E.deleteAutomationPoint(p, a.id, 0); E.deleteAutomationPoint(p, a.id, 0);
+    expect(a.automation).toBeUndefined();
+  });
+});

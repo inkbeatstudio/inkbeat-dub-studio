@@ -37,6 +37,7 @@ export interface AppState {
   videoUrl?: string;
   embed: boolean;
   peaksV: number;
+  autoEdit: boolean;
 }
 
 type L = () => void;
@@ -56,7 +57,7 @@ export const store = new AppStore({
   lang: (params.get('lang') as Lang) || savedPrefs.lang || 'uk', theme: (params.get('theme') as Theme) || savedPrefs.theme || 'dark',
   textScale: Number(params.get('scale')) || savedPrefs.textScale || 1,
   sel: {}, toasts: [], saveState: 'saved', zoom: 80, scroll: 0,
-  mic: { open: false, label: '', simulated: false }, rec: { active: false }, unfinished: 0, embed: params.has('embed'), peaksV: 0,
+  mic: { open: false, label: '', simulated: false }, rec: { active: false }, unfinished: 0, embed: params.has('embed'), peaksV: 0, autoEdit: false,
 });
 
 export function useStore<T>(sel: (s: AppState) => T): T {

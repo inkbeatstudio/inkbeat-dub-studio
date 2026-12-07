@@ -6,7 +6,7 @@ import * as E from '../core/edit';
 import { useTransport } from './hooks';
 import { Btn } from './widgets';
 import { Studio, addCueAtPlayhead } from './Studio';
-import { Timeline, splitSelected, deleteSelected } from './Timeline';
+import { Timeline, splitSelected, deleteSelected, rippleDeleteSelected } from './Timeline';
 import { Mixer } from './Mixer';
 import { Script, Subtitles, Characters } from './Workspaces';
 import { Projects, QC, ExportPage, Models, Settings, Help } from './Pages';
@@ -94,6 +94,7 @@ export function App() {
       if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); redo(); return; }
       if ((e.ctrlKey || e.metaKey) && k === 's') { e.preventDefault(); saveNow(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.shiftKey && (k === 'delete' || k === 'backspace')) { rippleDeleteSelected(); return; }
       if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
       else if (k === 'escape') { if (store.state.rec.active) stopTake(); else runtime.stop(); }
       else if (k === 'home') seek(0);
