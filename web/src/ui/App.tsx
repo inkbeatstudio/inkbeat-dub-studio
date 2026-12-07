@@ -9,15 +9,19 @@ import { Studio, addCueAtPlayhead } from './Studio';
 import { Timeline, splitSelected, deleteSelected, rippleDeleteSelected } from './Timeline';
 import { Mixer } from './Mixer';
 import { Script, Subtitles, Characters } from './Workspaces';
-import { Projects, QC, ExportPage, Models, Settings, Help } from './Pages';
+import { Projects, QC, ExportPage, Settings, Help } from './Pages';
+import { ModelsPage } from './ModelsPage';
 import { Lab } from './Lab';
 import { Actions } from './Actions';
 import { MediaLib } from './MediaLib';
+import { Analysis } from './Analysis';
+import { UpdateBanner } from './UpdateBanner';
+import { initUpdates } from '../app/updates';
 import { t } from './i18n';
 import { pickFiles } from '../app/media';
 
 const TABS: [Workspace, string][] = [
-  ['projects', 'Projects'], ['studio', 'Dubbing'], ['script', 'Script'], ['timeline', 'Timeline'], ['mixer', 'Mixer'],
+  ['projects', 'Projects'], ['analysis', 'Analysis'], ['studio', 'Dubbing'], ['script', 'Script'], ['timeline', 'Timeline'], ['mixer', 'Mixer'],
   ['subtitles', 'Subtitles'], ['characters', 'Characters'], ['actions', 'Actions'], ['media', 'Media'], ['qc', 'QC'], ['export', 'Export'], ['models', 'Models'], ['settings', 'Settings'], ['lab', 'Visual Lab'], ['help', 'Help'],
 ];
 
@@ -84,6 +88,7 @@ export function App() {
     document.documentElement.style.setProperty('--scale', String(s.textScale));
     document.documentElement.lang = s.lang;
   }, [s.theme, s.textScale, s.lang]);
+  useEffect(() => { if (!store.state.embed) initUpdates(); }, []);
   useEffect(() => {
     const ws = new URLSearchParams(location.search).get('ws') as Workspace | null;
     if (ws) store.set({ workspace: ws });
@@ -132,12 +137,14 @@ export function App() {
         </span>
         <Transport />
       </header>
-      <nav class="tabs" role="tablist">
+      <nav class="tabs" role="tablist" onWheel={e => { const el = e.currentTarget as HTMLElement; if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { el.scrollLeft += e.deltaY; e.preventDefault(); } }}>
         {TABS.filter(([k]) => !(s.embed && k === 'lab')).map(([k, label]) => <button role="tab" aria-selected={s.workspace === k} data-testid={`tab-${k}`} onClick={() => store.set({ workspace: k })}>{t(label)}</button>)}
       </nav>
+      <UpdateBanner />
       <main class="ws">
         {needProject && !s.project ? <div class="empty"><p>{t('No project open.')}</p><Btn kind="primary" onClick={() => store.set({ workspace: 'projects' })}>{t('Go to Projects')}</Btn></div> :
           s.workspace === 'projects' ? <Projects /> :
+          s.workspace === 'analysis' ? <Analysis /> :
           s.workspace === 'studio' ? <Studio /> :
           s.workspace === 'script' ? <Script /> :
           s.workspace === 'timeline' ? <Timeline /> :
@@ -148,7 +155,7 @@ export function App() {
           s.workspace === 'media' ? <MediaLib /> :
           s.workspace === 'qc' ? <QC /> :
           s.workspace === 'export' ? <ExportPage /> :
-          s.workspace === 'models' ? <Models /> :
+          s.workspace === 'models' ? <ModelsPage /> :
           s.workspace === 'settings' ? <Settings /> :
           s.workspace === 'lab' ? <Lab /> : <Help />}
       </main>

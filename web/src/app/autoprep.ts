@@ -1,0 +1,185 @@
+// Automatic project preparation and automatic take processing.
+// Everything here is heuristic (no ML): results are suggestions marked in the
+// project (origin 'vad', notes, "Speaker N" characters) and fully editable.
+import { store, runtime, edit, getVideoUrl, saveNow, getDb, computePeaks, toast } from './store';
+import { byId, Project, uid, MediaAsset, ID, ProjectSettings } from '../core/model';
+import { mixToMono, firstOnset, VadRegion } from '../core/vad';
+import { alignCuesToSpeech, detectSceneCuts } from '../core/autoanalysis';
+import { encodeWav } from '../core/wav';
+import { msToSamples } from '../core/time';
+import * as E from '../core/edit';
+import type { Analysis } from '../engine/wasm';
+import { originalReference } from './process';
+import { startAnalysis, AnalysisJob } from './analysisClient';
+import { DEFAULT_POLICY, ProcessingPolicy } from './device';
+
+export let currentJob: AnalysisJob | null = null;
+export let policy: ProcessingPolicy = { ...DEFAULT_POLICY };
+export function setPolicy(p: ProcessingPolicy) { policy = p; }
+
+export interface AutoPrepOptions { cues: boolean; align: boolean; speakers: 'auto' | 'off' | number; scenes: boolean }
+export const DEFAULT_AUTOPREP: AutoPrepOptions = { cues: true, align: true, speakers: 'auto', scenes: true };
+
+export interface AutoProcessSettings { enabled: boolean; declick: boolean; denoise: boolean; align: boolean; matchEq: boolean; normalize: boolean; duck: boolean }
+export const DEFAULT_AUTOPROCESS: AutoProcessSettings = { enabled: true, declick: true, denoise: true, align: true, matchEq: false, normalize: true, duck: true };
+export const autoProcessSettings = (s: ProjectSettings): AutoProcessSettings => ({ ...DEFAULT_AUTOPROCESS, ...(s.autoProcess ?? {}) });
+
+export interface AutoPrepReport {
+  ms: number; speechRegions: VadRegion[]; cuesCreated: number; cuesAligned: number;
+  speakers: { k: number; silhouette: number; assigned: number }; sceneCuts: number[];
+  original?: Analysis; log: string[]; regionSpeaker: number[]; engine?: 'silero' | 'energy';
+}
+
+function originalPcm(p: Project): { mono: Float32Array; offset: number } | null {
+  const orig = p.clips.find(c => byId(p.tracks, c.trackId)?.kind === 'original');
+  const pcm = orig && runtime.pcm.get(orig.mediaId);
+  if (!orig || !pcm) return null;
+  return { mono: mixToMono(pcm).subarray(orig.srcOffset, orig.srcOffset + orig.length), offset: orig.start };
+}
+
+
+/** Sample the reference video and return scene-cut times (seconds). */
+export async function scanSceneCuts(url: string, duration: number, onProgress?: (f: number) => void): Promise<number[]> {
+  const fps = duration > 300 ? 1 : duration > 60 ? 2 : 4;
+  const v = document.createElement('video');
+  v.muted = true; v.preload = 'auto'; v.src = url;
+  await new Promise<void>((res, rej) => { v.onloadeddata = () => res(); v.onerror = () => rej(new Error('video not decodable')); });
+  const c = document.createElement('canvas'); c.width = 8; c.height = 4;
+  const g = c.getContext('2d', { willReadFrequently: true })!;
+  const sigs: Float32Array[] = [], times: number[] = [];
+  const n = Math.floor(duration * fps);
+  for (let i = 0; i < n; i++) {
+    const t = Math.min(duration - 0.05, (i + 0.5) / fps);
+    await new Promise<void>(res => { const h = () => { v.removeEventListener('seeked', h); res(); }; v.addEventListener('seeked', h); v.currentTime = t; });
+    g.drawImage(v, 0, 0, 8, 4);
+    const d = g.getImageData(0, 0, 8, 4).data;
+    const s = new Float32Array(96); for (let k = 0, j = 0; k < d.length; k += 4) { s[j++] = d[k] / 255; s[j++] = d[k + 1] / 255; s[j++] = d[k + 2] / 255; }
+    sigs.push(s); times.push(t);
+    if (i % 8 === 0) onProgress?.(i / n);
+  }
+  v.removeAttribute('src'); v.load();
+  return detectSceneCuts(sigs, times).map(x => Math.max(0, x - 0.5 / fps));
+}
+
+export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onProgress?: (s: string) => void): Promise<AutoPrepReport> {
+  const p = store.state.project; const w = runtime.wasm;
+  if (!p || !w) throw new Error('No project');
+  const t0 = performance.now();
+  const rep: AutoPrepReport = { ms: 0, speechRegions: [], cuesCreated: 0, cuesAligned: 0, speakers: { k: 0, silhouette: 0, assigned: 0 }, sceneCuts: [], log: [], regionSpeaker: [] };
+  const r = p.sampleRate;
+  const orig = originalPcm(p);
+  let cluster: { k: number; silhouette: number; labels: number[] } | null = null;
+  if (orig) {
+    onProgress?.('Analysing original audio');
+    rep.original = w.analyze([orig.mono], r);
+    // Speech + voices run in a background worker (Silero VAD v5 via onnxruntime-web, single thread).
+    currentJob = startAnalysis(orig.mono, r, { engine: policy.engine, speakers: opts.speakers }, (stage, f) => onProgress?.(`${stage} ${Math.round(f * 100)}%`));
+    try {
+      const res = await currentJob.promise;
+      rep.speechRegions = res.regions.map(x => ({ ...x, start: x.start + orig.offset, end: x.end + orig.offset }));
+      rep.log.push(`${rep.speechRegions.length} speech regions (${res.engine === 'silero' ? 'Silero VAD v5' : 'energy VAD'}, ${(res.ms / 1000).toFixed(1)} s in background)`);
+      if (res.engineNote) rep.log.push(res.engineNote);
+      rep.engine = res.engine;
+      if (opts.speakers !== 'off') cluster = { k: res.k, silhouette: res.silhouette, labels: res.labels };
+    } finally { currentJob = null; }
+  } else rep.log.push('No Original track audio — speech/voice analysis skipped');
+
+  let sceneTimes: number[] = [];
+  const vmedia = p.video && byId(p.media, p.video.mediaId);
+  const vurl = p.video && getVideoUrl(p.video.mediaId);
+  if (opts.scenes && vmedia && vurl) {
+    onProgress?.('Scanning video for scene cuts');
+    try { sceneTimes = await scanSceneCuts(vurl, vmedia.durationSec, f => onProgress?.(`Scanning video ${Math.round(f * 100)}%`)); rep.log.push(`${sceneTimes.length} scene cuts`); }
+    catch (e) { rep.log.push(`Scene scan skipped: ${(e as Error).message}`); }
+  }
+  rep.sceneCuts = sceneTimes;
+
+  rep.regionSpeaker = cluster?.labels ?? [];
+  if (cluster) rep.speakers = { k: cluster.k, silhouette: cluster.silhouette, assigned: 0 };
+
+  edit('Auto-prepare project', d => {
+    const regions = rep.speechRegions;
+    if (opts.cues && regions.length && !d.cues.length) {
+      for (const [i, reg] of regions.entries()) E.addCue(d, reg.start, reg.end, { origin: 'vad', confidence: reg.confidence, notes: `Auto: speech region, confidence ${(reg.confidence * 100).toFixed(0)}%${cluster && cluster.labels[i] >= 0 ? `, voice ${cluster.labels[i] + 1}` : ''}` });
+      rep.cuesCreated = regions.length;
+    } else if (opts.align && regions.length) {
+      const free = d.cues.filter(c => !d.takes.some(t => t.cueId === c.id));
+      const res = alignCuesToSpeech(free, regions, msToSamples(400, r), msToSamples(120, r));
+      free.forEach((c, i) => { if (res[i].matched) { c.start = res[i].start; c.end = res[i].end; rep.cuesAligned++; } });
+      E.renumberCues(d);
+    }
+    if (cluster && cluster.k > 0) {
+      const chars: ID[] = [];
+      for (let s = 0; s < cluster.k; s++) {
+        const name = `Speaker ${s + 1}`;
+        const ex = d.characters.find(c => c.name === name);
+        chars.push((ex ?? E.addCharacter(d, name, { notes: 'Auto-detected voice cluster (pitch/timbre heuristic) — rename or merge' })).id);
+      }
+      for (const c of d.cues) {
+        if (c.characterId) continue;
+        let best = -1, bo = 0;
+        regions.forEach((reg, i) => { const o = Math.min(c.end, reg.end) - Math.max(c.start, reg.start); if (o > bo && cluster.labels[i] >= 0) { bo = o; best = cluster.labels[i]; } });
+        if (best >= 0) { c.characterId = chars[best]; E.ensureCharacterTrack(d, c.characterId); rep.speakers.assigned++; }
+      }
+    }
+    if (sceneTimes.length) {
+      d.markers = d.markers.filter(m => !m.name.startsWith('Scene '));
+      sceneTimes.forEach((t, i) => E.addMarker(d, Math.round(t * r) + (d.video?.offset ?? 0), `Scene ${i + 2}`));
+    }
+    d.analysis = { engine: rep.engine, at: new Date().toISOString(), speechRegions: regions.map(x => [x.start, x.end]), regionSpeaker: rep.regionSpeaker, sceneCuts: sceneTimes, original: rep.original ? { lufs: rep.original.integratedLufs, tp: rep.original.truePeakDb, noise: rep.original.noiseFloorDb, lra: rep.original.lra } : undefined, speakers: rep.speakers };
+  });
+  await saveNow();
+  rep.ms = performance.now() - t0;
+  return rep;
+}
+
+// ---- automatic processing of a new take -------------------------------------
+export async function autoProcessTake(takeId: ID): Promise<string[]> {
+  const p = store.state.project; const w = runtime.wasm; const db = getDb();
+  if (!p || !w || !db) return [];
+  const cfg = autoProcessSettings(p.settings);
+  if (!cfg.enabled) return [];
+  const tk = byId(p.takes, takeId); const clip = tk && byId(p.clips, tk.clipId); const cue = tk && byId(p.cues, tk.cueId);
+  const pcm = clip && runtime.pcm.get(clip.mediaId);
+  if (!tk || !clip || !cue || !pcm) return [];
+  const r = p.sampleRate, log: string[] = [];
+  let chs: Float32Array[] = pcm.map(ch => ch.slice(clip.srcOffset, clip.srcOffset + clip.length));
+  let changed = false;
+  if (cfg.declick) { let n = 0; chs = chs.map(ch => { const x = w.declick(ch, 8, 48); n += x.clicks; return x.out; }); if (n) { changed = true; log.push(`declick: ${n}`); } }
+  // Noise profile = recorded pre-roll before the cue starts (actor is silent there).
+  const preLen = Math.min(Math.max(0, cue.start - clip.start), Math.round(1.5 * r)) - Math.round(0.15 * r);
+  if (cfg.denoise && preLen >= 4096) {
+    const a = w.analyze(chs.map(ch => ch.subarray(0, preLen)), r);
+    if (a.rmsDb > -58) { try { chs = chs.map(ch => w.denoise(ch, 0, preLen, 12, 1.3)); changed = true; log.push(`denoise (pre-roll noise ${a.rmsDb.toFixed(1)} dBFS)`); } catch { /* too short */ } }
+    else log.push(`denoise skipped (quiet pre-roll ${a.rmsDb.toFixed(1)} dBFS)`);
+  }
+  if (cfg.matchEq) { const ref = originalReference(p, clip.id); if (ref) { try { chs = chs.map(ch => w.matchEq(ch, ref, r, 9).out); changed = true; log.push('match EQ'); } catch { /* short */ } } }
+  let shift = 0;
+  if (cfg.align) {
+    const on = firstOnset(chs[0], r);
+    if (on !== null) { const d = cue.start - (clip.start + on); if (Math.abs(d) <= 0.5 * r && Math.abs(d) > 0.005 * r) { shift = d; log.push(`aligned ${(d / r * 1000).toFixed(0)} ms`); } }
+  }
+  let gain: number | undefined;
+  if (cfg.normalize) { const a = w.analyze(chs, r); if (a.peakDb > -60) { gain = -1 - a.peakDb; log.push(`gain ${gain.toFixed(1)} dB`); } }
+  let asset: MediaAsset | undefined;
+  if (changed) {
+    const bytes = encodeWav(chs, r, 'float32', { description: 'Auto-processed take' });
+    const src = byId(p.media, clip.mediaId);
+    asset = { id: uid(), name: `${(src?.name ?? 'take').replace(/\.[^.]+$/, '')}_auto.wav`, kind: 'audio', mime: 'audio/wav', size: bytes.length, sampleRate: r, channels: chs.length, frames: chs[0].length, durationSec: chs[0].length / r, source: 'process', parentId: clip.mediaId, createdAt: new Date().toISOString(), note: `Auto-process: ${log.join(', ')}` };
+    await db.putMedia(asset.id, new Blob([bytes as BlobPart], { type: 'audio/wav' }));
+    runtime.setPcm(asset.id, chs); computePeaks(asset.id, chs);
+  }
+  if (!asset && !shift && gain === undefined) return log;
+  edit('Auto-process take', d => {
+    const c = byId(d.clips, clip.id)!;
+    if (asset) { E.addMedia(d, asset); c.mediaId = asset.id; c.srcOffset = 0; c.length = asset.frames; const t = byId(d.takes, takeId); if (t) t.mediaId = asset.id; }
+    if (shift) E.moveClip(d, c.id, c.start + shift);
+    if (gain !== undefined) E.setClipProps(d, c.id, { gainDb: gain });
+    if (cfg.duck) { const o = d.tracks.find(t => t.kind === 'original'); if (o) E.setAutomation(d, o.id, E.duckingPoints(d, o.id)); }
+  });
+  if (cfg.duck) log.push('original ducked');
+  await saveNow();
+  return log;
+}
+
+export { toast };

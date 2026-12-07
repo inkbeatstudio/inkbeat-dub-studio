@@ -102,6 +102,11 @@ export class PeakCache {
 }
 
 export function downloadBytes(data: Uint8Array | string, name: string, mime = 'application/octet-stream') {
+  // Android WebView cannot follow blob: downloads; the native app saves and opens the share sheet instead.
+  if ((window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()) {
+    import('./nativeSave').then(m => m.saveNative(data, name)).catch(e => console.error('native save failed', e));
+    return;
+  }
   const blob = new Blob([data as BlobPart], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

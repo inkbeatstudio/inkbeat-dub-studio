@@ -32,7 +32,7 @@ Flutter SDK недоступний у середовищі розробки (sto
 | P0-13 | Відеоекспорт (mux) | Implemented+Tested (Partial) | E2E: MP4 H.264+Opus (у Linux Chrome немає AAC-енкодера), 16.02 с, ffprobe 2 потоки, ffmpeg-декодування без помилок, вшиті субтитри (docs/previews/04c). Покадрове перекодування — повільно для довгих відео |
 | P0-14 | Web workbench E2E | Implemented+Tested | tests/e2e/test_workbench.py 26/26 |
 | P0-15 | Host QA (CTest, browser E2E, screenshots) | Implemented; Android compile — Blocked | RUN_TESTS.sh |
-| P0-16 | Лаунчер | Implemented, **не перевірено на Windows** | START_PREVIEW.bat/.ps1, STOP_PREVIEW, serve.ps1 |
+| P0-16 | Лаунчер | Implemented+Tested on Windows (користувач, 2026-12-07; після виправлення шляхів) | START_PREVIEW.bat/.ps1, STOP_PREVIEW, serve.ps1 |
 | P0-17 | Capability report | Implemented | вкладка «Моделі» (матриця REAL/PARTIAL/NATIVE/DEMO/UNAVAILABLE) |
 
 ### Фази ROADMAP
@@ -59,6 +59,32 @@ Flutter SDK недоступний у середовищі розробки (sto
 | Вирівнювання міксу до цільової гучності (+ лімітер за потреби) | Implemented+Tested | E2E: −11.8 → −23.0 LUFS |
 | Список перезаписів (CSV) | Implemented+Tested | library.test.ts |
 | Match EQ за оригіналом, дереверберація (+ кроки макросів, макрос «Підігнати дублі під оригінал») | Implemented+Tested | test_restore (7 кейсів), wasm.test.ts |
+
+## Сесія 3 — автоматизація дубляжу (гілка feature/auto-dub-pipeline)
+| Функція | Статус | Доказ |
+|---|---|---|
+| Автопідготовка після імпорту відео: ділянки мовлення → репліки (або вирівнювання субтитрів при розбіжності > 120 мс), групування голосів → персонажі «Speaker N» і треки, зміни сцен → маркери, гучність/шум оригіналу | Implemented+Tested (евристики, без ML) | autoanalysis.test.ts (6); E2E: 4 ділянки, 2 голоси, 2 сцени (еталон ffmpeg: 6 с і 11 с) |
+| Автообробка кожного нового дубля: деклік, шумоочищення за записаним пре-ролом (лише якщо шумно), вирівнювання початку мовлення, Match EQ (опц.), нормалізація, приглушення Оригіналу | Implemented+Tested | E2E «auto-processed copies» |
+| Вкладка «Аналіз»: огляд (мовлення за голосами, репліки, сцени), звіт, налаштування автообробки, перевірка довжини перекладу | Implemented | docs/previews/00_analysis_autoprep.png |
+| Ліміт ліпсинку для кожної репліки (символи/с, паритет складів) у «Сценарії» | Implemented+Tested | autoanalysis.test.ts |
+
+## Сесія 3b — легкий ML і контроль навантаження
+| Функція | Статус | Доказ |
+|---|---|---|
+| Silero VAD v5 (вбудована модель 2.3 МБ, onnxruntime-web, 1 потік CPU) у фоновому воркері | Implemented+Tested | silero.test.ts: 4/4 фрази eSpeak, акорд відкинуто; E2E: демо — 4 ділянки, Silero |
+| Фоновий аналіз: пауза / продовження / скасування, кешування результатів у проєкті | Implemented (E2E — запуск і результат) | analysis.worker.ts |
+| Рівні пристроїв (lite/standard/pro) і політика навантаження (рушій, лише під час заряджання) | Implemented+Tested | device.test.ts; E2E Models |
+| Менеджер моделей зі згодою; ASR (Whisper tiny/base/small), переклад (OPUS-MT en→uk), ембедінги голосу (WavLM) через transformers.js | **Implemented, NOT verified with real weights** (Hugging Face недоступний із середовища) | mlcore.test.ts (логіка з заглушками); E2E: без моделі — чесна відмова |
+| Демо: синтетичне мовлення eSpeak (2 голоси) + музичний акорд, SRT з реальних тривалостей | Implemented | scripts/make_fixtures.sh |
+
+## Сесія 4 — застосунки Windows і Android, сповіщення про оновлення (D-018)
+| Функція | Статус | Доказ |
+|---|---|---|
+| Сповіщення про нову версію (GitHub Releases), кнопка «Оновити»/«Пізніше», відмова під час запису/обробки/збереження | Implemented+Tested (web) | updates.test.ts (порівняння версій, вибір APK); E2E: немає смуги для старішої версії, є для 9.9.9, «Пізніше» ховає; docs/previews/11_update_banner.png |
+| Windows-застосунок (Electron 45, NSIS-інсталятор, `app://studio`, electron-updater: завантаження/встановлення лише за кліком) | **Implemented, NOT built here** (Electron-бінарники заблоковані) | desktop/: `npm run check` (синтаксис + 3 тести протоколу/шляхів); збірка — workflow Release |
+| Android-застосунок (Capacitor 8.6.3, мікрофон, експорт через системне меню «Поділитися», власні іконки) | **Implemented, NOT built here** (Gradle/Google Maven заблоковані) | mobile/android; nativeSave.test.ts; збірка — workflow Release |
+| CI (ci.yml) і release.yml (кожен пуш: exe+APK як artifacts; реліз — тег або «Run workflow»: чернетка → exe+latest.yml+apk → публікація) | Implemented, перевіряється прогоном у GitHub | .github/workflows |
+| Єдина версія: version.json → web/desktop/mobile/Android versionCode | Implemented | scripts/set-version.mjs |
 
 ## Що залишилось і чому (стан «завершення» в межах цього середовища)
 - **Blocked середовищем:** Flutter/Android/iOS-збірки, нативний аудіо I/O (Oboe/AAudio/Core Audio), ML-моделі (ASR/MT/сепарація/TTS) — хости SDK і моделей повертають 403. Перевірка BAT/PS1 на Windows і фізичні тести телефона — немає обладнання.

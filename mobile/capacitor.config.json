@@ -1,0 +1,7 @@
+{
+  "appId": "studio.inkbeat.dub",
+  "appName": "INKBEAT DUB STUDIO",
+  "webDir": "../dist",
+  "android": { "allowMixedContent": false, "webContentsDebuggingEnabled": false },
+  "server": { "androidScheme": "https" }
+}

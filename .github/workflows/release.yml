@@ -1,0 +1,122 @@
+# Builds the Windows installer and the Android APK.
+#  - every push to main / feature/**: builds and keeps them as workflow artifacts (no release);
+#  - pushing a tag vX.Y.Z, or "Run workflow" with release=true: also publishes GitHub release vX.Y.Z
+#    (version from version.json). The release stays a draft until every file is uploaded, so installed
+#    apps never see a half-made release.
+name: Release
+on:
+  push:
+    branches: [main, 'feature/**']
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      release: { description: 'Publish GitHub release v<version.json>', type: boolean, default: true }
+permissions:
+  contents: write
+concurrency: { group: 'apps-${{ github.ref }}', cancel-in-progress: false }
+env:
+  RELEASE: ${{ github.ref_type == 'tag' || github.event.inputs.release == 'true' }}
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - id: v
+        name: Version from version.json
+        run: |
+          V=$(node -p "require('./version.json').version")
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "v$V" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version.json ($V). Run: node scripts/set-version.mjs <version>"; exit 1; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"; echo "tag=v$V" >> "$GITHUB_OUTPUT"
+      - name: Unit tests + build
+        run: |
+          (cd web && npm ci --ignore-scripts && npx tsc -p . && npx vitest run)
+          node scripts/build.mjs
+      - uses: actions/upload-artifact@v4
+        with: { name: web-dist, path: dist, if-no-files-found: error }
+      - name: Create draft release
+        if: env.RELEASE == 'true'
+        env: { TAG: '${{ steps.v.outputs.tag }}' }
+        run: |
+          NOTES=$(node -p "require('./version.json').notes || ''")
+          if gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null | grep -q false; then
+            echo "::error::Release $TAG is already published. Bump the version: node scripts/set-version.mjs <new>"; exit 1; fi
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "INKBEAT DUB STUDIO $TAG" --notes "$NOTES"
+
+  windows:
+    needs: web
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: web-dist, path: dist }
+      - name: Build installer
+        working-directory: desktop
+        shell: bash
+        run: npm ci && npm run check && npx electron-builder --win nsis --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-installer, path: "desktop/release/*.exe", if-no-files-found: error }
+      - name: Upload to release
+        if: env.RELEASE == 'true'
+        shell: bash
+        working-directory: desktop/release
+        env: { TAG: '${{ needs.web.outputs.tag }}' }
+        run: gh release upload "$TAG" *.exe *.exe.blockmap latest.yml --clobber
+
+  android:
+    needs: web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
+      - uses: actions/download-artifact@v4
+        with: { name: web-dist, path: dist }
+      - name: Sync web assets
+        working-directory: mobile
+        run: npm ci && npx cap sync android
+      - name: Build APK
+        working-directory: mobile/android
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          V="${{ needs.web.outputs.version }}"
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/release.keystore"
+            ./gradlew --no-daemon assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/INKBEAT-DUB-STUDIO-$V.apk"
+          else
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: building a debug-signed APK (updates between builds from different machines will not install over each other)."
+            ./gradlew --no-daemon assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/INKBEAT-DUB-STUDIO-$V-debug.apk"
+          fi
+          rm -f "$RUNNER_TEMP/release.keystore"
+      - uses: actions/upload-artifact@v4
+        with: { name: android-apk, path: "${{ runner.temp }}/INKBEAT-DUB-STUDIO-*.apk", if-no-files-found: error }
+      - name: Upload to release
+        if: env.RELEASE == 'true'
+        env: { TAG: '${{ needs.web.outputs.tag }}' }
+        run: gh release upload "$TAG" "$RUNNER_TEMP"/INKBEAT-DUB-STUDIO-*.apk --clobber
+
+  publish:
+    needs: [web, windows, android]
+    if: github.ref_type == 'tag' || github.event.inputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish release (apps start showing the update notification)
+        run: gh release edit "${{ needs.web.outputs.tag }}" --repo "$GITHUB_REPOSITORY" --draft=false --latest

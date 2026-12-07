@@ -14,7 +14,7 @@ import { firstOnset } from '../core/vad';
 import { FpsId } from '../core/time';
 import { t as tr } from '../ui/i18n';
 
-export type Workspace = 'projects' | 'studio' | 'script' | 'timeline' | 'mixer' | 'subtitles' | 'characters' | 'actions' | 'media' | 'qc' | 'export' | 'models' | 'settings' | 'lab' | 'help';
+export type Workspace = 'projects' | 'analysis' | 'studio' | 'script' | 'timeline' | 'mixer' | 'subtitles' | 'characters' | 'actions' | 'media' | 'qc' | 'export' | 'models' | 'settings' | 'lab' | 'help';
 export type Lang = 'uk' | 'en';
 export type Theme = 'dark' | 'light' | 'contrast';
 
@@ -94,6 +94,7 @@ export async function boot() {
     db = await DB.open();
     runtime.onError = m => toast('Engine: ' + m, 'error');
     store.set({ ready: true, projects: await db.listProjects(), unfinished: (await db.unfinishedSessions()).length, storage: await storageEstimate() });
+    const pol = await db.kvGet<any>('policy'); if (pol) (await import('./autoprep')).setPolicy(pol);
     const last = await db.kvGet<string>('lastProject');
     const want = params.get('project');
     if (params.has('demo')) await loadDemo();
@@ -232,6 +233,7 @@ async function storeMedia(asset: MediaAsset, blob: Blob) {
 export async function importFiles(files: File[]) {
   const p = store.state.project;
   if (!p) { toast('Create or open a project first', 'warn'); return; }
+  let importedVideo = false;
   for (const f of files) {
     try {
       if (isSubtitleFile(f)) { await importSubtitleText(await f.text(), f.name); continue; }
@@ -252,6 +254,7 @@ export async function importFiles(files: File[]) {
           }
         });
         store.set({ videoUrl: im.videoUrl });
+        importedVideo = true;
       } else {
         edit(`Import audio ${f.name}`, d => {
           E.addMedia(d, im.asset);
@@ -265,6 +268,23 @@ export async function importFiles(files: File[]) {
       toast(`${f.name}: ${(e as Error).message}`, 'error', 8000);
     } finally { store.set({ busy: undefined }); }
   }
+  if (importedVideo && store.state.project?.settings.autoAnalyze !== false) await runAutoPrepare();
+}
+
+export async function runAutoPrepare() {
+  const { autoPrepare, policy } = await import('./autoprep');
+  if (policy.chargingOnly) {
+    const { detectDevice } = await import('./device');
+    const d = await detectDevice();
+    if (d.charging === false) { toast('Automatic analysis postponed: device is not charging (Models → Load policy). Run it from Analysis any time.', 'info', 9000); return; }
+  }
+  try {
+    store.set({ busy: tr('Auto-preparing project…') });
+    const r = await autoPrepare(undefined, s => store.set({ busy: tr(s) + '…' }));
+    toast(`${tr('Auto-prepare')}: ${r.speechRegions.length} ${tr('speech regions')}, ${r.cuesCreated ? r.cuesCreated + ' ' + tr('cues created') : r.cuesAligned + ' ' + tr('cues aligned')}, ${r.speakers.k} ${tr('voices')}, ${r.sceneCuts.length} ${tr('scene cuts')}`, 'ok', 9000);
+    return r;
+  } catch (e) { toast('Auto-prepare failed: ' + (e as Error).message, 'error'); }
+  finally { store.set({ busy: undefined }); }
 }
 
 export async function importSubtitleText(text: string, name = 'subtitles', asCues = true) {
@@ -273,6 +293,7 @@ export async function importSubtitleText(text: string, name = 'subtitles', asCue
   if (!r.cues.length) { toast(`${name}: ${r.errors[0] ?? 'no subtitles found'}`, 'error'); return; }
   edit(`Import subtitles ${name}`, d => {
     d.subtitles = r.cues;
+    if (asCues) d.cues = d.cues.filter(c => c.origin !== 'vad' || d.takes.some(t => t.cueId === c.id));
     if (asCues) { E.cuesFromSubtitles(d, r.cues, 'original'); for (const c of d.cues) if (c.characterId) E.ensureCharacterTrack(d, c.characterId); }
   });
   toast(`${name}: ${r.cues.length} subtitles (${r.format.toUpperCase()})${r.errors.length ? `, ${r.errors.length} skipped` : ''}`, r.errors.length ? 'warn' : 'ok');
@@ -295,8 +316,13 @@ export async function commitTake(cueId: ID, channels: Float32Array[], recordStar
   };
   await storeMedia(asset, new Blob([bytes as BlobPart], { type: 'audio/wav' }));  // durable before the journal is discarded
   runtime.setPcm(asset.id, channels); computePeaks(asset.id, channels);
-  const ok = edit(`Take for cue ${cue?.number}`, d => { E.addTake(d, cueId, asset, recordStart, latencyMs, input); });
+  let takeId: string | undefined;
+  const ok = edit(`Take for cue ${cue?.number}`, d => { takeId = E.addTake(d, cueId, asset, recordStart, latencyMs, input).id; });
   await saveNow();
+  if (ok && takeId && input !== 'recovered') {
+    try { const { autoProcessTake } = await import('./autoprep'); const log = await autoProcessTake(takeId); if (log.length) toast(`${tr('Auto-processed')}: ${log.join(', ')}`, 'info', 7000); }
+    catch (e) { toast('Auto-process failed (take kept unprocessed): ' + (e as Error).message, 'warn'); }
+  }
   return ok;
 }
 
@@ -396,6 +422,7 @@ export function seek(pos: number) { runtime.seek(pos); }
 export async function loadDemo() {
   const p = createProject('DEMO — INKBEAT test episode', '25');
   p.name = 'DEMO — INKBEAT test episode';
+  p.settings.autoAnalyze = false;  // demo sets up cues from its SRT first, then auto-prepares (align + scenes)
   setProject(p);
   store.set({ workspace: 'studio', sel: {} });
   try {
@@ -415,7 +442,9 @@ export async function loadDemo() {
       const mei = d.characters.find(c => c.name === 'Mei'); if (mei) { mei.actor = 'Actor B'; mei.voice = 'Calm, warm'; mei.color = '#6c9bd6'; }
       for (const c of d.cues) E.ensureCharacterTrack(d, c.characterId);
       d.settings.preRollMs = 3500;
+      d.settings.autoAnalyze = true;
     });
+    await runAutoPrepare();
     toast('Demo project loaded (generated test media, labeled DEMO)', 'ok');
   } catch (e) { toast('Demo fixtures unavailable: ' + (e as Error).message, 'error'); }
   await saveNow();
