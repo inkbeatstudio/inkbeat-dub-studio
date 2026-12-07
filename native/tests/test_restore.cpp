@@ -81,4 +81,47 @@ TEST(spectrogram_peak_bin) {
   CHECK(spectrogram(x.data(), 100, 1024, 512, out.data(), 100) == 0);
 }
 
+static double bandDb(const std::vector<float>& x, double f0, double f1) {
+  std::vector<float> pw(2049);
+  averageSpectrum(x.data(), (int)x.size(), 4096, pw.data());
+  double s = 0; int c = 0; for (int k = (int)(f0 / (FS / 4096)); k <= (int)(f1 / (FS / 4096)); ++k) { s += pw[k]; c++; }
+  return 10 * std::log10(s / c + 1e-30);
+}
+
+TEST(match_eq_shapes_spectrum_towards_reference) {
+  const int n = 48000 * 3;
+  auto ref = ibt::noise(0.3, n, 21), take = ibt::noise(0.3, n, 22);
+  Biquad lp; lp.c = designBiquad(kHighShelf, FS, 3000, -9, 0.707);   // reference: dull high end
+  for (auto& v : ref) v = lp.tick(0, v);
+  const double hiBefore = bandDb(take, 6000, 10000) - bandDb(ref, 6000, 10000);
+  std::vector<float> curve(2049);
+  CHECK(matchEq(take.data(), n, ref.data(), n, FS, 12, curve.data()) == 0);
+  const double hiAfter = bandDb(take, 6000, 10000) - bandDb(ref, 6000, 10000);
+  const double midAfter = bandDb(take, 400, 1200) - bandDb(ref, 400, 1200);
+  std::printf("  hiBefore %.2f hiAfter %.2f midAfter %.2f\n", hiBefore, hiAfter, midAfter);
+  CHECK(hiBefore > 7.0);
+  CHECK(std::fabs(hiAfter - midAfter) < 1.0);   // spectral shape matched (level kept neutral by design)
+  CHECK(std::fabs(midAfter) < 4.0);
+  CHECK(curve[(int)(8000 / (FS / 4096))] < -6.0);
+  CHECK(matchEq(take.data(), 100, ref.data(), n, FS, 12, nullptr) < 0);
+}
+
+TEST(dereverb_reduces_tail_keeps_direct) {
+  const int n = 48000 * 2;
+  std::vector<float> dry(n, 0.f);
+  for (int p = 4800; p < n - 24000; p += 24000) for (int i = 0; i < 480; ++i) dry[p + i] = 0.5f * (float)std::sin(2 * M_PI * 1000 * i / FS);
+  // synthetic room: exponentially decaying noise IR, RT60 = 0.8 s
+  const int irLen = 48000; auto nz = ibt::noise(1.0, irLen, 5);
+  std::vector<float> ir(irLen); for (int i = 0; i < irLen; ++i) ir[i] = (i == 0 ? 1.0f : 0.f) + (i > 240 ? 0.05f * nz[i] * (float)std::exp(-6.9078 * i / (0.8 * FS)) : 0.f);
+  std::vector<float> wet(n, 0.f);
+  for (int i = 0; i < n; ++i) if (dry[i] != 0.f) for (int k = 0; k < irLen && i + k < n; ++k) wet[i + k] += dry[i] * ir[k];
+  auto proc = wet;
+  CHECK(dereverb(proc.data(), n, FS, 0.8f, 18) == 0);
+  // tail window: 100..300 ms after first burst end; direct: the burst itself
+  const double tailBefore = ibt::rms(wet.data(), 4800 + 480 + 4800, 4800 + 480 + 14400), tailAfter = ibt::rms(proc.data(), 4800 + 480 + 4800, 4800 + 480 + 14400);
+  const double dirBefore = ibt::rms(wet.data(), 4800 + 100, 4800 + 480), dirAfter = ibt::rms(proc.data(), 4800 + 100, 4800 + 480);
+  CHECK(ibt::db(tailAfter / tailBefore) < -6.0);
+  CHECK(std::fabs(ibt::db(dirAfter / dirBefore)) < 3.0);
+}
+
 int main() { return ibt::runAll("restore"); }

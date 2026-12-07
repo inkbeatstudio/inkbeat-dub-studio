@@ -153,4 +153,100 @@ inline int spectrogram(const float* x, int n, int fftSize, int hop, float* out, 
   return frames;
 }
 
+
+// ---- STFT helper: per-frame callback modifies (re, im) bins, overlap-add ----
+template <typename F>
+inline void stftProcess(float* x, int n, int N, int H, F&& fn) {
+  float* w = allocArray<float>(N); float* re = allocArray<float>(N); float* im = allocArray<float>(N);
+  float* out = allocArray<float>(n + N); float* nrm = allocArray<float>(n + N);
+  for (int i = 0; i < N; ++i) w[i] = (float)(0.5 - 0.5 * ib::cos(2 * kPi * i / N));
+  int frame = 0;
+  for (int s = -N + H; s < n; s += H, ++frame) {
+    for (int i = 0; i < N; ++i) { const int k = s + i; re[i] = (k >= 0 && k < n ? x[k] : 0) * w[i]; im[i] = 0; }
+    fft(re, im, N, false);
+    fn(re, im, frame);
+    for (int b = 1; b < N / 2; ++b) { re[N - b] = re[b]; im[N - b] = -im[b]; }
+    im[0] = 0; im[N / 2] = 0;
+    fft(re, im, N, true);
+    for (int i = 0; i < N; ++i) { const int k = s + i; if (k >= 0 && k < n) { out[k] += re[i] * w[i]; nrm[k] += w[i] * w[i]; } }
+  }
+  for (int i = 0; i < n; ++i) x[i] = nrm[i] > 1e-6f ? sanitize(out[i] / nrm[i]) : 0.0f;
+  dealloc(w); dealloc(re); dealloc(im); dealloc(out); dealloc(nrm);
+}
+
+// Average power spectrum (N/2+1 bins).
+inline void averageSpectrum(const float* x, int n, int N, float* pw) {
+  float* w = allocArray<float>(N); float* re = allocArray<float>(N); float* im = allocArray<float>(N);
+  for (int i = 0; i < N; ++i) w[i] = (float)(0.5 - 0.5 * ib::cos(2 * kPi * i / N));
+  for (int b = 0; b <= N / 2; ++b) pw[b] = 0;
+  int frames = 0;
+  for (int s = 0; s + N <= n; s += N / 2, ++frames) {
+    for (int i = 0; i < N; ++i) { re[i] = x[s + i] * w[i]; im[i] = 0; }
+    fft(re, im, N, false);
+    for (int b = 0; b <= N / 2; ++b) pw[b] += re[b] * re[b] + im[b] * im[b];
+  }
+  for (int b = 0; b <= N / 2; ++b) pw[b] = frames ? pw[b] / frames : 0;
+  dealloc(w); dealloc(re); dealloc(im);
+}
+
+// ---- Match EQ: make `x` spectrally resemble `ref` (smoothed 1/3-octave curve,
+// clamped to +-maxDb, level-neutral in 200 Hz-4 kHz). Writes the curve (dB per
+// bin, N/2+1) to curveOut if given. Returns 0 or negative on error.
+inline int matchEq(float* x, int n, const float* ref, int nRef, double fs, float maxDb, float* curveOut) {
+  constexpr int N = 4096;
+  if (n < N || nRef < N) return -1;
+  maxDb = clampf(maxDb, 1, 24);
+  float* a = allocArray<float>(N / 2 + 1); float* b = allocArray<float>(N / 2 + 1); float* g = allocArray<float>(N / 2 + 1);
+  averageSpectrum(x, n, N, a); averageSpectrum(ref, nRef, N, b);
+  const double binHz = fs / N;
+  // 1/3-octave smoothing in log-frequency
+  for (int k = 1; k <= N / 2; ++k) {
+    const double f = k * binHz, lo = f / 1.122, hi = f * 1.122;
+    int k0 = (int)(lo / binHz), k1 = (int)(hi / binHz) + 1; if (k0 < 1) k0 = 1; if (k1 > N / 2) k1 = N / 2;
+    double sa = 0, sb = 0; for (int j = k0; j <= k1; ++j) { sa += a[j]; sb += b[j]; }
+    g[k] = (float)(10.0 * ib::log((sb + 1e-20) / (sa + 1e-20)) / 2.302585092994046);
+  }
+  g[0] = g[1];
+  double sum = 0; int cnt = 0;
+  for (int k = 1; k <= N / 2; ++k) { const double f = k * binHz; if (f >= 200 && f <= 4000) { sum += g[k]; cnt++; } }
+  const float off = cnt ? (float)(sum / cnt) : 0;
+  for (int k = 0; k <= N / 2; ++k) g[k] = clampf(g[k] - off, -maxDb, maxDb);
+  if (curveOut) for (int k = 0; k <= N / 2; ++k) curveOut[k] = g[k];
+  for (int k = 0; k <= N / 2; ++k) g[k] = dbToLin(g[k]);
+  stftProcess(x, n, N, N / 4, [&](float* re, float* im, int) { for (int k = 0; k <= N / 2; ++k) { re[k] *= g[k]; im[k] *= g[k]; } });
+  dealloc(a); dealloc(b); dealloc(g);
+  return 0;
+}
+
+// ---- Dereverb: late-reverberation spectral suppression (statistical model:
+// late power ~ exp-decayed power from T_d earlier). rt60 in seconds.
+inline int dereverb(float* x, int n, double fs, float rt60, float reductionDb) {
+  constexpr int N = 1024, H = 256;
+  if (n < N) return -1;
+  rt60 = clampf(rt60, 0.1f, 5.0f);
+  const float floorG = dbToLin(-fabs(reductionDb));
+  const double Td = 0.05;                       // late reverb starts ~50 ms after direct sound
+  const int lagFrames = (int)(Td * fs / H + 0.5) < 1 ? 1 : (int)(Td * fs / H + 0.5);
+  const float decay = (float)ib::exp(-2.0 * 6.9078 * Td / rt60);
+  const int bins = N / 2 + 1, hist = lagFrames + 1;
+  float* ring = allocArray<float>(bins * hist); float* sm = allocArray<float>(bins); float* prevG = allocArray<float>(bins);
+  for (int k = 0; k < bins; ++k) prevG[k] = 1;
+  stftProcess(x, n, N, H, [&](float* re, float* im, int frame) {
+    float* cur = ring + (frame % hist) * bins;
+    const float* past = ring + ((frame + 1) % hist) * bins;   // = frame - lagFrames
+    for (int k = 0; k < bins; ++k) {
+      const float p = re[k] * re[k] + im[k] * im[k];
+      sm[k] = 0.6f * sm[k] + 0.4f * p;
+      const float late = frame >= lagFrames ? decay * past[k] : 0.f;
+      float gk = 1.0f - late / (p + 1e-12f);
+      if (gk < floorG) gk = floorG;
+      gk = 0.5f * gk + 0.5f * prevG[k]; prevG[k] = gk;
+      re[k] *= gk; im[k] *= gk;
+      cur[k] = sm[k];
+    }
+  });
+  dealloc(ring); dealloc(sm); dealloc(prevG);
+  return 0;
+}
+
 }  // namespace ib

@@ -164,3 +164,15 @@ describe('ABI v5: buses + restoration via wasm', () => {
     expect(p.schema).toBe(4); expect(p.buses.length).toBe(2); expect(p.tracks[0].sends).toEqual([-120, -120]);
   });
 });
+
+describe('match EQ + dereverb bindings', () => {
+  it('runs through wasm and validates input length', () => {
+    const n = 48000;
+    const noise = (seed: number) => { let s = seed; return Float32Array.from({ length: n }, () => ((s = (s * 16807) % 2147483647) / 2147483647 - 0.5) * 0.5); };
+    const r = w.matchEq(noise(3), noise(7), 48000, 12);
+    expect(r.out.length).toBe(n); expect(r.curveDb.length).toBe(2049);
+    expect(Math.max(...Array.from(r.curveDb).map(Math.abs))).toBeLessThanOrEqual(12.0001);
+    expect(() => w.matchEq(new Float32Array(100), noise(1), 48000)).toThrow();
+    expect(w.dereverb(noise(5), 48000, 0.8, 12).length).toBe(n);
+  });
+});

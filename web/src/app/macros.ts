@@ -8,7 +8,7 @@ import { encodeWav } from '../core/wav';
 import { msToSamples } from '../core/time';
 import { applyPreset, FX_PRESETS } from '../engine/fxparams';
 import { runQc } from '../core/qc';
-import { fitRatio } from './process';
+import { fitRatio, originalReference } from './process';
 import * as E from '../core/edit';
 
 export interface MacroRunReport { processed: number; skipped: string[]; gainChanges: number; presets: number; qcIssues?: number; ms: number; log: string[] }
@@ -44,6 +44,15 @@ export async function runMacro(m: Macro, onProgress?: (s: string) => void): Prom
         if (!f) rep.log.push(`${tg.name}: not a take, fit skipped`);
         else if (f.ratio < 0.75 || f.ratio > 1.33) rep.log.push(`${tg.name}: ratio ×${f.ratio.toFixed(2)} outside 0.75–1.33, skipped`);
         else { chs = chs.map(ch => w.timeStretch(ch, Math.round(ch.length * f.ratio))); changedAudio = true; rep.log.push(`${tg.name}: stretched ×${f.ratio.toFixed(3)}`); }
+      }
+      else if (s.type === 'dereverb') {
+        try { chs = chs.map(ch => w.dereverb(ch, p.sampleRate, s.rt60, s.reductionDb)); changedAudio = true; rep.log.push(`${tg.name}: dereverb RT60 ${s.rt60}`); }
+        catch (e) { rep.log.push(`${tg.name}: dereverb skipped (${(e as Error).message})`); }
+      }
+      else if (s.type === 'match-eq') {
+        const ref = originalReference(p, clip.id);
+        if (!ref) rep.log.push(`${tg.name}: no Original reference, match EQ skipped`);
+        else { try { chs = chs.map(ch => w.matchEq(ch, ref, p.sampleRate, 12).out); changedAudio = true; rep.log.push(`${tg.name}: match EQ`); } catch (e) { rep.log.push(`${tg.name}: match EQ skipped (${(e as Error).message})`); } }
       }
       else if (s.type === 'normalize') {
         const a = w.analyze(chs, p.sampleRate);
