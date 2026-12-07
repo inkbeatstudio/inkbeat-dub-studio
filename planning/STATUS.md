@@ -83,7 +83,7 @@ Flutter SDK недоступний у середовищі розробки (sto
 | Сповіщення про нову версію (GitHub Releases), кнопка «Оновити»/«Пізніше», відмова під час запису/обробки/збереження | Implemented+Tested (web) | updates.test.ts (порівняння версій, вибір APK); E2E: немає смуги для старішої версії, є для 9.9.9, «Пізніше» ховає; docs/previews/11_update_banner.png |
 | Windows-застосунок (Electron 45, NSIS-інсталятор, `app://studio`, electron-updater: завантаження/встановлення лише за кліком) | **Implemented, NOT built here** (Electron-бінарники заблоковані) | desktop/: `npm run check` (синтаксис + 3 тести протоколу/шляхів); збірка — workflow Release |
 | Android-застосунок (Capacitor 8.6.3, мікрофон, експорт через системне меню «Поділитися», власні іконки) | **Implemented, NOT built here** (Gradle/Google Maven заблоковані) | mobile/android; nativeSave.test.ts; збірка — workflow Release |
-| CI (ci.yml) і release.yml (кожен пуш: exe+APK як artifacts; реліз — тег або «Run workflow»: чернетка → exe+latest.yml+apk → публікація) | Implemented, перевіряється прогоном у GitHub | .github/workflows |
+| CI (ci.yml) і release.yml (кожен пуш: exe+APK як artifacts; реліз — тег або «Run workflow»: чернетка → exe+latest.yml+apk → публікація) | Implemented+Tested у GitHub Actions (реліз v0.5.0 опубліковано) | .github/workflows |
 | Єдина версія: version.json → web/desktop/mobile/Android versionCode | Implemented | scripts/set-version.mjs |
 
 ## Що залишилось і чому (стан «завершення» в межах цього середовища)
