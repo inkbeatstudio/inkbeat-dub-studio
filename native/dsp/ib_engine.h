@@ -133,7 +133,8 @@ struct Buffer {
 
 struct Track {
   float gain = 1, pan = 0;  // pan -1..1
-  int mute = 0, solo = 0, phase = 0, active = 0, fresh = 1;  // fresh: jump gains (no ramp) on first block
+  int mute = 0, solo = 0, phase = 0, active = 0, fresh = 1;
+  float send[2] = {0, 0}, curSend[2] = {0, 0};  // post-fader aux sends (linear)  // fresh: jump gains (no ramp) on first block
   float curGainL = 1, curGainR = 1;  // smoothed
   FxChain fx;
   float peakL = 0, peakR = 0, rms = 0;
@@ -160,6 +161,11 @@ struct Track {
   }
 };
 
+struct Bus {
+  FxChain fx; float gain = 1; float peakL = 0, peakR = 0;
+  float* l = nullptr; float* r = nullptr;
+};
+
 struct Engine {
   static constexpr int kMaxTracks = 24, kMaxBuffers = 512, kMaxClips = 4096;
   double fs = 48000; int maxBlock = 128;
@@ -167,6 +173,8 @@ struct Engine {
   Buffer buffers[kMaxBuffers];
   Clip clips[kMaxClips]; int clipCount = 0;
   FxChain master; float masterGain = 1, mPeakL = 0, mPeakR = 0, mRms = 0;
+  static constexpr int kBuses = 2;
+  Bus buses[kBuses];
   float* tl = nullptr; float* tr = nullptr;
   double expectedPos = -1;
   void init(double sr, int block) {
@@ -174,10 +182,12 @@ struct Engine {
     for (auto& t : tracks) t.fx.init(sr);
     master.init(sr);
     tl = allocArray<float>(maxBlock); tr = allocArray<float>(maxBlock);
+    for (auto& b : buses) { b.fx.init(sr); b.l = allocArray<float>(maxBlock); b.r = allocArray<float>(maxBlock); }
   }
   void destroy() {
     for (auto& t : tracks) { t.fx.destroy(); t.clearAutomation(); }
     master.destroy();
+    for (auto& b : buses) { b.fx.destroy(); dealloc(b.l); dealloc(b.r); }
     for (auto& b : buffers) freeBuffer(b);
     dealloc(tl); dealloc(tr);
   }
@@ -194,7 +204,7 @@ struct Engine {
     }
     return -1;
   }
-  void resetState() { for (auto& t : tracks) { t.fx.reset(); t.fresh = 1; } master.reset(); }
+  void resetState() { for (auto& t : tracks) { t.fx.reset(); t.fresh = 1; } master.reset(); for (auto& b : buses) b.fx.reset(); }
   int addClip(const Clip& c) {
     if (clipCount >= kMaxClips || c.track < 0 || c.track >= kMaxTracks || c.buffer < 0 || c.buffer >= kMaxBuffers) return -1;
     clips[clipCount] = c; tracks[c.track].active = 1; return clipCount++;
@@ -212,6 +222,7 @@ struct Engine {
   }
   void renderBlock(double pos, int n, float* outL, float* outR) {
     zero(outL, sizeof(float) * n); zero(outR, sizeof(float) * n);
+    for (auto& b : buses) { zero(b.l, sizeof(float) * n); zero(b.r, sizeof(float) * n); }
     bool anySolo = false;
     for (auto& t : tracks) if (t.active && t.solo) anySolo = true;
     for (int ti = 0; ti < kMaxTracks; ++ti) {
@@ -249,19 +260,29 @@ struct Engine {
       float tgL = audible ? (float)(t.gain * ib::cos(a) * 1.41421356) : 0.f;
       float tgR = audible ? (float)(t.gain * ib::sin(a) * 1.41421356) : 0.f;
       if (t.phase) { tgL = -tgL; tgR = -tgR; }
-      if (t.fresh) { t.curGainL = tgL; t.curGainR = tgR; t.fresh = 0; }
+      if (t.fresh) { t.curGainL = tgL; t.curGainR = tgR; t.curSend[0] = t.send[0]; t.curSend[1] = t.send[1]; t.fresh = 0; }
       float pk = 0, pkr = 0; double acc = 0;
       for (int i = 0; i < n; ++i) {
         const float fr = (float)(i + 1) / n;
         const float gl = t.curGainL + (tgL - t.curGainL) * fr, gr = t.curGainR + (tgR - t.curGainR) * fr;
         const float l = tl[i] * gl, r = tr[i] * gr;
         outL[i] += l; outR[i] += r;
+        for (int bi = 0; bi < kBuses; ++bi) {
+          const float sg = t.curSend[bi] + (t.send[bi] - t.curSend[bi]) * fr;
+          if (sg != 0.f) { buses[bi].l[i] += l * sg; buses[bi].r[i] += r * sg; }
+        }
         const float al = fabs(l), ar = fabs(r);
         if (al > pk) pk = al; if (ar > pkr) pkr = ar;
         acc += 0.5 * ((double)l * l + (double)r * r);
       }
-      t.curGainL = tgL; t.curGainR = tgR;
+      t.curGainL = tgL; t.curGainR = tgR; t.curSend[0] = t.send[0]; t.curSend[1] = t.send[1];
       t.peakL = pk; t.peakR = pkr; t.rms = (float)ib::sqrt(acc / n);
+    }
+    for (auto& b : buses) {
+      b.fx.process(b.l, b.r, n);
+      float pl = 0, pr = 0;
+      for (int i = 0; i < n; ++i) { const float l = b.l[i] * b.gain, r = b.r[i] * b.gain; outL[i] += l; outR[i] += r; if (fabs(l) > pl) pl = fabs(l); if (fabs(r) > pr) pr = fabs(r); }
+      b.peakL = pl; b.peakR = pr;
     }
     master.process(outL, outR, n);
     float pk = 0, pkr = 0; double acc = 0;

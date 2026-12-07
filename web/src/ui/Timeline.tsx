@@ -8,6 +8,7 @@ import { Btn, Panel, Slider, Toggle, Empty, fmtDb } from './widgets';
 import { t } from './i18n';
 import { encodeWav } from '../core/wav';
 import type { Analysis } from '../engine/wasm';
+import { processClip, fitRatio } from '../app/process';
 
 const RULER = 24, CUELANE = 28, TOP = RULER + CUELANE;
 type Drag =
@@ -291,22 +292,17 @@ function ClipInspector() {
     edit('Normalize clip (gain)', d => E.setClipProps(d, clip.id, { gainDb: -1 - a.peakDb }));
     toast(`${t('Clip gain set to')} ${(-1 - a.peakDb).toFixed(2)} dB (${t('peak → -1 dBFS, non-destructive')})`, 'ok');
   };
-  const denoise = async () => {
-    const seg = pcmOf(clip); const w = runtime.wasm; const db = getDb();
-    if (!seg || !w || !db) return;
-    const nl = Math.min(seg[0].length, msToSamples(noiseMs, p.sampleRate));
-    try {
-      store.set({ busy: t('Denoising…') });
-      const out = seg.map(ch => w.denoise(ch.slice(), 0, nl, reduction, 1.5));
-      const bytes = encodeWav(out, p.sampleRate, 'float32', { description: `Denoised copy of ${media?.name}` });
-      const asset: MediaAsset = { id: uid(), name: `${(media?.name ?? 'clip').replace(/\.[^.]+$/, '')}_denoise.wav`, kind: 'audio', mime: 'audio/wav', size: bytes.length, sampleRate: p.sampleRate, channels: out.length, frames: out[0].length, durationSec: out[0].length / p.sampleRate, source: 'process', parentId: clip.mediaId, createdAt: new Date().toISOString(), note: `Spectral denoise: profile first ${noiseMs} ms, max reduction ${reduction} dB` };
-      await db.putMedia(asset.id, new Blob([bytes as BlobPart], { type: 'audio/wav' }));
-      runtime.setPcm(asset.id, out); computePeaks(asset.id, out);
-      edit('Denoise clip (new processed copy)', d => { E.addMedia(d, asset); const c = byId(d.clips, clip.id)!; c.mediaId = asset.id; c.srcOffset = 0; c.name = c.name + ' [DN]'; for (const tk of d.takes) if (tk.clipId === c.id) tk.mediaId = tk.mediaId; });
-      await saveNow();
-      toast(t('Denoised copy created; original media kept (undo restores it).'), 'ok', 7000);
-    } catch (e) { toast((e as Error).message, 'error'); } finally { store.set({ busy: undefined }); }
+  const run = async (label: string, suffix: string, note: string, fn: (seg: Float32Array[], rate: number) => Float32Array[]) => {
+    try { store.set({ busy: t(label) + '…' }); if (await processClip(clip.id, label, suffix, note, fn)) toast(`${t(label)}: ${t('processed copy created; original media kept (undo restores it).')}`, 'ok', 6000); }
+    catch (e) { toast((e as Error).message, 'error'); } finally { store.set({ busy: undefined }); }
   };
+  const w = runtime.wasm!;
+  const denoise = () => run('Denoise', 'DN', `Spectral denoise: profile first ${noiseMs} ms, max reduction ${reduction} dB`, seg => { const nl = Math.min(seg[0].length, msToSamples(noiseMs, p.sampleRate)); return seg.map(ch => w.denoise(ch, 0, nl, reduction, 1.5)); });
+  const dehum = (f0: number) => run('Dehum', `HUM${f0}`, `Notches at ${f0} Hz × 8 harmonics`, (seg, r) => seg.map(ch => w.dehum(ch, r, f0, 8, 30).out));
+  const declick = () => { let n = 0; run('Declick', 'DC', 'Impulse detector (6× local residual) + Hermite repair', seg => seg.map(ch => { const r = w.declick(ch, 6, 64); n += r.clicks; return r.out; })).then(() => toast(`${n} ${t('clicks repaired')}`, 'info')); };
+  const stretch = (ratio: number) => run('Time-stretch', `TS${Math.round(ratio * 100)}`, `WSOLA time-stretch ×${ratio.toFixed(3)}`, seg => seg.map(ch => w.timeStretch(ch, Math.max(1, Math.round(ch.length * ratio)))));
+  const pitch = (semi: number) => run('Pitch shift', `P${semi > 0 ? '+' : ''}${semi}`, `Pitch shift ${semi} semitones (duration kept)`, seg => seg.map(ch => w.pitchShift(ch, semi)));
+  const fit = fitRatio(p, clip.id);
   return (
     <Panel class="inspector" title={`${t('Clip')}: ${clip.name}`} extra={<span class="muted small mono">{formatClock(clip.start, p.sampleRate)} · {formatClock(clip.length, p.sampleRate)}</span>}>
       <div class="grid3">
@@ -335,6 +331,52 @@ function ClipInspector() {
           <Btn small onClick={denoise}>{t('Denoise → new copy')}</Btn>
         </div>
       </div>
+      <div class="grid2" style={{ marginTop: '10px' }}>
+        <div class="col small">
+          <b>{t('Repair & timing')}</b>
+          <div class="row">
+            <Btn small onClick={() => dehum(50)}>{t('Dehum')} 50 Hz</Btn><Btn small onClick={() => dehum(60)}>{t('Dehum')} 60 Hz</Btn>
+            <Btn small onClick={declick}>{t('Declick')}</Btn>
+          </div>
+          <div class="row">
+            <span class="muted">{t('Time-stretch')}:</span>
+            {[0.9, 0.95, 1.05, 1.1].map(r => <Btn small onClick={() => stretch(r)}>×{r}</Btn>)}
+            {fit && <Btn small kind="primary" disabled={fit.ratio < 0.75 || fit.ratio > 1.33} title={t('Fit take audio from cue start to clip end into the cue duration (0.75–1.33×)')} onClick={() => stretch(fit.ratio)}>{t('Fit to cue')} ×{fit.ratio.toFixed(2)}</Btn>}
+          </div>
+          <div class="row">
+            <span class="muted">{t('Pitch')}:</span>
+            {[-3, -1, 1, 3].map(sm => <Btn small onClick={() => pitch(sm)}>{sm > 0 ? '+' : ''}{sm} st</Btn>)}
+          </div>
+          <div class="muted">{t('All operations create a processed copy (WSOLA stretch/pitch can add artefacts on large ratios).')}</div>
+        </div>
+        <Spectrogram clip={clip} />
+      </div>
     </Panel>
   );
+}
+
+function Spectrogram({ clip }: { clip: Clip }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    if (!on) return;
+    const c = ref.current; const w = runtime.wasm; const pcm = runtime.pcm.get(clip.mediaId);
+    if (!c || !w || !pcm) return;
+    const seg = pcm[0].subarray(clip.srcOffset, clip.srcOffset + clip.length);
+    const sp = w.spectrogram(seg, 1024, Math.min(800, c.clientWidth || 600));
+    if (!sp.frames) return;
+    c.width = sp.frames; c.height = 256;
+    const g = c.getContext('2d')!; const img = g.createImageData(sp.frames, 256);
+    for (let x = 0; x < sp.frames; x++) for (let y = 0; y < 256; y++) {
+      const bin = Math.floor(Math.pow(sp.bins, (255 - y) / 255)) - 1;  // log frequency axis
+      const db = sp.data[x * sp.bins + Math.max(0, bin)];
+      const v = Math.max(0, Math.min(1, (db + 100) / 90));
+      const o = (y * sp.frames + x) * 4;
+      img.data[o] = Math.round(255 * Math.min(1, v * 1.6)); img.data[o + 1] = Math.round(255 * Math.max(0, v * 1.4 - 0.4)); img.data[o + 2] = Math.round(255 * Math.max(0, 0.6 - v) * (v > 0.05 ? 1 : 0.3)); img.data[o + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+  }, [on, clip.id, clip.mediaId, clip.srcOffset, clip.length]);
+  return <div class="col small"><div class="row"><b>{t('Spectrogram')}</b><Btn small pressed={on} onClick={() => setOn(!on)}>{on ? t('Hide') : t('Show')}</Btn></div>
+    {on && <canvas ref={ref} data-testid="spectrogram" style={{ width: '100%', height: '160px', imageRendering: 'pixelated', borderRadius: '6px', border: '1px solid var(--border)' }} />}
+    {on && <div class="muted">{t('Log frequency axis 20 Hz–24 kHz, −100…−10 dBFS')}</div>}</div>;
 }

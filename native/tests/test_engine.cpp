@@ -14,6 +14,7 @@ float* ib_engine_fx_params(Engine*, int); void ib_engine_fx_commit(Engine*, int)
 void ib_engine_clear_clips(Engine*);
 int ib_process_fx(const float*, float*, float*, int, double); void ib_fx_defaults(float*);
 int ib_engine_set_automation(Engine*, int, const double*, const float*, int);
+void ib_engine_set_sends(Engine*, int, float, float); void ib_engine_set_bus_gain(Engine*, int, float);
 }
 
 static const double FS = 48000;
@@ -26,7 +27,7 @@ static int ones(Engine* e, int frames, float v = 1.f) {
 }
 
 TEST(abi_basics) {
-  CHECK(ib_abi_version() == 4);
+  CHECK(ib_abi_version() == 5);
   CHECK(ib_fx_param_count() == P_COUNT);
   CHECK(ib_engine_create(10, 128) == nullptr);
 }
@@ -156,6 +157,29 @@ TEST(volume_automation_is_sample_accurate_and_partition_invariant) {
   CHECK_NEAR(ref[1000], 0.5, 1e-4);
   CHECK_NEAR(ref[2999], 0.5, 1e-4);
   double d = 0; for (int i = 0; i < 3000; ++i) d = std::fmax(d, std::fabs(ref[i] - got[i]));
+  CHECK(d < 1e-6);
+}
+
+TEST(aux_bus_send_reverb_tail) {
+  const int n = 48000;
+  std::vector<float> dryL(n), dryR(n), wetL(n), wetR(n), chk(n), chkR(n);
+  for (int pass = 0; pass < 3; ++pass) {
+    Engine* e = ib_engine_create(FS, 128);
+    int a = ib_engine_buffer_alloc(e, 100, 1);
+    ib_engine_buffer_ptr(e, a, 0)[0] = 1.f;
+    ib_engine_set_track(e, 0, 0, 0, 0, 0, 0);
+    ib_engine_add_clip(e, 0, a, 1000, 0, 100, 0, 0, 0, 0);
+    float* bf = ib_engine_fx_params(e, -2); bf[P_REV_ON] = 1; bf[P_REV_MIX] = 1; ib_engine_fx_commit(e, -2);
+    ib_engine_set_sends(e, 0, pass == 0 ? -120.f : 0.f, -120.f);
+    if (pass == 0) ib_engine_render(e, 0, n, dryL.data(), dryR.data());
+    else if (pass == 1) ib_engine_render(e, 0, n, wetL.data(), wetR.data());
+    else for (int p = 0; p < n; p += 333) ib_engine_render(e, p, std::min(333, n - p), chk.data() + p, chkR.data() + p);
+    ib_engine_destroy(e);
+  }
+  CHECK(ibt::peak(dryL.data(), 2000, n) == 0.0);          // no send: nothing after the impulse
+  CHECK(ibt::rms(wetL.data(), 3000, 20000) > 1e-4);        // send: reverb tail on the bus
+  CHECK_NEAR(wetL[1000], 1.0 + 0.0, 0.05);                 // dry impulse still present
+  double d = 0; for (int i = 0; i < n; ++i) d = std::fmax(d, std::fabs(wetL[i] - chk[i]));
   CHECK(d < 1e-6);
 }
 

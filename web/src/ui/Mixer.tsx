@@ -9,11 +9,11 @@ import { Btn, Panel, Slider, Knob, Meter, Select, fmtDb, Badge } from './widgets
 import { t } from './i18n';
 import { LOUDNESS_PROFILES } from '../core/qc';
 
-type Target = { kind: 'track'; id: string } | { kind: 'master' };
+type Target = { kind: 'track'; id: string } | { kind: 'master' } | { kind: 'bus'; index: number };
 
-function getFx(p: Project, tg: Target) { return tg.kind === 'master' ? p.master.fx : byId(p.tracks, tg.id)?.fx ?? fxDefaults(); }
+function getFx(p: Project, tg: Target) { return tg.kind === 'master' ? p.master.fx : tg.kind === 'bus' ? p.buses[tg.index].fx : byId(p.tracks, tg.id)?.fx ?? fxDefaults(); }
 function setFx(tg: Target, label: string, fn: (fx: number[]) => void, key?: string) {
-  edit(label, d => { const fx = tg.kind === 'master' ? d.master.fx : byId(d.tracks, tg.id)!.fx; fn(fx); }, key);
+  edit(label, d => { const fx = tg.kind === 'master' ? d.master.fx : tg.kind === 'bus' ? d.buses[tg.index].fx : byId(d.tracks, tg.id)!.fx; fn(fx); }, key);
 }
 
 function Strip({ tr, index, selected }: { tr: Track; index: number; selected: boolean }) {
@@ -36,6 +36,11 @@ function Strip({ tr, index, selected }: { tr: Track; index: number; selected: bo
         <Btn small pressed={tr.phase} title={t('Phase invert')} onClick={() => edit('Phase', d => E.updateTrack(d, tr.id, { phase: !tr.phase }))}>Ø</Btn>
       </div>
       <GrReadout index={index} />
+      <div class="row" style={{ gap: '4px', justifyContent: 'center' }}>
+        {[0, 1].map(b => { const v = tr.sends?.[b] ?? -120; return <div style={{ textAlign: 'center' }}>
+          <Knob size={30} label={`${t('Send')} ${'AB'[b]}`} value={Math.max(-60, v)} min={-60} max={6} onInput={nv => edit('Send level', d => { const x = byId(d.tracks, tr.id)!; const sd: [number, number] = [...(x.sends ?? [-120, -120])] as [number, number]; sd[b] = nv <= -59.5 ? -120 : Math.round(nv * 10) / 10; x.sends = sd; }, `send:${tr.id}:${b}`)} />
+          <div class="small mono muted">{'AB'[b]} {v <= -96 ? 'off' : v.toFixed(0)}</div></div>; })}
+      </div>
       {tr.kind !== 'dialogue' && <Btn small title={t('Duck this track under dialogue takes (volume automation)')} onClick={() => edit('Auto-duck', d => E.setAutomation(d, tr.id, E.duckingPoints(d, tr.id)))}>{t('Duck')}</Btn>}
       {tr.automation?.length ? <Btn small kind="danger" title={t('Clear volume automation')} onClick={() => edit('Clear automation', d => E.setAutomation(d, tr.id, []))}>{t('auto')} ✕</Btn> : null}
     </div>
@@ -54,11 +59,24 @@ export function Mixer() {
   const p = useStore(s => s.project)!;
   const sel = useStore(s => s.sel);
   const nT = p.tracks.length;
-  const target: Target = sel.fxTrack === 'master' || !sel.fxTrack || !byId(p.tracks, sel.fxTrack) ? (sel.fxTrack === 'master' ? { kind: 'master' } : p.tracks[0] ? { kind: 'track', id: p.tracks[0].id } : { kind: 'master' }) : { kind: 'track', id: sel.fxTrack };
+  const busTarget: Target | null = sel.fxTrack === 'busA' ? { kind: 'bus', index: 0 } : sel.fxTrack === 'busB' ? { kind: 'bus', index: 1 } : null;
+  const target: Target = busTarget ? busTarget : sel.fxTrack === 'master' || !sel.fxTrack || !byId(p.tracks, sel.fxTrack) ? (sel.fxTrack === 'master' ? { kind: 'master' } : p.tracks[0] ? { kind: 'track', id: p.tracks[0].id } : { kind: 'master' }) : { kind: 'track', id: sel.fxTrack };
   return (
     <div class="col">
       <div class="mixer">
         {p.tracks.map((tr, i) => <Strip tr={tr} index={i} selected={target.kind === 'track' && target.id === tr.id} />)}
+        {p.buses.map((b, bi) => (
+          <div class={`strip ${target.kind === 'bus' && target.index === bi ? 'sel' : ''}`} style={{ '--c': 'var(--info)' }} data-testid={`bus-${bi}`}>
+            <div class="nm" title={b.name}>{b.name}</div>
+            <Btn small kind="primary" onClick={() => store.set({ sel: { ...sel, fxTrack: bi ? 'busB' : 'busA' } })}>FX {countFx(b.fx)}</Btn>
+            <div style={{ height: '62px' }} />
+            <div class="fadercol">
+              <input class="vfader" type="range" min={-60} max={12} step={0.1} value={b.gainDb} aria-label={`${b.name} ${t('volume')}`} onInput={e => edit('Bus volume', d => { d.buses[bi].gainDb = Number((e.target as HTMLInputElement).value); }, 'bus' + bi)} />
+              <Meter vertical get={s => (s.meters ? Math.max(s.meters[100 + bi * 2], s.meters[101 + bi * 2]) : 0)} />
+            </div>
+            <span class="mono small">{fmtDb(b.gainDb)} dB</span>
+          </div>
+        ))}
         <div class={`strip ${target.kind === 'master' ? 'sel' : ''}`} style={{ '--c': 'var(--text)' }}>
           <div class="nm">MASTER</div>
           <Btn small kind="primary" onClick={() => store.set({ sel: { ...sel, fxTrack: 'master' } })}>FX {countFx(p.master.fx)}</Btn>
@@ -105,15 +123,15 @@ function Mod({ title, on, onToggle, children }: { title: string; on: boolean; on
 export function FxEditor({ target }: { target: Target }) {
   const p = useStore(s => s.project)!;
   const fx = getFx(p, target);
-  const name = target.kind === 'master' ? 'MASTER' : byId(p.tracks, target.id)?.name ?? '';
-  const k = target.kind === 'master' ? 'master' : target.id;
+  const name = target.kind === 'master' ? 'MASTER' : target.kind === 'bus' ? p.buses[target.index].name : byId(p.tracks, target.id)?.name ?? '';
+  const k = target.kind === 'master' ? 'master' : target.kind === 'bus' ? 'bus' + target.index : target.id;
   const set = (i: number, v: number) => setFx(target, 'FX parameter', f => { f[i] = v; }, `fx:${k}:${i}`);
   const on = (i: number) => fx[i] > 0.5;
   const tog = (i: number) => (v: boolean) => setFx(target, 'FX toggle', f => { f[i] = v ? 1 : 0; });
   const fs = p.sampleRate;
   const [ab, setAb] = useState<string>('');
   const matchLoudness = () => {
-    if (!runtime.wasm || target.kind === 'master') return;
+    if (!runtime.wasm || target.kind !== 'track') return;
     const end = Math.min(projectEnd(p), p.sampleRate * 60);
     if (end <= 0) return;
     const dry = structuredClone(p); byId(dry.tracks, target.id)!.fx[FX.BYPASS] = 1;

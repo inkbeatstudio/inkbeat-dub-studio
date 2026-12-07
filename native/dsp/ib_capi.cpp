@@ -1,12 +1,13 @@
 // INKBEAT DUB STUDIO — versioned C ABI over the shared engine.
 // Used by: web (wasm32 via WebAssembly), host tests, future Dart FFI.
 #include "ib_engine.h"
+#include "ib_restore.h"
 
 #define IB_API extern "C" __attribute__((visibility("default"), used))
 
 using namespace ib;
 
-static constexpr int kAbiVersion = 4;
+static constexpr int kAbiVersion = 5;
 
 IB_API int ib_abi_version() { return kAbiVersion; }
 IB_API int ib_fx_param_count() { return P_COUNT; }
@@ -66,16 +67,34 @@ IB_API int ib_engine_set_automation(Engine* e, int track, const double* pos, con
   if (!e || track < 0 || track >= Engine::kMaxTracks) return -1;
   return e->tracks[track].setAutomation(pos, db, n) ? 0 : -2;
 }
+IB_API void ib_engine_set_sends(Engine* e, int track, float aDb, float bDb) {
+  if (!e || track < 0 || track >= Engine::kMaxTracks) return;
+  Track& t = e->tracks[track];
+  t.send[0] = aDb <= -96 ? 0.f : dbToLin(clampf(aDb, -96, 6));
+  t.send[1] = bDb <= -96 ? 0.f : dbToLin(clampf(bDb, -96, 6));
+}
+IB_API void ib_engine_set_bus_gain(Engine* e, int bus, float db) {
+  if (!e || bus < 0 || bus >= Engine::kBuses) return;
+  e->buses[bus].gain = db <= -96 ? 0.f : dbToLin(clampf(db, -96, 12));
+}
+// FX target ids: track >= 0, -1 master, -2 bus A, -3 bus B
+static FxChain* fxTarget(Engine* e, int track) {
+  if (track == -1) return &e->master;
+  if (track <= -2 && track >= -1 - Engine::kBuses) return &e->buses[-2 - track].fx;
+  if (track >= 0 && track < Engine::kMaxTracks) return &e->tracks[track].fx;
+  return nullptr;
+}
 IB_API float* ib_engine_fx_params(Engine* e, int track) {
   if (!e) return nullptr;
+  if (track < -1) { FxChain* c = fxTarget(e, track); return c ? c->params : nullptr; }
   if (track < 0) return e->master.params;
   if (track >= Engine::kMaxTracks) return nullptr;
   return e->tracks[track].fx.params;
 }
 IB_API void ib_engine_fx_commit(Engine* e, int track) {
   if (!e) return;
-  if (track < 0) e->master.commit();
-  else if (track < Engine::kMaxTracks) e->tracks[track].fx.commit();
+  FxChain* c = fxTarget(e, track);
+  if (c) c->commit();
 }
 IB_API void ib_engine_fx_reset(Engine* e) { if (e) e->resetState(); }
 IB_API double ib_engine_fx_response_db(Engine* e, int track, double freq) {
@@ -94,6 +113,7 @@ IB_API int ib_engine_meters(Engine* e, float* out) {
   int k = 0;
   for (auto& t : e->tracks) { out[k++] = t.peakL; out[k++] = t.peakR; out[k++] = t.rms; out[k++] = t.fx.comp.lastGr; }
   out[k++] = e->mPeakL; out[k++] = e->mPeakR; out[k++] = e->mRms; out[k++] = e->master.lim.lastGr;
+  for (auto& b : e->buses) { out[k++] = b.peakL; out[k++] = b.peakR; }
   return k;
 }
 
@@ -120,3 +140,11 @@ IB_API int ib_process_fx(const float* params, float* L, float* R, int frames, do
   return 0;
 }
 IB_API void ib_fx_defaults(float* p) { fxDefaults(p); }
+
+// ---- Restoration / editing (offline, in place or into y) ------------------
+IB_API int ib_dehum(float* x, int n, double fs, double f0, int harmonics, double q) { return dehum(x, n, fs, f0, harmonics, q); }
+IB_API int ib_declick(float* x, int n, float threshold, int maxWidth) { return declick(x, n, threshold, maxWidth); }
+IB_API int ib_time_stretch(const float* x, int n, float* y, int m, int win) { return timeStretch(x, n, y, m, win); }
+IB_API int ib_pitch_shift(const float* x, int n, float* y, double semitones, int win) { return pitchShift(x, n, y, semitones, win); }
+IB_API int ib_resample(const float* x, int n, float* y, int m) { resampleCubic(x, n, y, m); return 0; }
+IB_API int ib_spectrogram(const float* x, int n, int fftSize, int hop, float* out, int maxFrames) { return spectrogram(x, n, fftSize, hop, out, maxFrames); }

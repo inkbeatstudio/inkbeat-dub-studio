@@ -130,3 +130,37 @@ describe('automation + ducking', () => {
     expect(r.channels[0][170000]).toBeCloseTo(0.5, 4);
   });
 });
+
+describe('ABI v5: buses + restoration via wasm', () => {
+  it('track send feeds the reverb bus; stems exclude buses', () => {
+    const p = createProject('b');
+    const t = E.addTrack(p, 'VO', 'dialogue');
+    E.addMedia(p, { id: 'i', name: 'i', kind: 'audio', mime: '', size: 0, sampleRate: 48000, channels: 1, frames: 100, durationSec: 0, source: 'fixture', createdAt: '' });
+    E.addClip(p, { trackId: t.id, mediaId: 'i', name: 'i', start: 1000, srcOffset: 0, length: 100, gainDb: 0, fadeIn: 0, fadeOut: 0, muted: false });
+    const imp = new Float32Array(100); imp[0] = 1;
+    const tail = (r: ReturnType<typeof renderProject>) => r.channels[0].slice(3000, 30000).reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    expect(tail(renderProject(w, p, () => [imp], 0, 48000))).toBe(0);
+    t.sends = [0, -120];
+    expect(tail(renderProject(w, p, () => [imp], 0, 48000))).toBeGreaterThan(1e-4);
+    expect(tail(renderProject(w, p, () => [imp], 0, 48000, { soloTrackId: t.id }))).toBe(0);
+  });
+  it('dehum / declick / stretch / pitch / spectrogram bindings', () => {
+    const n = 48000;
+    const hum = Float32Array.from({ length: 2 * n }, (_, i) => 0.3 * Math.sin(2 * Math.PI * 60 * i / 48000));  // narrow notch needs ~1 s to settle
+    const d = w.dehum(hum, 48000, 60);
+    expect(d.notches).toBe(8);
+    expect(d.out.slice(72000).reduce((m, v) => Math.max(m, Math.abs(v)), 0)).toBeLessThan(0.01);
+    const s = sine(440, 0.3, n); s[5000] += 0.9;
+    expect(w.declick(s).clicks).toBe(1);
+    expect(w.timeStretch(sine(440, 0.3, n), 52800).length).toBe(52800);
+    expect(w.pitchShift(sine(440, 0.3, n), 2).length).toBe(n);
+    const sp = w.spectrogram(sine(1500, 0.5, n), 1024, 100);
+    expect(sp.frames).toBe(100); expect(sp.bins).toBe(512);
+  });
+  it('migrates schema 3 -> 4 with default buses and sends', async () => {
+    const { migrateProject } = await import('../src/core/model');
+    const v3 = { schema: 3, id: 'x', name: 'y', tracks: [{ id: 't', name: 'A', fx: [] }] };
+    const p = migrateProject(v3);
+    expect(p.schema).toBe(4); expect(p.buses.length).toBe(2); expect(p.tracks[0].sends).toEqual([-120, -120]);
+  });
+});
