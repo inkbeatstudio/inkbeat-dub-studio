@@ -1,0 +1,156 @@
+import { useEffect, useState } from 'preact/hooks';
+import { store, useStore, undo, redo, historyInfo, togglePlay, runtime, saveNow, importFiles, stopTake, startTake, seek, Workspace } from '../app/store';
+import { samplesToTimecode, FPS, formatClock } from '../core/time';
+import { byId } from '../core/model';
+import * as E from '../core/edit';
+import { useTransport } from './hooks';
+import { Btn } from './widgets';
+import { Studio, addCueAtPlayhead } from './Studio';
+import { Timeline, splitSelected, deleteSelected } from './Timeline';
+import { Mixer } from './Mixer';
+import { Script, Subtitles, Characters } from './Workspaces';
+import { Projects, QC, ExportPage, Models, Settings, Help } from './Pages';
+import { Lab } from './Lab';
+import { t } from './i18n';
+import { pickFiles } from '../app/media';
+
+const TABS: [Workspace, string][] = [
+  ['projects', 'Projects'], ['studio', 'Dubbing'], ['script', 'Script'], ['timeline', 'Timeline'], ['mixer', 'Mixer'],
+  ['subtitles', 'Subtitles'], ['characters', 'Characters'], ['qc', 'QC'], ['export', 'Export'], ['models', 'Models'], ['settings', 'Settings'], ['lab', 'Visual Lab'], ['help', 'Help'],
+];
+
+function Clock() {
+  const p = useStore(s => s.project);
+  const pos = useTransport(s => Math.floor(s.pos / 480));
+  if (!p) return <div class="tc">--:--:--:--</div>;
+  const s = pos * 480;
+  return <div class="tc" data-testid="timecode" aria-live="off">{samplesToTimecode(s, p.sampleRate, FPS[p.fps])}<small>{formatClock(s, p.sampleRate)} · {FPS[p.fps].label}</small></div>;
+}
+
+function Transport() {
+  const playing = useTransport(s => s.playing);
+  const rec = useStore(s => s.rec);
+  const p = useStore(s => s.project);
+  const sel = useStore(s => s.sel);
+  return (
+    <div class="transport">
+      <Btn icon title={t('Go to start (Home)')} onClick={() => seek(0)}>⏮</Btn>
+      <Btn icon kind={playing ? 'primary' : ''} data-testid="play" title={t('Play / stop (Space)')} onClick={togglePlay}>{playing ? '■' : '▶'}</Btn>
+      {p && (rec.active
+        ? <Btn kind="rec" class="on" onClick={stopTake}>■ REC</Btn>
+        : <Btn kind="rec" title={t('Record selected cue (R)')} disabled={!p.cues.length} onClick={() => { const c = byId(p.cues, sel.cueId) ?? p.cues[0]; if (c) startTake(c.id); }}>●</Btn>)}
+      <Clock />
+    </div>
+  );
+}
+
+function StatusBar() {
+  const p = useStore(s => s.project);
+  const mic = useStore(s => s.mic);
+  const storage = useStore(s => s.storage);
+  const unfinished = useStore(s => s.unfinished);
+  const [mem, setMem] = useState(0);
+  useEffect(() => { const id = setInterval(() => setMem(runtime.pcmBytes), 2000); return () => clearInterval(id); }, []);
+  return (
+    <div class="statusbar">
+      <span>{t('Engine')}: C++/wasm {runtime.wasm ? 'OK' : '—'} · {runtime.ctx ? `${runtime.ctx.sampleRate} Hz ${runtime.ctx.state}` : t('audio idle (press Play)')}</span>
+      <span>{t('Mic')}: {mic.open ? mic.label + (mic.simulated ? ' [SIMULATED]' : '') : t('closed')}</span>
+      <span>PCM {(mem / 1e6).toFixed(0)} MB</span>
+      {storage && <span>{t('Storage')} {(storage.usage / 1e6).toFixed(0)} MB{storage.persisted ? '' : ' (best-effort)'}</span>}
+      {unfinished > 0 && <span class="warn">{unfinished} {t('unfinished recording(s) — Projects → Recover')}</span>}
+      {p && <span>{p.tracks.length} {t('tracks')} · {p.clips.length} {t('clips')} · {p.cues.length} {t('cues')}</span>}
+    </div>
+  );
+}
+
+function SaveBadge() {
+  const st = useStore(s => s.saveState); const rev = useStore(s => s.rev);
+  const label = { saved: t('Saved'), dirty: t('Unsaved'), saving: t('Saving…'), error: t('Save error') }[st];
+  return <span class={`save ${st}`} data-testid="save-state">{label}{rev ? ` · r${rev}` : ''}</span>;
+}
+
+export function App() {
+  const s = useStore(x => x);
+  const [layout, setLayout] = useState('desktop');
+  const [drop, setDrop] = useState(false);
+  useEffect(() => {
+    const upd = () => setLayout(innerWidth < 640 ? 'phone' : innerWidth < 1100 ? 'tablet' : 'desktop');
+    upd(); addEventListener('resize', upd); return () => removeEventListener('resize', upd);
+  }, []);
+  useEffect(() => {
+    document.documentElement.dataset.theme = s.theme;
+    document.documentElement.style.setProperty('--scale', String(s.textScale));
+    document.documentElement.lang = s.lang;
+  }, [s.theme, s.textScale, s.lang]);
+  useEffect(() => {
+    const ws = new URLSearchParams(location.search).get('ws') as Workspace | null;
+    if (ws) store.set({ workspace: ws });
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const p = store.state.project;
+      const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+      if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); redo(); return; }
+      if ((e.ctrlKey || e.metaKey) && k === 's') { e.preventDefault(); saveNow(); return; }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+      else if (k === 'escape') { if (store.state.rec.active) stopTake(); else runtime.stop(); }
+      else if (k === 'home') seek(0);
+      else if (!p) return;
+      else if (k === 'r') { const c = byId(p.cues, store.state.sel.cueId) ?? p.cues[0]; if (c && !store.state.rec.active) startTake(c.id); }
+      else if (k === 's') splitSelected();
+      else if (k === 'delete' || k === 'backspace') deleteSelected();
+      else if (k === 'c') addCueAtPlayhead();
+      else if (k === 'n' || k === 'p') { const n = E.nextCue(p, store.state.sel.cueId, k === 'n' ? 1 : -1); if (n) { store.set({ sel: { ...store.state.sel, cueId: n.id } }); seek(Math.max(0, n.start - Math.round(p.settings.preRollMs * p.sampleRate / 1000))); } }
+    };
+    addEventListener('keydown', onKey);
+    const onBefore = (e: BeforeUnloadEvent) => { if (store.state.saveState === 'dirty' || store.state.rec.active) { saveNow(); e.preventDefault(); } };
+    addEventListener('beforeunload', onBefore);
+    return () => { removeEventListener('keydown', onKey); removeEventListener('beforeunload', onBefore); };
+  }, []);
+
+  if (!s.ready) return <div class="busy"><div>{t('Loading engine…')}</div></div>;
+  if (s.bootError) return <div class="empty"><h2>{t('Startup failed')}</h2><p class="mono">{s.bootError}</p><p>{t('Serve the app over http://127.0.0.1 (START_PREVIEW.bat), not file://.')}</p></div>;
+  const needProject = !['projects', 'models', 'settings', 'help', 'lab'].includes(s.workspace);
+  const hi = historyInfo();
+  return (
+    <div class="app" data-layout={layout}
+      onDragOver={e => { e.preventDefault(); setDrop(true); }} onDragLeave={e => { if (e.target === e.currentTarget) setDrop(false); }}
+      onDrop={e => { e.preventDefault(); setDrop(false); const files = Array.from(e.dataTransfer?.files ?? []); if (files.length) importFiles(files); }}>
+      <header class="topbar">
+        <span class="brand">INKBEAT <b>DUB STUDIO</b></span>
+        {s.project && <span class="projname" title={s.project.name}>{s.project.name}</span>}
+        {s.project && <SaveBadge />}
+        <span class="hide-phone">
+          <Btn small icon disabled={!hi.canUndo} title={`${t('Undo')} ${hi.undoLabel ?? ''}`} onClick={undo}>↶</Btn>{' '}
+          <Btn small icon disabled={!hi.canRedo} title={`${t('Redo')} ${hi.redoLabel ?? ''}`} onClick={redo}>↷</Btn>{' '}
+          {s.project && <Btn small onClick={async () => importFiles(await pickFiles('video/*,audio/*,.srt,.vtt,.ass,.ssa', true))} data-testid="import">⤒ {t('Import')}</Btn>}
+        </span>
+        <Transport />
+      </header>
+      <nav class="tabs" role="tablist">
+        {TABS.filter(([k]) => !(s.embed && k === 'lab')).map(([k, label]) => <button role="tab" aria-selected={s.workspace === k} data-testid={`tab-${k}`} onClick={() => store.set({ workspace: k })}>{t(label)}</button>)}
+      </nav>
+      <main class="ws">
+        {needProject && !s.project ? <div class="empty"><p>{t('No project open.')}</p><Btn kind="primary" onClick={() => store.set({ workspace: 'projects' })}>{t('Go to Projects')}</Btn></div> :
+          s.workspace === 'projects' ? <Projects /> :
+          s.workspace === 'studio' ? <Studio /> :
+          s.workspace === 'script' ? <Script /> :
+          s.workspace === 'timeline' ? <Timeline /> :
+          s.workspace === 'mixer' ? <Mixer /> :
+          s.workspace === 'subtitles' ? <Subtitles /> :
+          s.workspace === 'characters' ? <Characters /> :
+          s.workspace === 'qc' ? <QC /> :
+          s.workspace === 'export' ? <ExportPage /> :
+          s.workspace === 'models' ? <Models /> :
+          s.workspace === 'settings' ? <Settings /> :
+          s.workspace === 'lab' ? <Lab /> : <Help />}
+      </main>
+      <StatusBar />
+      <div class="toasts" role="status">{s.toasts.map(x => <div class={`toast ${x.kind}`}>{x.text}</div>)}</div>
+      {s.busy && <div class="busy"><div>{s.busy}</div></div>}
+      {drop && <div class="drop-hint">{t('Drop video, audio or subtitle files to import')}</div>}
+    </div>
+  );
+}

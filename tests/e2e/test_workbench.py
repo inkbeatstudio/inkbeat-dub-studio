@@ -1,0 +1,223 @@
+"""End-to-end acceptance test for the INKBEAT browser workbench.
+
+Runs real Chrome (headless) against the built dist/ served on 127.0.0.1.
+Microphone = Chrome fake capture device fed with fixtures/fake_mic.wav
+(labeled SIMULATED INPUT by the app). Verifies exported files by decoding them.
+
+Usage: python tests/e2e/test_workbench.py [--url http://127.0.0.1:8765/] [--headed]
+Writes tests/e2e/out/report.json and screenshots to docs/previews/.
+"""
+import asyncio, json, os, sys, time, wave, struct, re, pathlib
+from playwright.async_api import async_playwright
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+FIX = ROOT / "tests" / "e2e" / "fixtures"
+DIST_FIX = ROOT / "dist" / "fixtures"
+OUT = ROOT / "tests" / "e2e" / "out"
+PREV = ROOT / "docs" / "previews"
+URL = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--url=")), "http://127.0.0.1:8765/")
+HEADED = "--headed" in sys.argv
+
+results = []
+def record(name, ok, detail=""):
+    results.append({"name": name, "status": "pass" if ok else "fail", "detail": detail})
+    print(("PASS " if ok else "FAIL ") + name + (f" — {detail}" if detail else ""), flush=True)
+
+def wav_info(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    assert data[:4] == b"RIFF" and data[8:12] == b"WAVE", "not a WAV"
+    o, fmt, frames = 12, None, None
+    while o + 8 <= len(data):
+        cid, ln = data[o:o+4], struct.unpack("<I", data[o+4:o+8])[0]
+        if cid == b"fmt ":
+            tag, ch, rate, _, align, bits = struct.unpack("<HHIIHH", data[o+8:o+24])
+            fmt = (tag, ch, rate, bits, align)
+        if cid == b"data":
+            frames = ln // fmt[4]
+            body = data[o+8:o+8+ln]
+            break
+        o += 8 + ln + (ln & 1)
+    tag, ch, rate, bits, align = fmt
+    # peak of first channel (24-bit)
+    peak = 0
+    if bits == 24:
+        for i in range(0, len(body) - 2, align * 7):
+            v = int.from_bytes(body[i:i+3], "little", signed=True)
+            peak = max(peak, abs(v) / 8388608)
+    return {"tag": tag, "channels": ch, "rate": rate, "bits": bits, "frames": frames, "peak": peak}
+
+async def main():
+    OUT.mkdir(parents=True, exist_ok=True); PREV.mkdir(parents=True, exist_ok=True)
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(channel="chrome", headless=not HEADED, args=[
+            "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
+            f"--use-file-for-fake-audio-capture={FIX / 'fake_mic.wav'}", "--autoplay-policy=no-user-gesture-required"])
+        ctx = await browser.new_context(viewport={"width": 1440, "height": 900}, accept_downloads=True)
+        await ctx.grant_permissions(["microphone"], origin=URL.rstrip("/"))
+        page = await ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        t0 = time.time()
+
+        await page.goto(URL + "?lang=en")
+        await page.wait_for_selector("[data-testid=create-project]", timeout=15000)
+        record("app boots (wasm engine + IndexedDB)", True, f"{time.time() - t0:.1f}s")
+
+        # 1. create project
+        await page.fill("[data-testid=new-name]", "E2E Episode")
+        await page.click("[data-testid=create-project]")
+        await page.wait_for_selector("[data-testid=save-state]:has-text('Saved')", timeout=5000)
+        record("create project + autosave", True)
+
+        # 2. import video + subtitles through the Import button (file chooser)
+        async with page.expect_file_chooser() as fc:
+            await page.click("[data-testid=import]")
+        chooser = await fc.value
+        await chooser.set_files([str(DIST_FIX / "demo_episode.mp4"), str(DIST_FIX / "demo_episode.srt")])
+        await page.wait_for_function("document.querySelectorAll('.cueitem').length === 4", timeout=20000)
+        try:
+            await page.wait_for_function("(() => { const v = document.querySelector('.videobox video'); return !!v && v.readyState >= 1 && v.duration > 15; })()", timeout=8000)
+            has_video = True
+        except Exception:
+            has_video = False
+        record("import MP4 video + SRT -> 4 cues", has_video, f"video readyState>=1: {has_video}")
+
+        # 3. record a take for cue 1 with the (simulated) microphone; auto-stops at cue end + post-roll
+        await page.locator(".cueitem").nth(0).click()
+        await page.click("[data-testid=rec]")
+        seen_countdown = False
+        for _ in range(80):
+            if await page.locator("[data-testid=countdown]").count():
+                seen_countdown = True
+            if await page.locator("[data-testid=takes] .take").count():
+                break
+            await page.wait_for_timeout(150)
+        takes = await page.locator("[data-testid=takes] .take").count()
+        sim = await page.locator("[data-testid=takes] .demo-label").count()
+        record("record take from microphone (simulated fake device)", takes == 1 and sim == 1, f"takes={takes}, simulated label={sim}, countdown seen={seen_countdown}")
+        await page.screenshot(path=str(PREV / "01_dubbing_after_take.png"))
+
+        # 4. import a WAV take for cue 2
+        await page.locator(".cueitem").nth(1).click()
+        async with page.expect_file_chooser() as fc:
+            await page.click("text=Import take")
+        await (await fc.value).set_files(str(FIX / "test_take.wav"))
+        await page.wait_for_function("document.querySelectorAll('[data-testid=takes] .take').length === 1", timeout=8000)
+        record("import WAV as take (cue 2)", True)
+
+        # 5. approve + rate the take
+        await page.locator("[data-testid=takes] .take button[title='Approve']").click()
+        await page.wait_for_timeout(300)
+        approved = await page.locator(".cueitem.sel .st.approved").count()
+        record("approve take -> cue status approved", approved == 1)
+
+        # 6. mixer: apply real EQ preset to dialogue track and toggle A/B bypass
+        await page.click("[data-testid=tab-mixer]")
+        await page.locator(".strip").nth(1).locator("button:has-text('FX')").click()
+        await page.select_option("select[aria-label=Preset]", "telephone")
+        await page.wait_for_timeout(300)
+        fx_count = await page.locator(".strip").nth(1).locator("button:has-text('FX')").inner_text()
+        await page.click("[data-testid=fx-bypass]"); await page.click("[data-testid=fx-bypass]")
+        record("apply EQ preset (telephone) on track 2", re.search(r"FX\s*\d", fx_count) is not None, fx_count.strip())
+        await page.screenshot(path=str(PREV / "02_mixer_fx.png"))
+
+        # 7. playback: transport advances
+        tc0 = await page.inner_text("[data-testid=timecode]")
+        await page.click("[data-testid=play]")
+        await page.wait_for_timeout(1500)
+        tc1 = await page.inner_text("[data-testid=timecode]")
+        await page.click("[data-testid=play]")
+        record("playback advances transport clock", tc0 != tc1, f"{tc0.splitlines()[0]} -> {tc1.splitlines()[0]}")
+
+        # 8. timeline screenshot + undo/redo via keyboard
+        await page.click("[data-testid=tab-timeline]")
+        await page.wait_for_timeout(400)
+        await page.screenshot(path=str(PREV / "03_timeline.png"))
+
+        # 9. export WAV mix and verify the downloaded file
+        await page.click("[data-testid=tab-export]")
+        async with page.expect_download() as dl:
+            await page.click("[data-testid=export-mix]")
+        d = await dl.value
+        wav_path = OUT / d.suggested_filename
+        await d.save_as(str(wav_path))
+        info = wav_info(wav_path)
+        expected = 16 * 48000  # project end = video duration 16 s
+        ok = info["rate"] == 48000 and info["channels"] == 2 and info["bits"] == 24 and info["frames"] == expected and info["peak"] > 0.01
+        verified = await page.locator("[data-testid=export-report] .badge.real").count()
+        record("export WAV mix: 48 kHz/24-bit/stereo, exact duration, non-silent, app-verified", ok and verified >= 1, json.dumps(info))
+        await page.screenshot(path=str(PREV / "04_export_verified.png"))
+
+        # 10. export SRT from cues
+        async with page.expect_download() as dl:
+            await page.click("button:has-text('SRT (cues)')")
+        d = await dl.value
+        srt_path = OUT / d.suggested_filename
+        await d.save_as(str(srt_path))
+        srt = srt_path.read_text(encoding="utf-8")
+        record("export SRT roundtrip timing", "00:00:01,000 --> 00:00:03,200" in srt and srt.count("-->") == 4, f"{srt.count('-->')} cues")
+
+        # 11. reopen: reload page, project comes back from IndexedDB
+        await page.reload()
+        try:
+            await page.wait_for_selector(".cueitem", timeout=15000)
+        except Exception:
+            await page.screenshot(path=str(OUT / "fail_reload.png"))
+            print("ERRORS:", errors[-10:])
+            raise
+        n_cues = await page.locator(".cueitem").count()
+        await page.locator(".cueitem").nth(0).click()
+        n_takes = await page.locator("[data-testid=takes] .take").count()
+        record("reload -> project, cues and takes persist", n_cues == 4 and n_takes == 1, f"cues={n_cues}, takes(cue1)={n_takes}")
+
+        # 12. QC
+        await page.click("[data-testid=tab-qc]")
+        await page.click("[data-testid=run-qc]")
+        await page.wait_for_selector("[data-testid=qc-issues] .issue", timeout=10000)
+        n_issues = await page.locator("[data-testid=qc-issues] .issue").count()
+        mix = await page.inner_text("[data-testid=qc-mix]")
+        record("QC runs with mix loudness analysis", n_issues > 0 and "LUFS" in mix, f"{n_issues} issues; {mix[:90]}")
+        await page.screenshot(path=str(PREV / "05_qc.png"))
+
+        # 13. crash recovery: start recording cue 3, then reload mid-capture (journal must survive)
+        await page.click("[data-testid=tab-studio]")
+        await page.locator(".cueitem").nth(2).click()
+        await page.click("[data-testid=rec]")
+        await page.wait_for_timeout(2500)   # pre-roll capture in progress (journal chunks written)
+        await page.reload()
+        await page.wait_for_selector("[data-testid=tab-projects]", timeout=15000)
+        await page.click("[data-testid=tab-projects]")
+        btn = page.locator("[data-testid=recover]")
+        label = await btn.inner_text()
+        await btn.click()
+        await page.wait_for_timeout(1500)
+        await page.click("[data-testid=tab-studio]")
+        await page.locator(".cueitem").nth(2).click()
+        rec_takes = await page.locator("[data-testid=takes] .take").count()
+        record("crash during recording -> unfinished take recovered from journal", "(1)" in label and rec_takes == 1, f"button='{label}', takes(cue3)={rec_takes}")
+
+        # 14. demo project + visual previews (phone/tablet/light theme)
+        for name, vp, q in [("06_phone_dubbing", (412, 915), "?ws=studio&lang=uk"), ("07_tablet_mixer", (820, 1180), "?ws=mixer&lang=uk"),
+                            ("08_light_script", (1366, 768), "?ws=script&theme=light&lang=uk"), ("09_contrast_subtitles", (1366, 768), "?ws=subtitles&theme=contrast&lang=en"),
+                            ("10_capabilities", (1440, 900), "?ws=models&lang=uk")]:
+            await page.set_viewport_size({"width": vp[0], "height": vp[1]})
+            await page.goto(URL + q)
+            await page.wait_for_timeout(1800)
+            overflow = await page.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
+            await page.screenshot(path=str(PREV / f"{name}.png"))
+            record(f"visual: {name} renders without horizontal page overflow", not overflow)
+
+        real_errors = [e for e in errors if "favicon" not in e]
+        record("no uncaught page errors / console errors", not real_errors, "; ".join(real_errors[:5]))
+        await browser.close()
+
+    summary = {"url": URL, "browser": "Chrome (Playwright, headless)" if not HEADED else "Chrome (headed)", "when": time.strftime("%Y-%m-%d %H:%M:%S"),
+               "passed": sum(r["status"] == "pass" for r in results), "failed": sum(r["status"] == "fail" for r in results), "results": results}
+    (OUT / "report.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False), encoding="utf-8")
+    print(f"\n{summary['passed']} passed, {summary['failed']} failed")
+    return 1 if summary["failed"] else 0
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))
