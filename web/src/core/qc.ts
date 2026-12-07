@@ -1,6 +1,7 @@
 // Quality control: project-level checks producing reviewable issues.
 import { Project, byId, cueText } from './model';
 import { checkSubtitles } from './subtitles';
+import { checkGlossary } from './library';
 
 export type Severity = 'error' | 'warning' | 'info';
 export interface QcIssue {
@@ -63,6 +64,7 @@ export function runQc(p: Project, opts: { mix?: MixAnalysis; clips?: ClipAnalysi
     if (a.noiseFloorDb > -50) add({ severity: 'warning', category: 'noise', message: `Clip "${c.name}": high noise floor ${a.noiseFloorDb.toFixed(1)} dBFS`, pos: c.start, clipId: c.id, fix: 'Try Denoise or the Noisy Room preset' });
     if (a.peakDb < -30) add({ severity: 'warning', category: 'level', message: `Clip "${c.name}": very low level (peak ${a.peakDb.toFixed(1)} dBFS)`, pos: c.start, clipId: c.id });
   }
+  for (const g of checkGlossary(p)) add({ severity: 'warning', category: 'glossary', message: `Cue ${String(g.number).padStart(3, '0')}: ${g.message}`, pos: byId(p.cues, g.cueId)?.start, cueId: g.cueId, fix: 'Edit the adapted/approved line' });
   // Subtitles
   for (const s of checkSubtitles(p.subtitles, r)) {
     const sub = byId(p.subtitles, s.cueId);

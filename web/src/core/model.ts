@@ -80,6 +80,7 @@ export interface Project {
   master: { gainDb: number; fx: number[] };
   buses: AuxBus[];
   macros?: import('./macros').Macro[];
+  glossary?: import('./library').GlossaryTerm[];
   settings: ProjectSettings;
 }
 
