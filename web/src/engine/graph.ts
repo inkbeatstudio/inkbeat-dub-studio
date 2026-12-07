@@ -1,0 +1,52 @@
+// Project -> engine graph description. The same description drives the
+// realtime AudioWorklet engine and offline renders, so both run identical
+// C++ processing.
+import type { Project } from '../core/model';
+
+export interface GraphTrack { index: number; id: string; gainDb: number; pan: number; mute: boolean; solo: boolean; phase: boolean; fx: number[] }
+export interface GraphClip { track: number; mediaId: string; start: number; srcOffset: number; length: number; gainDb: number; fadeIn: number; fadeOut: number; muted: boolean }
+export interface Graph { tracks: GraphTrack[]; clips: GraphClip[]; master: { gainDb: number; fx: number[] } }
+
+export interface GraphOptions { soloTrackId?: string; muteTrackIds?: string[]; ignoreMasterFx?: boolean; excludeVideoAudio?: boolean }
+
+export function buildGraph(p: Project, opt: GraphOptions = {}): Graph {
+  const tracks: GraphTrack[] = p.tracks.slice(0, 24).map((t, index) => ({
+    index, id: t.id, gainDb: t.gainDb, pan: t.pan, phase: t.phase, fx: t.fx,
+    mute: t.mute || (opt.muteTrackIds?.includes(t.id) ?? false) || (!!opt.soloTrackId && t.id !== opt.soloTrackId),
+    solo: opt.soloTrackId ? false : t.solo,
+  }));
+  const idx = new Map(tracks.map(t => [t.id, t.index]));
+  const media = new Set(p.media.map(m => m.id));
+  const clips: GraphClip[] = [];
+  for (const c of p.clips) {
+    const ti = idx.get(c.trackId);
+    if (ti === undefined || !media.has(c.mediaId)) continue;
+    clips.push({ track: ti, mediaId: c.mediaId, start: c.start, srcOffset: c.srcOffset, length: c.length, gainDb: c.gainDb, fadeIn: c.fadeIn, fadeOut: c.fadeOut, muted: c.muted });
+  }
+  const fx = p.master.fx;
+  return { tracks, clips, master: { gainDb: p.master.gainDb, fx: opt.ignoreMasterFx ? fx.map((v, i) => (i === 57 ? 1 : v)) : fx } };
+}
+
+/** Engine-like interface implemented by IbEngine (main thread) and the worklet. */
+export interface EngineSink {
+  clearClips(): void;
+  setTrack(t: number, gainDb: number, pan: number, mute: boolean, solo: boolean, phase: boolean): void;
+  addClip(t: number, buf: number, start: number, src: number, len: number, gainDb: number, fadeIn: number, fadeOut: number, muted: boolean): number;
+  setFx(track: number, params: number[]): void;
+  setMasterGain(db: number): void;
+}
+
+/** Push a graph into an engine. `bufferFor` maps mediaId -> loaded buffer id. */
+export function applyGraph(e: EngineSink, g: Graph, bufferFor: (mediaId: string) => number | undefined, maxTracks = 24) {
+  e.clearClips();
+  // reset all tracks first so removed tracks fall silent
+  for (let i = 0; i < maxTracks; i++) e.setTrack(i, -120, 0, true, false, false);
+  for (const t of g.tracks) { e.setTrack(t.index, t.gainDb, t.pan, t.mute, t.solo, t.phase); e.setFx(t.index, t.fx); }
+  for (const c of g.clips) {
+    const b = bufferFor(c.mediaId);
+    if (b === undefined || b < 0) continue;
+    e.addClip(c.track, b, c.start, c.srcOffset, c.length, c.gainDb, c.fadeIn, c.fadeOut, c.muted);
+  }
+  e.setFx(-1, g.master.fx);
+  e.setMasterGain(g.master.gainDb);
+}

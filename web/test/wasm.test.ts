@@ -1,0 +1,99 @@
+import { describe, it, expect, beforeAll } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { IbWasm } from '../src/engine/wasm';
+import { fxDefaults, FX, FX_COUNT, FX_PRESETS, applyPreset } from '../src/engine/fxparams';
+import { renderProject, encodeVerified } from '../src/engine/render';
+import { buildGraph, applyGraph } from '../src/engine/graph';
+import { createProject, MediaAsset } from '../src/core/model';
+import * as E from '../src/core/edit';
+import { decodeWav } from '../src/core/wav';
+
+let w: IbWasm;
+beforeAll(async () => { w = await IbWasm.fromBytes(readFileSync(new URL('../public/ib_engine.wasm', import.meta.url))); });
+const sine = (f: number, a: number, n: number, r = 48000) => Float32Array.from({ length: n }, (_, i) => a * Math.sin(2 * Math.PI * f * i / r));
+
+describe('wasm engine (shared C++)', () => {
+  it('ABI and parameter layout match TS mirror', () => {
+    expect(w.x.ib_fx_param_count()).toBe(FX_COUNT);
+    const d = w.fxDefaults();
+    expect(d).toEqual(fxDefaults().map(Math.fround));
+  });
+  it('BS.1770 loudness in wasm matches host test (-23 LUFS)', () => {
+    const s = sine(1000, 10 ** (-23 / 20), 48000 * 10);
+    const a = w.analyze([s, s], 48000);
+    expect(a.integratedLufs).toBeCloseTo(-23, 1);
+    expect(a.durationSec).toBeCloseTo(10, 5);
+  });
+  it('NaN protection survives -ffast-math build', () => {
+    const p = fxDefaults(); p[FX.EQ2_ON] = 1; p[FX.COMP_ON] = 1;
+    const bad = new Float32Array(1024).fill(NaN);
+    const [L] = w.processFx(p, [bad, bad], 48000);
+    expect(L.every(Number.isFinite)).toBe(true);
+  });
+  it('EQ preset changes spectrum measurably (telephone band-limits)', () => {
+    const p = applyPreset(FX_PRESETS.find(x => x.id === 'telephone')!);
+    const lo = sine(100, 0.3, 48000), mid = sine(1500, 0.3, 48000);
+    const pk = (x: Float32Array) => x.slice(24000).reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    const lo2 = w.processFx(p, [lo, lo], 48000)[0], mid2 = w.processFx(p, [mid, mid], 48000)[0];
+    expect(20 * Math.log10(pk(lo2) / pk(mid2))).toBeLessThan(-12);
+  });
+  it('peaks + denoise via wasm', () => {
+    const x = sine(440, 0.5, 4800);
+    const pk = w.peaks(x, 480);
+    expect(pk.length).toBe(20);
+    expect(Math.max(...pk)).toBeCloseTo(0.5, 2);
+    expect(() => w.denoise(new Float32Array(100), 0, 50, 12)).toThrow();
+  });
+  it('renders a project: sample-accurate clip, gain, export WAV verified', () => {
+    const p = createProject('w');
+    const t = E.addTrack(p, 'VO');
+    const m: MediaAsset = { id: 'm1', name: 'a', kind: 'audio', mime: 'audio/wav', size: 0, sampleRate: 48000, channels: 1, frames: 4800, durationSec: 0.1, source: 'fixture', createdAt: '' };
+    E.addMedia(p, m);
+    E.addClip(p, { trackId: t.id, mediaId: 'm1', name: 'c', start: 1000, srcOffset: 0, length: 4800, gainDb: -6.0206, fadeIn: 0, fadeOut: 0, muted: false });
+    const pcm = new Float32Array(4800).fill(0.5);
+    const r = renderProject(w, p, id => (id === 'm1' ? [pcm] : undefined), 0, 10000);
+    expect(r.frames).toBe(10000);
+    expect(r.channels[0][999]).toBe(0);
+    expect(r.channels[0][1000]).toBeCloseTo(0.25, 4);
+    expect(r.channels[1][5799]).toBeCloseTo(0.25, 4);
+    expect(r.channels[0][5800]).toBe(0);
+    const f = encodeVerified(r.channels, 48000, 'pcm24', 0);
+    expect(f.verified).toBe(true);
+    const d = decodeWav(f.bytes);
+    expect(d.channels[0].length).toBe(10000);
+    // solo/stem option silences others
+    const t2 = E.addTrack(p, 'Other');
+    E.addClip(p, { trackId: t2.id, mediaId: 'm1', name: 'c2', start: 0, srcOffset: 0, length: 4800, gainDb: 0, fadeIn: 0, fadeOut: 0, muted: false });
+    const stem = renderProject(w, p, () => [pcm], 0, 10000, { soloTrackId: t.id });
+    expect(stem.channels[0][500]).toBe(0);
+    expect(stem.channels[0][2000]).toBeCloseTo(0.25, 4);
+  });
+  it('preview == export: block-wise render through graph equals offline render', () => {
+    const p = createProject('w');
+    const t = E.addTrack(p, 'VO');
+    t.fx = applyPreset(FX_PRESETS.find(x => x.id === 'cave')!);
+    E.addMedia(p, { id: 'm', name: 'a', kind: 'audio', mime: '', size: 0, sampleRate: 48000, channels: 1, frames: 24000, durationSec: 0.5, source: 'fixture', createdAt: '' });
+    E.addClip(p, { trackId: t.id, mediaId: 'm', name: 'c', start: 300, srcOffset: 0, length: 24000, gainDb: 0, fadeIn: 100, fadeOut: 100, muted: false });
+    const pcm = sine(330, 0.4, 24000);
+    const off = renderProject(w, p, () => [pcm], 0, 30000);
+    const eng = w.createEngine(48000, 128);
+    const b = eng.loadBuffer([pcm]);
+    applyGraph(eng, buildGraph(p), () => b);
+    const L = new Float32Array(30000), Rr = new Float32Array(30000);
+    for (let pos = 0; pos < 30000; pos += 128) { const n = Math.min(128, 30000 - pos); eng.renderInto(pos, L.subarray(pos, pos + n), Rr.subarray(pos, pos + n)); }
+    eng.destroy();
+    let diff = 0; for (let i = 0; i < 30000; i++) diff = Math.max(diff, Math.abs(L[i] - off.channels[0][i]));
+    expect(diff).toBeLessThan(1e-6);
+    expect(off.analysis.peakDb).toBeGreaterThan(-20);
+  });
+  it('engine memory is reclaimed (no leak across renders)', () => {
+    const p = createProject('w'); const t = E.addTrack(p, 'VO');
+    E.addMedia(p, { id: 'm', name: 'a', kind: 'audio', mime: '', size: 0, sampleRate: 48000, channels: 1, frames: 48000, durationSec: 1, source: 'fixture', createdAt: '' });
+    E.addClip(p, { trackId: t.id, mediaId: 'm', name: 'c', start: 0, srcOffset: 0, length: 48000, gainDb: 0, fadeIn: 0, fadeOut: 0, muted: false });
+    const pcm = sine(200, 0.2, 48000);
+    renderProject(w, p, () => [pcm], 0, 48000);
+    const used = w.x.ib_heap_used();
+    for (let i = 0; i < 10; i++) renderProject(w, p, () => [pcm], 0, 48000);
+    expect(w.x.ib_heap_used()).toBe(used);
+  });
+});

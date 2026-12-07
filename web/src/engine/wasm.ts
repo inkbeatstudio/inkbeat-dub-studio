@@ -1,0 +1,158 @@
+// Typed wrapper over ib_engine.wasm (shared C++ engine). Works in browsers,
+// AudioWorkletGlobalScope and Node (unit tests).
+import { FX_COUNT } from './fxparams';
+
+export const ABI_VERSION = 3;
+
+export interface IbExports {
+  memory: WebAssembly.Memory;
+  ib_abi_version(): number; ib_fx_param_count(): number; ib_analysis_size(): number; ib_max_tracks(): number;
+  ib_malloc(n: number): number; ib_free(p: number): void; ib_heap_used(): number;
+  ib_engine_create(rate: number, block: number): number; ib_engine_destroy(e: number): void;
+  ib_engine_buffer_alloc(e: number, frames: number, ch: number): number; ib_engine_buffer_ptr(e: number, id: number, ch: number): number;
+  ib_engine_buffer_free(e: number, id: number): void; ib_engine_clear_clips(e: number): void;
+  ib_engine_set_track(e: number, t: number, gainDb: number, pan: number, mute: number, solo: number, phase: number): void;
+  ib_engine_add_clip(e: number, t: number, buf: number, start: number, src: number, len: number, gainDb: number, fi: number, fo: number, muted: number): number;
+  ib_engine_fx_params(e: number, t: number): number; ib_engine_fx_commit(e: number, t: number): void; ib_engine_fx_reset(e: number): void;
+  ib_engine_fx_response_db(e: number, t: number, f: number): number; ib_engine_set_master_gain(e: number, db: number): void;
+  ib_engine_render(e: number, pos: number, frames: number, l: number, r: number): void; ib_engine_meters(e: number, out: number): number;
+  ib_analyze(l: number, r: number, frames: number, fs: number, out: number): void;
+  ib_peaks(x: number, frames: number, spp: number, out: number): number;
+  ib_denoise(x: number, frames: number, ns: number, nl: number, red: number, sens: number): number;
+  ib_process_fx(params: number, l: number, r: number, frames: number, fs: number): number;
+  ib_fx_defaults(p: number): void;
+}
+
+export const mathImports = { env: { sin: Math.sin, cos: Math.cos, tan: Math.tan, exp: Math.exp, log: Math.log, pow: Math.pow } };
+
+export interface Analysis {
+  peakDb: number; rmsDb: number; integratedLufs: number; lra: number; truePeakDb: number; dcOffset: number;
+  noiseFloorDb: number; crestDb: number; momentaryMaxLufs: number; shortTermMaxLufs: number; clippedSamples: number; durationSec: number;
+}
+const ANALYSIS_KEYS: (keyof Analysis)[] = ['peakDb', 'rmsDb', 'integratedLufs', 'lra', 'truePeakDb', 'dcOffset', 'noiseFloorDb', 'crestDb', 'momentaryMaxLufs', 'shortTermMaxLufs', 'clippedSamples', 'durationSec'];
+
+export class IbWasm {
+  constructor(public x: IbExports) {
+    const v = x.ib_abi_version();
+    if (v !== ABI_VERSION) throw new Error(`Engine ABI mismatch: wasm ${v}, app ${ABI_VERSION}`);
+    if (x.ib_fx_param_count() !== FX_COUNT) throw new Error('FX parameter layout mismatch');
+  }
+  static async fromBytes(bytes: BufferSource | WebAssembly.Module): Promise<IbWasm> {
+    const inst = bytes instanceof WebAssembly.Module
+      ? await WebAssembly.instantiate(bytes, mathImports)
+      : (await WebAssembly.instantiate(bytes, mathImports)).instance;
+    return new IbWasm((inst as WebAssembly.Instance).exports as unknown as IbExports);
+  }
+  get f32() { return new Float32Array(this.x.memory.buffer); }  // re-create after any allocation
+  alloc(floats: number): number { const p = this.x.ib_malloc(floats * 4); if (!p) throw new Error('wasm out of memory'); return p; }
+  free(p: number) { this.x.ib_free(p); }
+  write(ptr: number, data: Float32Array) { this.f32.set(data, ptr >> 2); }
+  read(ptr: number, n: number): Float32Array { return this.f32.slice(ptr >> 2, (ptr >> 2) + n); }
+  withBuffers<T>(arrays: Float32Array[], fn: (ptrs: number[]) => T): T {
+    const ptrs = arrays.map(a => { const p = this.alloc(a.length || 1); this.write(p, a); return p; });
+    try { return fn(ptrs); } finally { ptrs.forEach(p => this.free(p)); }
+  }
+
+  analyze(chs: Float32Array[], rate: number): Analysis {
+    const n = chs[0]?.length ?? 0;
+    const outP = this.alloc(12);
+    try {
+      return this.withBuffers(chs.slice(0, 2), ptrs => {
+        this.x.ib_analyze(ptrs[0], ptrs[1] ?? 0, n, rate, outP);
+        const v = this.read(outP, 12);
+        const a = {} as Analysis; ANALYSIS_KEYS.forEach((k, i) => (a[k] = v[i])); return a;
+      });
+    } finally { this.free(outP); }
+  }
+  peaks(x: Float32Array, spp: number): Float32Array {
+    const count = Math.ceil(x.length / Math.max(1, spp));
+    const outP = this.alloc(count * 2);
+    try { return this.withBuffers([x], ([p]) => { const k = this.x.ib_peaks(p, x.length, spp, outP); return this.read(outP, k * 2); }); }
+    finally { this.free(outP); }
+  }
+  denoise(x: Float32Array, noiseStart: number, noiseLen: number, reductionDb: number, sensitivity = 1.5): Float32Array {
+    return this.withBuffers([x], ([p]) => {
+      const rc = this.x.ib_denoise(p, x.length, noiseStart, noiseLen, reductionDb, sensitivity);
+      if (rc !== 0) throw new Error(rc === -1 ? 'Denoise needs at least ~43 ms of audio and noise profile' : 'Noise region outside clip');
+      return this.read(p, x.length);
+    });
+  }
+  processFx(params: number[], chs: Float32Array[], rate: number): Float32Array[] {
+    const L = chs[0], R = chs[1] ?? chs[0];
+    const pp = this.alloc(FX_COUNT);
+    try {
+      this.write(pp, Float32Array.from(params));
+      return this.withBuffers([L, R], ([pl, pr]) => {
+        if (this.x.ib_process_fx(pp, pl, pr, L.length, rate) !== 0) throw new Error('processFx failed');
+        return [this.read(pl, L.length), this.read(pr, L.length)];
+      });
+    } finally { this.free(pp); }
+  }
+  fxDefaults(): number[] { const p = this.alloc(FX_COUNT); try { this.x.ib_fx_defaults(p); return Array.from(this.read(p, FX_COUNT)); } finally { this.free(p); } }
+  createEngine(rate: number, block = 128): IbEngine { return new IbEngine(this, rate, block); }
+}
+
+/** Handle to one native Engine instance. */
+export class IbEngine {
+  readonly ptr: number;
+  private outL = 0; private outR = 0; private outCap = 0;
+  private meterPtr = 0;
+  constructor(public w: IbWasm, public rate: number, public block: number) {
+    this.ptr = w.x.ib_engine_create(rate, block);
+    if (!this.ptr) throw new Error('engine create failed');
+    this.meterPtr = w.alloc(w.x.ib_max_tracks() * 4 + 4);
+  }
+  destroy() { const x = this.w.x; x.ib_engine_destroy(this.ptr); if (this.outL) { x.ib_free(this.outL); x.ib_free(this.outR); } x.ib_free(this.meterPtr); }
+  /** Copy PCM into an engine-owned buffer; returns buffer id. */
+  loadBuffer(chs: Float32Array[]): number {
+    const x = this.w.x;
+    const id = x.ib_engine_buffer_alloc(this.ptr, chs[0].length, chs.length > 1 ? 2 : 1);
+    if (id < 0) throw new Error('Engine buffer allocation failed (out of memory or too many buffers)');
+    this.w.write(x.ib_engine_buffer_ptr(this.ptr, id, 0), chs[0]);
+    if (chs.length > 1) this.w.write(x.ib_engine_buffer_ptr(this.ptr, id, 1), chs[1]);
+    return id;
+  }
+  freeBuffer(id: number) { this.w.x.ib_engine_buffer_free(this.ptr, id); }
+  clearClips() { this.w.x.ib_engine_clear_clips(this.ptr); }
+  setTrack(t: number, gainDb: number, pan: number, mute: boolean, solo: boolean, phase: boolean) { this.w.x.ib_engine_set_track(this.ptr, t, gainDb, pan, +mute, +solo, +phase); }
+  addClip(t: number, buf: number, start: number, src: number, len: number, gainDb: number, fadeIn: number, fadeOut: number, muted: boolean) {
+    return this.w.x.ib_engine_add_clip(this.ptr, t, buf, start, src, len, gainDb, fadeIn, fadeOut, +muted);
+  }
+  setFx(track: number, params: number[]) {
+    const p = this.w.x.ib_engine_fx_params(this.ptr, track);
+    this.w.write(p, Float32Array.from(params.slice(0, FX_COUNT)));
+    this.w.x.ib_engine_fx_commit(this.ptr, track);
+  }
+  getFx(track: number): number[] { return Array.from(this.w.read(this.w.x.ib_engine_fx_params(this.ptr, track), FX_COUNT)); }
+  responseDb(track: number, f: number) { return this.w.x.ib_engine_fx_response_db(this.ptr, track, f); }
+  setMasterGain(db: number) { this.w.x.ib_engine_set_master_gain(this.ptr, db); }
+  resetFx() { this.w.x.ib_engine_fx_reset(this.ptr); }
+  private ensureOut(n: number) {
+    if (n <= this.outCap) return;
+    const x = this.w.x;
+    if (this.outL) { x.ib_free(this.outL); x.ib_free(this.outR); }
+    this.outL = this.w.alloc(n); this.outR = this.w.alloc(n); this.outCap = n;
+  }
+  /** Render into provided arrays (no allocation on the JS side when reused). */
+  renderInto(pos: number, L: Float32Array, R: Float32Array) {
+    const n = L.length;
+    this.ensureOut(n);
+    this.w.x.ib_engine_render(this.ptr, pos, n, this.outL, this.outR);
+    const m = this.w.f32;
+    L.set(m.subarray(this.outL >> 2, (this.outL >> 2) + n));
+    R.set(m.subarray(this.outR >> 2, (this.outR >> 2) + n));
+  }
+  render(pos: number, frames: number, chunk = 65536, onProgress?: (f: number) => void): [Float32Array, Float32Array] {
+    const L = new Float32Array(frames), R = new Float32Array(frames);
+    for (let o = 0; o < frames; o += chunk) {
+      const n = Math.min(chunk, frames - o);
+      this.renderInto(pos + o, L.subarray(o, o + n), R.subarray(o, o + n));
+      onProgress?.((o + n) / frames);
+    }
+    return [L, R];
+  }
+  meters(): Float32Array {
+    const n = this.w.x.ib_engine_meters(this.ptr, this.meterPtr);
+    return this.w.read(this.meterPtr, n);
+  }
+}

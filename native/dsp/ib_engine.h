@@ -133,7 +133,7 @@ struct Buffer {
 
 struct Track {
   float gain = 1, pan = 0;  // pan -1..1
-  int mute = 0, solo = 0, phase = 0, active = 0;
+  int mute = 0, solo = 0, phase = 0, active = 0, fresh = 1;  // fresh: jump gains (no ramp) on first block
   float curGainL = 1, curGainR = 1;  // smoothed
   FxChain fx;
   float peakL = 0, peakR = 0, rms = 0;
@@ -173,7 +173,7 @@ struct Engine {
     }
     return -1;
   }
-  void resetState() { for (auto& t : tracks) t.fx.reset(); master.reset(); }
+  void resetState() { for (auto& t : tracks) { t.fx.reset(); t.fresh = 1; } master.reset(); }
   int addClip(const Clip& c) {
     if (clipCount >= kMaxClips || c.track < 0 || c.track >= kMaxTracks || c.buffer < 0 || c.buffer >= kMaxBuffers) return -1;
     clips[clipCount] = c; tracks[c.track].active = 1; return clipCount++;
@@ -224,6 +224,7 @@ struct Engine {
       float tgL = audible ? (float)(t.gain * ib::cos(a) * 1.41421356) : 0.f;
       float tgR = audible ? (float)(t.gain * ib::sin(a) * 1.41421356) : 0.f;
       if (t.phase) { tgL = -tgL; tgR = -tgR; }
+      if (t.fresh) { t.curGainL = tgL; t.curGainR = tgR; t.fresh = 0; }
       float pk = 0, pkr = 0; double acc = 0;
       for (int i = 0; i < n; ++i) {
         const float fr = (float)(i + 1) / n;
