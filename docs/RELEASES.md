@@ -4,9 +4,13 @@
 ```bash
 node scripts/set-version.mjs 0.6.0 "Що нового в цій версії"
 git commit -am "Release 0.6.0" && git push
-git tag v0.6.0 && git push origin v0.6.0
 ```
-GitHub Actions → workflow **Release**: тести + web-збірка → Windows-інсталятор і Android-APK → публікація релізу.
+Далі один із двох способів:
+- **Кнопкою:** GitHub → Actions → **Release** → *Run workflow* → вибрати гілку → *Run* (галочка «Publish GitHub release» увімкнена).
+- **Тегом:** `git tag v0.6.0 && git push origin v0.6.0`.
+
+Workflow: тести + web-збірка → Windows-інсталятор і Android-APK → публікація релізу v<version.json>.
+Кожен звичайний пуш у main/feature/** теж збирає exe і APK (без релізу) — їх можна скачати в розділі Artifacts конкретного прогону.
 Поки реліз не опубліковано повністю, встановлені застосунки його не бачать.
 
 ## Що отримує користувач
