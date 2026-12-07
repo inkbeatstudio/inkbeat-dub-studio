@@ -11,12 +11,13 @@ import { Mixer } from './Mixer';
 import { Script, Subtitles, Characters } from './Workspaces';
 import { Projects, QC, ExportPage, Models, Settings, Help } from './Pages';
 import { Lab } from './Lab';
+import { Actions } from './Actions';
 import { t } from './i18n';
 import { pickFiles } from '../app/media';
 
 const TABS: [Workspace, string][] = [
   ['projects', 'Projects'], ['studio', 'Dubbing'], ['script', 'Script'], ['timeline', 'Timeline'], ['mixer', 'Mixer'],
-  ['subtitles', 'Subtitles'], ['characters', 'Characters'], ['qc', 'QC'], ['export', 'Export'], ['models', 'Models'], ['settings', 'Settings'], ['lab', 'Visual Lab'], ['help', 'Help'],
+  ['subtitles', 'Subtitles'], ['characters', 'Characters'], ['actions', 'Actions'], ['qc', 'QC'], ['export', 'Export'], ['models', 'Models'], ['settings', 'Settings'], ['lab', 'Visual Lab'], ['help', 'Help'],
 ];
 
 function Clock() {
@@ -142,6 +143,7 @@ export function App() {
           s.workspace === 'mixer' ? <Mixer /> :
           s.workspace === 'subtitles' ? <Subtitles /> :
           s.workspace === 'characters' ? <Characters /> :
+          s.workspace === 'actions' ? <Actions /> :
           s.workspace === 'qc' ? <QC /> :
           s.workspace === 'export' ? <ExportPage /> :
           s.workspace === 'models' ? <Models /> :

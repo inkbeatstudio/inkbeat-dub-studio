@@ -14,6 +14,8 @@ const common = { bundle: true, minify: !dev, sourcemap: dev ? 'inline' : false, 
 await build({ ...common, entryPoints: [join(web, 'src/main.tsx')], outfile: join(out, 'app.js'), format: 'esm' });
 await build({ ...common, entryPoints: [join(web, 'src/engine/worklet.ts')], outfile: join(out, 'worklet.js'), format: 'iife' });
 cpSync(join(web, 'public'), out, { recursive: true });
+const swPath = join(out, 'sw.js');
+if (existsSync(swPath)) writeFileSync(swPath, readFileSync(swPath, 'utf8').replace('__BUILD__', Date.now().toString(36)));
 const pkg = JSON.parse(readFileSync(join(web, 'package.json'), 'utf8'));
 writeFileSync(join(out, 'build-info.json'), JSON.stringify({ version: pkg.version, builtAt: new Date().toISOString(), wasm: existsSync(join(out, 'ib_engine.wasm')) }, null, 1));
 if (existsSync(join(root, 'tests/e2e/out/report.json')) || existsSync(join(root, 'docs/previews'))) await import('./make_report.mjs');

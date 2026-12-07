@@ -12,7 +12,7 @@ $RootPrefix = $Root + [System.IO.Path]::DirectorySeparatorChar
 $types = @{
   '.html' = 'text/html; charset=utf-8'; '.js' = 'text/javascript; charset=utf-8'; '.css' = 'text/css; charset=utf-8'
   '.wasm' = 'application/wasm'; '.json' = 'application/json'; '.mp4' = 'video/mp4'; '.srt' = 'text/plain; charset=utf-8'
-  '.wav' = 'audio/wav'; '.png' = 'image/png'; '.svg' = 'image/svg+xml'; '.txt' = 'text/plain; charset=utf-8'; '.md' = 'text/plain; charset=utf-8'
+  '.wav' = 'audio/wav'; '.png' = 'image/png'; '.svg' = 'image/svg+xml'; '.txt' = 'text/plain; charset=utf-8'; '.md' = 'text/plain; charset=utf-8'; '.webmanifest' = 'application/manifest+json'
 }
 $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Port)
 $listener.Start()

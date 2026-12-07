@@ -113,12 +113,25 @@ async def main():
         approved = await page.locator(".cueitem.sel .st.approved").count()
         record("approve take -> cue status approved", approved == 1)
 
+        # 5b. Action Builder: run built-in "Clean dialogue take" on the selected cue's takes (one undo step)
+        await page.click("[data-testid=tab-actions]")
+        await page.click("[data-testid=run-macro]")
+        await page.wait_for_selector("[data-testid=macro-report]", timeout=20000)
+        mrep = await page.inner_text("[data-testid=macro-report]")
+        record("Action Builder macro (dehum+declick+normalize) processes take", mrep.startswith("1 processed"), mrep)
+        await page.screenshot(path=str(PREV / "02b_action_builder.png"))
+        await page.keyboard.press("Control+z")
+        await page.wait_for_timeout(300)
+        await page.keyboard.press("Control+y")
+
         # 6. mixer: apply real EQ preset to dialogue track and toggle A/B bypass
         await page.click("[data-testid=tab-mixer]")
         await page.locator(".strip").nth(1).locator("button:has-text('FX')").click()
         await page.select_option("select[aria-label=Preset]", "telephone")
         await page.wait_for_timeout(300)
         fx_count = await page.locator(".strip").nth(1).locator("button:has-text('FX')").inner_text()
+        buses = await page.locator("[data-testid^=bus-]").count()
+        record("mixer shows 2 aux buses with send knobs", buses == 2 and await page.locator(".strip").nth(1).locator("[role=slider]").count() == 3)
         await page.click("[data-testid=fx-bypass]"); await page.click("[data-testid=fx-bypass]")
         record("apply EQ preset (telephone) on track 2", re.search(r"FX\s*\d", fx_count) is not None, fx_count.strip())
         await page.locator(".strip").nth(0).locator("button:has-text('Duck')").click()
@@ -195,6 +208,9 @@ async def main():
         await page.locator(".cueitem").nth(0).click()
         n_takes = await page.locator("[data-testid=takes] .take").count()
         record("reload -> project, cues and takes persist", n_cues == 4 and n_takes == 1, f"cues={n_cues}, takes(cue1)={n_takes}")
+
+        sw = await page.evaluate("navigator.serviceWorker ? navigator.serviceWorker.ready.then(r => !!r.active).catch(() => false) : false")
+        record("PWA service worker active (offline app shell)", sw is True)
 
         # 12. QC
         await page.click("[data-testid=tab-qc]")

@@ -79,6 +79,7 @@ export interface Project {
   subtitles: SubtitleCue[]; markers: Marker[];
   master: { gainDb: number; fx: number[] };
   buses: AuxBus[];
+  macros?: import('./macros').Macro[];
   settings: ProjectSettings;
 }
 
