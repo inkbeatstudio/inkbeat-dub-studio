@@ -27,9 +27,10 @@ export const CAPABILITIES: Capability[] = [
   { area: 'DSP', feature: 'Loudness BS.1770 (integrated, LRA, true peak), clip analysis', status: 'real', note: 'Verified on EBU-style sine test signals in host and wasm tests.' },
   { area: 'DSP', feature: 'Match EQ to original dialogue, dereverb (late-reverb suppression)', status: 'real', note: 'Offline, processed copies. Host tests: spectral shape within 1 dB, tail −6 dB+ with direct sound ±3 dB (synthetic room).' },
   { area: 'DSP', feature: 'Formant shift', status: 'unavailable', note: 'Not implemented yet.' },
-  { area: 'Analysis', feature: 'Voice activity detection → cue suggestions', status: 'partial', note: 'Energy-based (no ML); cannot separate speech from music/SFX. Marked VAD + confidence, needs review.' },
-  { area: 'ML', feature: 'ASR (whisper.cpp / sherpa-onnx)', status: 'unavailable', note: 'No model downloaded/approved; model hosts are not reachable from the build environment. Model Manager below lists candidates.' },
-  { area: 'ML', feature: 'Machine translation', status: 'unavailable', note: 'Manual translation workflow only.' },
+  { area: 'Analysis', feature: 'Speech detection with Silero VAD v5 (built-in 2.3 MB model, background worker, 1 CPU thread)', status: 'real', note: 'Tested on synthetic speech vs. music chord (4/4 phrases, chord rejected). Energy VAD remains as fallback.' },
+  { area: 'Performance', feature: 'Device tiers, load policy (engine, charging-only), pause/resume/cancel, results cached in project', status: 'real', note: 'Tier from deviceMemory/cores/mobile (browser APIs; Safari/Firefox report less).' },
+  { area: 'ML', feature: 'ASR (Whisper tiny/base/small via transformers.js), MT (OPUS-MT en→uk), speaker embeddings (WavLM)', status: 'partial', note: 'Integrated with consent-based download and background worker; NOT verified with real weights (Hugging Face unreachable from the dev environment). Model ids/licenses to verify on first download.' },
+  
   { area: 'ML', feature: 'Dialogue/music separation, diarization, TTS', status: 'unavailable', note: 'Heavy models deferred (licenses + resources).' },
   { area: 'Subtitles', feature: 'SRT/VTT/ASS import/export, edit, shift, split/merge, search/replace, CPS/overlap checks', status: 'real', note: 'ASS: Dialogue events + one style; override tags are stripped on import.' },
   { area: 'Subtitles', feature: 'Burn-in subtitles into video', status: 'partial', note: 'Via MP4 export (canvas text, one default style; ASS styling not applied).' },

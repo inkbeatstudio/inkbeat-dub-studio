@@ -15,7 +15,7 @@ if (-not $Root) {
 $Root = [System.IO.Path]::GetFullPath($Root).TrimEnd([System.IO.Path]::DirectorySeparatorChar)
 $RootPrefix = $Root + [System.IO.Path]::DirectorySeparatorChar
 $types = @{
-  '.html' = 'text/html; charset=utf-8'; '.js' = 'text/javascript; charset=utf-8'; '.css' = 'text/css; charset=utf-8'
+  '.html' = 'text/html; charset=utf-8'; '.js' = 'text/javascript; charset=utf-8'; '.mjs' = 'text/javascript; charset=utf-8'; '.onnx' = 'application/octet-stream'; '.css' = 'text/css; charset=utf-8'
   '.wasm' = 'application/wasm'; '.json' = 'application/json'; '.mp4' = 'video/mp4'; '.srt' = 'text/plain; charset=utf-8'
   '.wav' = 'audio/wav'; '.png' = 'image/png'; '.svg' = 'image/svg+xml'; '.txt' = 'text/plain; charset=utf-8'; '.md' = 'text/plain; charset=utf-8'; '.webmanifest' = 'application/manifest+json'
 }

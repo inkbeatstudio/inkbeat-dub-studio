@@ -9,7 +9,8 @@ import { Studio, addCueAtPlayhead } from './Studio';
 import { Timeline, splitSelected, deleteSelected, rippleDeleteSelected } from './Timeline';
 import { Mixer } from './Mixer';
 import { Script, Subtitles, Characters } from './Workspaces';
-import { Projects, QC, ExportPage, Models, Settings, Help } from './Pages';
+import { Projects, QC, ExportPage, Settings, Help } from './Pages';
+import { ModelsPage } from './ModelsPage';
 import { Lab } from './Lab';
 import { Actions } from './Actions';
 import { MediaLib } from './MediaLib';
@@ -150,7 +151,7 @@ export function App() {
           s.workspace === 'media' ? <MediaLib /> :
           s.workspace === 'qc' ? <QC /> :
           s.workspace === 'export' ? <ExportPage /> :
-          s.workspace === 'models' ? <Models /> :
+          s.workspace === 'models' ? <ModelsPage /> :
           s.workspace === 'settings' ? <Settings /> :
           s.workspace === 'lab' ? <Lab /> : <Help />}
       </main>

@@ -6,3 +6,7 @@ web/.vitest/
 tests/e2e/out/
 __pycache__/
 web/node_modules
+
+# Generated optional ML worker (built by BUILD_WEB.bat / node scripts/build.mjs).
+# Not committed: GitHub secret scanning flags a false positive inside the bundled transformers.js.
+dist/ml-worker.js

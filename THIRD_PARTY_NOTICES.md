@@ -49,3 +49,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## onnxruntime-web 1.31.1 (dist/ort, dist/analysis-worker.js)
+```
+```
+
+## @huggingface/transformers 4.3.2 (dist/ml-worker.js) — Apache License 2.0
+Full text: https://www.apache.org/licenses/LICENSE-2.0
+
+## Silero VAD v5 model (dist/models/silero_vad_v5.onnx) — MIT (snakers4/silero-vad), redistributed via @ricky0123/vad-web (ISC)

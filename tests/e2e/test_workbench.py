@@ -90,7 +90,7 @@ async def main():
         st = await page.inner_text("[data-testid=analysis-stats]")
         sc = re.search(r"Scene cuts: (\d+)", st); sp = re.search(r"Speech regions: (\d+)", st)
         markers = await page.evaluate("JSON.stringify((window.__ib?.markers) || null)")
-        record("auto-prepare after import: 4 speech regions, 2 scene cuts (ffmpeg reference: 6 s, 11 s)", bool(sc and sp) and sc.group(1) == "2" and sp.group(1) == "4", st.replace("\n", " ")[:160])
+        record("auto-prepare after import (Silero VAD in worker): 4 speech regions, music chord rejected, 2 scene cuts (ffmpeg: 6 s, 11 s)", bool(sc and sp) and sc.group(1) == "2" and sp.group(1) == "4" and "Silero" in st, st.replace("\n", " ")[:200])
         await page.screenshot(path=str(PREV / "00_analysis_autoprep.png"))
         await page.click("[data-testid=tab-studio]")
 
@@ -184,7 +184,8 @@ async def main():
         srt_path = OUT / d.suggested_filename
         await d.save_as(str(srt_path))
         srt = srt_path.read_text(encoding="utf-8")
-        record("export SRT roundtrip timing", "00:00:01,000 --> 00:00:03,200" in srt and srt.count("-->") == 4, f"{srt.count('-->')} cues")
+        first = (DIST_FIX / "demo_episode.srt").read_text(encoding="utf-8").splitlines()[1]
+        record("export SRT roundtrip timing", first in srt and srt.count("-->") == 4, f"{srt.count('-->')} cues, expects {first}")
 
         # 10b. export MP4 (WebCodecs + mp4-muxer) with burned-in cue text; verify with ffprobe
         await page.select_option("select[aria-label=burn]", "cues")
@@ -270,6 +271,19 @@ async def main():
             overflow = await page.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
             await page.screenshot(path=str(PREV / f"{name}.png"))
             record(f"visual: {name} renders without horizontal page overflow", not overflow)
+
+        # 15. models / device tier / ML gating (no model download possible in CI)
+        await page.set_viewport_size({"width": 1440, "height": 900})
+        await page.goto(URL + "?lang=en&ws=models")
+        await page.wait_for_selector("[data-testid=device-profile]", timeout=10000)
+        prof = await page.inner_text("[data-testid=device-profile]")
+        mrows = await page.locator("[data-testid=model-table] tbody tr").count()
+        record("Models: device tier detected and model manager lists built-in + optional models", "Tier:" in prof and mrows >= 6, prof.splitlines()[0] + f"; {mrows} models")
+        await page.click("[data-testid=tab-analysis]")
+        await page.click("[data-testid=ml-asr]")
+        await page.wait_for_selector(".toast.error", timeout=10000)
+        gate = await page.locator(".toast.error").last.inner_text()
+        record("ASR without a downloaded model reports it honestly (no fake transcript)", "not downloaded" in gate, gate[:120])
 
         real_errors = [e for e in errors if "favicon" not in e]
         record("no uncaught page errors / console errors", not real_errors, "; ".join(real_errors[:5]))
