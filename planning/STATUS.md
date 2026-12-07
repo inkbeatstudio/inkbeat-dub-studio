@@ -1,6 +1,6 @@
 # STATUS
 
-Оновлено: 2026-12-07 (сесія 1, фінал). Статуси: **Implemented+Tested** / **Implemented** (без автотесту) / **Partial** / **Blocked** / **Deferred** / **Not started**.
+Оновлено: 2026-12-07 (сесія 2). Статуси: **Implemented+Tested** / **Implemented** (без автотесту) / **Partial** / **Blocked** / **Deferred** / **Not started**.
 Докази — команди й звіти в `planning/TEST_REPORT.md`, `tests/logs/run_tests.log`, `tests/e2e/out/report.json`, знімки `docs/previews/`.
 
 ## Як запустити (Windows, без телефона)
@@ -21,7 +21,7 @@ Flutter SDK недоступний у середовищі розробки (sto
 | P0-02 | Браузерний preview (phone/tablet/desktop, теми, мови) | Implemented+Tested | E2E «visual: …» ×5, docs/previews/06–10 |
 | P0-03 | Збереження проєкту (ревізії, атомарність, міграції, відновлення) | Implemented+Tested | vitest storage.test.ts, model_edit.test.ts (migration v1→v3); E2E reload |
 | P0-04 | Імпорт/відтворення медіа | Implemented+Tested (time-based seek) | E2E import MP4+SRT; VFR/PTS — Partial |
-| P0-05 | Аудіорушій (host DSP tests, браузерний запис/відтворення) | Implemented+Tested (host+web); Android — Blocked | CTest 35 кейсів (C ABI v4); E2E record/playback |
+| P0-05 | Аудіорушій (host DSP tests, браузерний запис/відтворення) | Implemented+Tested (host+web); Android — Blocked | CTest 40 кейсів у 4 наборах (C ABI v5); E2E record/playback |
 | P0-06 | ADR репліки/дублі (stable IDs, кілька дублів, оригінали незмінні) | Implemented+Tested | model_edit.test.ts takes; E2E |
 | P0-07 | Синхронізація (вимірювання дрейфу, ручний offset, калібрування) | Implemented; калібрування не тестоване автоматично | SyncPanel; дрейф у headless Chrome: середній ≈21 мс, макс ≈53 мс (див. TEST_REPORT) |
 | P0-08 | WAV експорт | Implemented+Tested | E2E: 768000 кадрів = 16 с × 48 кГц, 24-bit, stereo |
@@ -30,7 +30,7 @@ Flutter SDK недоступний у середовищі розробки (sto
 | P0-11 | EQ/компресор (вимірюваний відгук, bypass, A/B) | Implemented+Tested | test_dsp (EQ ±0.1 дБ, compressor curve, bypass bit-exact) |
 | P0-12 | SRT import/edit/export | Implemented+Tested | formats.test.ts; E2E SRT |
 | P0-13 | Відеоекспорт (mux) | Implemented+Tested (Partial) | E2E: MP4 H.264+Opus (у Linux Chrome немає AAC-енкодера), 16.02 с, ffprobe 2 потоки, ffmpeg-декодування без помилок, вшиті субтитри (docs/previews/04c). Покадрове перекодування — повільно для довгих відео |
-| P0-14 | Web workbench E2E | Implemented+Tested | tests/e2e/test_workbench.py 21/21 |
+| P0-14 | Web workbench E2E | Implemented+Tested | tests/e2e/test_workbench.py 26/26 |
 | P0-15 | Host QA (CTest, browser E2E, screenshots) | Implemented; Android compile — Blocked | RUN_TESTS.sh |
 | P0-16 | Лаунчер | Implemented, **не перевірено на Windows** | START_PREVIEW.bat/.ps1, STOP_PREVIEW, serve.ps1 |
 | P0-17 | Capability report | Implemented | вкладка «Моделі» (матриця REAL/PARTIAL/NATIVE/DEMO/UNAVAILABLE) |
@@ -44,6 +44,24 @@ Flutter SDK недоступний у середовищі розробки (sto
 - **Фаза 7 (переклад, сепарація):** ручний процес Original→Translation→Adapted→Approved — Implemented; MT/сепарація/діаризація — Deferred.
 - **Фаза 8 (стеми, BWF, RPP, пакети):** стеми, BWF bext TimeReference, RPP-пакет (не відкривався в REAPER), архів проєкту, пакет актора — Implemented(+Tested, крім REAPER).
 - **Фаза 9–10:** TTS/AUv3/спектральний редактор/companion — Deferred. Фізична валідація — Deferred до появи обладнання.
+
+## Сесія 2 — додано
+| Функція | Статус | Доказ |
+|---|---|---|
+| Реставрація: дехам 50/60 Гц, деклік, WSOLA time-stretch, pitch shift, «підігнати дубль під репліку», спектрограма | Implemented+Tested | test_restore (5), wasm.test.ts |
+| Aux-шини A/B (реверб/затримка) з post-fader посилами, FX на шинах | Implemented+Tested | test_engine aux_bus_send_reverb_tail, wasm.test.ts; E2E «2 aux buses» |
+| Схема проєкту v4 (шини, посили) з міграцією v3→v4 | Implemented+Tested | wasm.test.ts migration |
+| Таймлайн: ручні точки автоматизації, slip (Shift+drag), ripple delete (Shift+Delete) | Implemented+Tested (domain), UI Implemented | model_edit.test.ts |
+| Action Builder (декларативні макроси, план-прогін, один крок undo, 4 вбудовані) | Implemented+Tested | macros.test.ts; E2E macro |
+| PWA: маніфест, іконки, service worker (офлайн-оболонка) | Implemented+Tested (desktop Chrome) | E2E «service worker active» |
+| Глосарій + QC-перевірка термінології | Implemented+Tested | library.test.ts |
+| Медіатека: використання, походження, безпечне очищення оброблених копій, перепідключення за SHA-256/ім'ям | Implemented+Tested (domain), E2E список | library.test.ts; E2E |
+| Вирівнювання міксу до цільової гучності (+ лімітер за потреби) | Implemented+Tested | E2E: −11.8 → −23.0 LUFS |
+| Список перезаписів (CSV) | Implemented+Tested | library.test.ts |
+
+## Що залишилось і чому (стан «завершення» в межах цього середовища)
+- **Blocked середовищем:** Flutter/Android/iOS-збірки, нативний аудіо I/O (Oboe/AAudio/Core Audio), ML-моделі (ASR/MT/сепарація/TTS) — хости SDK і моделей повертають 403. Перевірка BAT/PS1 на Windows і фізичні тести телефона — немає обладнання.
+- **Not started (реалізовні тут у наступних сесіях):** дереверб, формант-шифт, match-EQ, sidechain-компресія, stream-copy відео (без перекодування), PTS-демукс для VFR, режими write/touch/latch автоматизації, синхронізація команди/ролі.
 
 ## Точка продовження (наступні ID)
 1. Перевірити `START_PREVIEW.bat` на Windows 10 (8 GB) і зафіксувати результат.
