@@ -1,0 +1,451 @@
+// Application state + actions. UI components subscribe with useStore().
+import { useEffect, useState, useRef } from 'preact/hooks';
+import { Project, createProject, byId, MediaAsset, uid, ID } from '../core/model';
+import { History } from '../core/history';
+import * as E from '../core/edit';
+import { Store as DB, ProjectIndex, storageEstimate } from '../storage/db';
+import { Runtime } from './runtime';
+import { buildGraph } from '../engine/graph';
+import { importMediaFile, isSubtitleFile, isVideoFile, PeakCache, decodeToPcm } from './media';
+import { parseSubtitles } from '../core/subtitles';
+import { encodeWav, decodeWav } from '../core/wav';
+import { msToSamples } from '../core/time';
+import { FpsId } from '../core/time';
+
+export type Workspace = 'projects' | 'studio' | 'script' | 'timeline' | 'mixer' | 'subtitles' | 'characters' | 'qc' | 'export' | 'models' | 'settings' | 'lab' | 'help';
+export type Lang = 'uk' | 'en';
+export type Theme = 'dark' | 'light' | 'contrast';
+
+export interface Toast { id: number; kind: 'info' | 'ok' | 'warn' | 'error'; text: string }
+export interface Selection { clipId?: ID; cueId?: ID; trackId?: ID; subId?: ID; fxTrack?: ID | 'master' }
+
+export interface AppState {
+  ready: boolean; bootError?: string;
+  project: Project | null; projects: ProjectIndex[];
+  workspace: Workspace; lang: Lang; theme: Theme; textScale: number;
+  sel: Selection; toasts: Toast[];
+  saveState: 'saved' | 'dirty' | 'saving' | 'error'; lastSaved?: string; rev?: number;
+  zoom: number; // pixels per second
+  scroll: number; // samples at left edge
+  mic: { open: boolean; label: string; simulated: boolean; error?: string };
+  rec: { active: boolean; cueId?: ID; countdown?: number };
+  busy?: string; progress?: number;
+  storage?: { usage: number; quota: number; persisted: boolean } | null;
+  unfinished: number;
+  videoUrl?: string;
+  embed: boolean;
+  peaksV: number;
+}
+
+type L = () => void;
+class AppStore {
+  state: AppState;
+  private ls = new Set<L>();
+  constructor(s: AppState) { this.state = s; }
+  set(p: Partial<AppState>) { this.state = { ...this.state, ...p }; for (const l of this.ls) l(); }
+  subscribe(l: L) { this.ls.add(l); return () => { this.ls.delete(l); }; }
+}
+
+const params = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
+const savedPrefs = (() => { try { return JSON.parse(localStorage.getItem('inkbeat.prefs') || '{}'); } catch { return {}; } })();
+
+export const store = new AppStore({
+  ready: false, project: null, projects: [], workspace: 'projects',
+  lang: (params.get('lang') as Lang) || savedPrefs.lang || 'uk', theme: (params.get('theme') as Theme) || savedPrefs.theme || 'dark',
+  textScale: Number(params.get('scale')) || savedPrefs.textScale || 1,
+  sel: {}, toasts: [], saveState: 'saved', zoom: 80, scroll: 0,
+  mic: { open: false, label: '', simulated: false }, rec: { active: false }, unfinished: 0, embed: params.has('embed'), peaksV: 0,
+});
+
+export function useStore<T>(sel: (s: AppState) => T): T {
+  const [, force] = useState(0);
+  const ref = useRef<T>(sel(store.state));
+  ref.current = sel(store.state);
+  useEffect(() => store.subscribe(() => { const v = sel(store.state); if (!Object.is(v, ref.current)) force(x => x + 1); }), []);
+  return ref.current;
+}
+
+export const runtime = new Runtime(48000);
+export const peaks = new PeakCache(() => runtime.wasm);
+export function computePeaks(id: string, chs: Float32Array[]) { peaks.compute(id, chs); store.set({ peaksV: store.state.peaksV + 1 }); }
+let db: DB | null = null;
+let history: History | null = null;
+const videoUrls = new Map<string, string>();
+
+export function savePrefs() {
+  const { lang, theme, textScale } = store.state;
+  try { localStorage.setItem('inkbeat.prefs', JSON.stringify({ lang, theme, textScale })); } catch { /* private mode */ }
+}
+
+let toastId = 0;
+export function toast(text: string, kind: Toast['kind'] = 'info', ms = 4500) {
+  const t = { id: ++toastId, kind, text };
+  store.set({ toasts: [...store.state.toasts, t].slice(-5) });
+  setTimeout(() => store.set({ toasts: store.state.toasts.filter(x => x.id !== t.id) }), ms);
+}
+
+// ---- boot ----------------------------------------------------------------
+export async function boot() {
+  try {
+    await runtime.loadWasm();
+    db = await DB.open();
+    runtime.onError = m => toast('Engine: ' + m, 'error');
+    store.set({ ready: true, projects: await db.listProjects(), unfinished: (await db.unfinishedSessions()).length, storage: await storageEstimate() });
+    const last = await db.kvGet<string>('lastProject');
+    const want = params.get('project');
+    if (params.has('demo')) await loadDemo();
+    else if (want || last) { try { await openProject((want || last)!); } catch { /* deleted */ } }
+  } catch (e) {
+    store.set({ ready: true, bootError: String((e as Error).message ?? e) });
+  }
+}
+
+// ---- projects ------------------------------------------------------------
+function setProject(p: Project, keepHistory = false) {
+  if (!keepHistory || !history) history = new History(p); else history.reset(p);
+  store.set({ project: p });
+  syncGraph();
+  db?.kvSet('lastProject', p.id).catch(() => {});
+}
+
+export async function newProject(name: string, fps: FpsId = '25') {
+  const p = createProject(name || 'Untitled', fps);
+  setProject(p);
+  await saveNow();
+  store.set({ workspace: 'studio', sel: {} });
+  await refreshProjects();
+}
+
+export async function refreshProjects() { if (db) store.set({ projects: await db.listProjects(), storage: await storageEstimate() }); }
+
+export async function openProject(id: string) {
+  if (!db) return;
+  store.set({ busy: 'Opening project…' });
+  try {
+    const { project, rev, recoveredFrom } = await db.loadProject(id);
+    for (const id2 of [...runtime.pcm.keys()]) runtime.dropPcm(id2);
+    setProject(project);
+    store.set({ rev, saveState: 'saved', workspace: store.state.workspace === 'projects' ? 'studio' : store.state.workspace, sel: {} });
+    if (recoveredFrom) toast(`Latest revision ${recoveredFrom} was damaged; opened revision ${rev}.`, 'warn', 9000);
+    await db.kvSet('lastProject', id);
+    await loadProjectMedia(project);
+  } finally { store.set({ busy: undefined }); }
+}
+
+async function loadProjectMedia(p: Project) {
+  if (!db) return;
+  let missing = 0;
+  for (const m of p.media) {
+    const blob = await db.getMedia(m.id);
+    if (!blob) { missing++; continue; }
+    if (m.kind === 'video') {
+      const url = URL.createObjectURL(blob); videoUrls.set(m.id, url);
+      if (p.video?.mediaId === m.id) store.set({ videoUrl: url });
+    }
+    if (m.frames > 0 && (m.kind === 'audio' || p.video?.audioMode === 'engine')) {
+      try {
+        const buf = await blob.arrayBuffer();
+        const dec = await decodeToPcm(buf, p.sampleRate);
+        runtime.setPcm(m.id, dec.channels); computePeaks(m.id, dec.channels);
+      } catch (e) { toast(`Cannot decode ${m.name}: ${(e as Error).message}`, 'error'); }
+    }
+  }
+  syncGraph();
+  if (missing) toast(`${missing} media file(s) missing from browser storage — relink by re-importing.`, 'warn', 8000);
+}
+
+export async function deleteProject(id: string) {
+  if (!db) return;
+  const isOpen = store.state.project?.id === id;
+  let mediaIds: string[] = [];
+  try { mediaIds = (await db.loadProject(id)).project.media.map(m => m.id); } catch { /* ignore */ }
+  await db.deleteProject(id, mediaIds);
+  if (isOpen) { store.set({ project: null, workspace: 'projects', videoUrl: undefined }); history = null; }
+  await refreshProjects();
+}
+
+export async function restoreRevision(rev: number) {
+  const p = store.state.project; if (!db || !p) return;
+  const old = await db.loadRevision(p.id, rev);
+  edit(`Restore revision ${rev}`, d => { Object.assign(d, old, { id: d.id }); });
+  toast(`Restored revision ${rev} (as a new revision — nothing deleted).`, 'ok');
+}
+
+// ---- editing ---------------------------------------------------------------
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let graphQueued = false;
+
+export function syncGraph() {
+  if (graphQueued) return;
+  graphQueued = true;
+  queueMicrotask(() => {
+    graphQueued = false;
+    const p = store.state.project;
+    if (!p) return;
+    runtime.setGraph(buildGraph(p));
+    const v = p.video;
+    runtime.videoOffset = v?.offset ?? 0;
+  });
+}
+
+export function edit(label: string, fn: (d: Project) => void, coalesce?: string): boolean {
+  if (!history) return false;
+  try {
+    const p = history.apply(label, fn, coalesce);
+    store.set({ project: p, saveState: 'dirty' });
+    syncGraph();
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNow, 700);
+    return true;
+  } catch (e) {
+    toast((e as Error).message, 'error');
+    return false;
+  }
+}
+export function undo() { const p = history?.undo(); if (p) { store.set({ project: p, saveState: 'dirty' }); syncGraph(); clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 700); } }
+export function redo() { const p = history?.redo(); if (p) { store.set({ project: p, saveState: 'dirty' }); syncGraph(); clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 700); } }
+export const historyInfo = () => ({ canUndo: !!history?.canUndo, canRedo: !!history?.canRedo, undoLabel: history?.undoLabel, redoLabel: history?.redoLabel });
+
+export async function saveNow() {
+  const p = store.state.project;
+  if (!db || !p) return;
+  store.set({ saveState: 'saving' });
+  try {
+    const rev = await db.saveProject(p);
+    store.set({ saveState: 'saved', rev, lastSaved: new Date().toLocaleTimeString() });
+  } catch (e) {
+    store.set({ saveState: 'error' });
+    const msg = (e as Error).name === 'QuotaExceededError' ? 'Browser storage is full — export a project archive and free space.' : 'Save failed: ' + (e as Error).message;
+    toast(msg, 'error', 10000);
+  }
+}
+
+// ---- media import ----------------------------------------------------------
+async function storeMedia(asset: MediaAsset, blob: Blob) {
+  if (!db) throw new Error('Storage unavailable');
+  await db.putMedia(asset.id, blob);
+}
+
+export async function importFiles(files: File[]) {
+  const p = store.state.project;
+  if (!p) { toast('Create or open a project first', 'warn'); return; }
+  for (const f of files) {
+    try {
+      if (isSubtitleFile(f)) { await importSubtitleText(await f.text(), f.name); continue; }
+      store.set({ busy: `Importing ${f.name}…` });
+      const im = await importMediaFile(f, p.sampleRate);
+      await storeMedia(im.asset, im.blob);
+      if (im.pcm) { runtime.setPcm(im.asset.id, im.pcm); computePeaks(im.asset.id, im.pcm); }
+      if (im.asset.kind === 'video') {
+        if (im.videoUrl) videoUrls.set(im.asset.id, im.videoUrl);
+        edit(`Import video ${f.name}`, d => {
+          E.addMedia(d, im.asset);
+          d.video = { mediaId: im.asset.id, offset: 0, audioMode: im.pcm ? 'engine' : 'element' };
+          if (im.pcm) {
+            let t = d.tracks.find(x => x.kind === 'original');
+            if (!t) { t = E.addTrack(d, 'Original', 'original'); d.tracks.unshift(d.tracks.pop()!); }
+            d.clips = d.clips.filter(c => c.trackId !== t!.id);
+            E.addClip(d, { trackId: t.id, mediaId: im.asset.id, name: f.name, start: 0, srcOffset: 0, length: im.asset.frames, gainDb: 0, fadeIn: 0, fadeOut: 0, muted: false });
+          }
+        });
+        store.set({ videoUrl: im.videoUrl });
+      } else {
+        edit(`Import audio ${f.name}`, d => {
+          E.addMedia(d, im.asset);
+          let t = d.tracks.find(x => x.id === store.state.sel.trackId) ?? d.tracks.find(x => x.kind === 'audio' || x.kind === 'music' || x.kind === 'fx');
+          if (!t) t = E.addTrack(d, 'Audio', 'audio');
+          E.addClip(d, { trackId: t.id, mediaId: im.asset.id, name: f.name, start: Math.round(runtime.position), srcOffset: 0, length: im.asset.frames, gainDb: 0, fadeIn: 0, fadeOut: 0, muted: false });
+        });
+      }
+      if (im.warning) toast(im.warning, 'warn', 9000); else toast(`Imported ${f.name}`, 'ok');
+    } catch (e) {
+      toast(`${f.name}: ${(e as Error).message}`, 'error', 8000);
+    } finally { store.set({ busy: undefined }); }
+  }
+}
+
+export async function importSubtitleText(text: string, name = 'subtitles', asCues = true) {
+  const p = store.state.project; if (!p) return;
+  const r = parseSubtitles(text, p.sampleRate);
+  if (!r.cues.length) { toast(`${name}: ${r.errors[0] ?? 'no subtitles found'}`, 'error'); return; }
+  edit(`Import subtitles ${name}`, d => {
+    d.subtitles = r.cues;
+    if (asCues) E.cuesFromSubtitles(d, r.cues, 'original');
+  });
+  toast(`${name}: ${r.cues.length} subtitles (${r.format.toUpperCase()})${r.errors.length ? `, ${r.errors.length} skipped` : ''}`, r.errors.length ? 'warn' : 'ok');
+}
+
+export function getVideoUrl(mediaId: string) { return videoUrls.get(mediaId); }
+
+// ---- takes -----------------------------------------------------------------
+/** Store PCM as WAV (immutable original) and register it as a take. */
+export async function commitTake(cueId: ID, channels: Float32Array[], recordStart: number, input: 'microphone' | 'simulated' | 'import' | 'recovered', latencyMs: number, name?: string): Promise<boolean> {
+  const p = store.state.project; if (!p) return false;
+  const fmt = p.settings.recordFormat === 'wav16' ? 'pcm16' : p.settings.recordFormat === 'wav32f' ? 'float32' : 'pcm24';
+  const cue = byId(p.cues, cueId);
+  const bytes = encodeWav(channels, p.sampleRate, fmt, { timeReference: Math.max(0, recordStart), description: `INKBEAT take cue ${cue?.number ?? '?'} ${cueId}` });
+  const asset: MediaAsset = {
+    id: uid(), name: name ?? `take_${String(cue?.number ?? 0).padStart(3, '0')}_${new Date().toISOString().replace(/[:.]/g, '-')}.wav`, kind: 'audio', mime: 'audio/wav', size: bytes.length,
+    sampleRate: p.sampleRate, channels: channels.length, frames: channels[0].length, durationSec: channels[0].length / p.sampleRate,
+    source: input === 'recovered' ? 'recovered' : input === 'import' ? 'import' : 'recording', createdAt: new Date().toISOString(),
+    note: input === 'simulated' ? 'Simulated input (browser fake capture device)' : undefined,
+  };
+  await storeMedia(asset, new Blob([bytes as BlobPart], { type: 'audio/wav' }));  // durable before the journal is discarded
+  runtime.setPcm(asset.id, channels); computePeaks(asset.id, channels);
+  const ok = edit(`Take for cue ${cue?.number}`, d => { E.addTake(d, cueId, asset, recordStart, latencyMs, input); });
+  await saveNow();
+  return ok;
+}
+
+export async function importTakeFile(cueId: ID, file: File) {
+  const p = store.state.project; if (!p) return;
+  const cue = byId(p.cues, cueId); if (!cue) return;
+  try {
+    const dec = await decodeToPcm(await file.arrayBuffer(), p.sampleRate);
+    await commitTake(cueId, dec.channels, cue.start, 'import', 0, file.name);
+    toast(`Take imported: ${file.name}`, 'ok');
+  } catch (e) { toast(`${file.name}: ${(e as Error).message}`, 'error'); }
+}
+
+let journal: { sessionId: string } | null = null;
+
+export async function openMic(deviceId?: string) {
+  try {
+    const r = await runtime.openMic(deviceId);
+    store.set({ mic: { open: true, label: r.label, simulated: r.simulated } });
+    return true;
+  } catch (e) {
+    const msg = (e as Error).name === 'NotAllowedError' ? 'Microphone permission denied' : (e as Error).name === 'NotFoundError' ? 'No microphone found' : (e as Error).message;
+    store.set({ mic: { open: false, label: '', simulated: false, error: msg } });
+    toast(`${msg}. You can import a WAV as a take instead.`, 'warn', 8000);
+    return false;
+  }
+}
+
+export async function startTake(cueId: ID) {
+  const p = store.state.project; if (!p || !db) return;
+  const cue = byId(p.cues, cueId); if (!cue) return;
+  if (!store.state.mic.open && !(await openMic(await db.kvGet<string>('inputDevice')))) return;
+  const s = p.settings;
+  const from = Math.max(0, cue.start - msToSamples(s.preRollMs, p.sampleRate));
+  const stopAt = cue.end + msToSamples(s.postRollMs, p.sampleRate);
+  const sessionId = uid();
+  journal = { sessionId };
+  await db.beginSession({ sessionId, projectId: p.id, cueId, sampleRate: p.sampleRate, channels: 1, recordStart: from, latencyMs: s.latencyMs, startedAt: new Date().toISOString(), input: store.state.mic.simulated ? 'simulated' : 'microphone', finished: false });
+  let seq = 0;
+  runtime.onChunk = (_s, data) => { const n = seq++; db!.appendChunk(sessionId, n, data).catch(() => toast('Journal write failed — keep recording short and export soon', 'error')); };
+  runtime.onEnded = () => { if (store.state.rec.active) stopTake(); };
+  store.set({ rec: { active: true, cueId }, sel: { ...store.state.sel, cueId } });
+  try {
+    await runtime.startRecording(from, { beepsAt: s.beeps ? cue.start : undefined, stopAt });
+  } catch (e) {
+    store.set({ rec: { active: false } });
+    toast((e as Error).message, 'error');
+  }
+}
+
+export async function stopTake() {
+  const st = store.state.rec;
+  if (!st.active || !st.cueId) return;
+  store.set({ rec: { active: false } });
+  runtime.onEnded = undefined;
+  const p = store.state.project!;
+  try {
+    const r = await runtime.stopRecording();
+    if (!r.channels[0]?.length) { toast('Nothing was captured (silent or no input)', 'warn'); return; }
+    const ok = await commitTake(st.cueId, r.channels, r.recordStart, store.state.mic.simulated ? 'simulated' : 'microphone', p.settings.latencyMs);
+    if (ok && journal) await db!.finishSession(journal.sessionId);
+    if (r.clipped > 0) toast(`Input clipped ${r.clipped} samples — lower the input gain`, 'warn', 8000);
+    else toast('Take saved', 'ok');
+  } catch (e) { toast('Recording failed: ' + (e as Error).message + ' (journal kept for recovery)', 'error', 10000); }
+  journal = null;
+  store.set({ unfinished: db ? (await db.unfinishedSessions()).length : 0 });
+}
+
+export async function recoverSessions() {
+  if (!db) return;
+  const sessions = await db.unfinishedSessions();
+  let n = 0;
+  for (const s of sessions) {
+    const pcm = await db.readSession(s.sessionId);
+    if (!pcm[0]?.length) { await db.finishSession(s.sessionId); continue; }
+    if (store.state.project?.id !== s.projectId) {
+      try { await openProject(s.projectId); } catch { continue; }
+    }
+    const p = store.state.project!;
+    const cueId = s.cueId && byId(p.cues, s.cueId) ? s.cueId : p.cues[0]?.id;
+    if (!cueId) { const bytes = encodeWav(pcm, s.sampleRate, 'pcm24'); (await import('./media')).downloadBytes(bytes, `recovered_${s.sessionId}.wav`, 'audio/wav'); await db.finishSession(s.sessionId); n++; continue; }
+    if (await commitTake(cueId, pcm, s.recordStart, 'recovered', s.latencyMs, `recovered_${s.startedAt.replace(/[:.]/g, '-')}.wav`)) { await db.finishSession(s.sessionId); n++; }
+  }
+  store.set({ unfinished: (await db.unfinishedSessions()).length });
+  toast(n ? `Recovered ${n} unfinished take(s)` : 'Nothing to recover', n ? 'ok' : 'info');
+}
+
+// ---- transport helpers -------------------------------------------------------
+export async function togglePlay() {
+  if (store.state.rec.active) { await stopTake(); return; }
+  if (runtime.playing) runtime.stop(); else await runtime.play(Math.round(runtime.position));
+}
+export async function playRange(start: number, end?: number) { await runtime.play(Math.max(0, start), end); }
+export function seek(pos: number) { runtime.seek(pos); }
+
+// ---- demo ------------------------------------------------------------------
+export async function loadDemo() {
+  const p = createProject('DEMO — INKBEAT test episode', '25');
+  p.name = 'DEMO — INKBEAT test episode';
+  setProject(p);
+  store.set({ workspace: 'studio', sel: {} });
+  try {
+    const [vid, srt] = await Promise.all([fetch('fixtures/demo_episode.mp4'), fetch('fixtures/demo_episode.srt')]);
+    if (!vid.ok || !srt.ok) throw new Error('fixtures missing');
+    const vf = new File([await vid.blob()], 'demo_episode.mp4', { type: 'video/mp4' });
+    await importFiles([vf]);
+    const text = await srt.text();
+    edit('Demo setup', d => {
+      const parsed = parseSubtitles(text, d.sampleRate).cues;
+      const withSpeakers = parsed.map(c => { const m = /^([A-Z][a-z]+):\s*(.*)$/s.exec(c.text); return m ? { ...c, speaker: m[1], text: m[2] } : c; });
+      d.subtitles = withSpeakers;
+      E.cuesFromSubtitles(d, withSpeakers, 'original');
+      const tr: Record<string, string> = { 'We can still change everything.': 'Ми ще можемо все змінити.', 'Wait, I am coming with you.': 'Зачекай, я йду з тобою.', 'Now everything depends on us.': 'Тепер усе залежить від нас.', 'Then let us begin.': 'Тоді почнімо.' };
+      for (const c of d.cues) c.translation = tr[c.original] ?? '';
+      const aki = d.characters.find(c => c.name === 'Aki'); if (aki) { aki.actor = 'Actor A'; aki.voice = 'Young, determined'; }
+      const mei = d.characters.find(c => c.name === 'Mei'); if (mei) { mei.actor = 'Actor B'; mei.voice = 'Calm, warm'; mei.color = '#6c9bd6'; }
+      for (const c of d.cues) E.ensureCharacterTrack(d, c.characterId);
+      d.settings.preRollMs = 3500;
+    });
+    toast('Demo project loaded (generated test media, labeled DEMO)', 'ok');
+  } catch (e) { toast('Demo fixtures unavailable: ' + (e as Error).message, 'error'); }
+  await saveNow();
+  await refreshProjects();
+}
+
+export async function requestPersistence() {
+  if (navigator.storage?.persist) {
+    const ok = await navigator.storage.persist();
+    toast(ok ? 'Browser granted persistent storage' : 'Browser declined persistent storage — keep archive backups', ok ? 'ok' : 'warn');
+    store.set({ storage: await storageEstimate() });
+  }
+}
+
+export async function setKv(key: string, v: unknown) { await db?.kvSet(key, v); }
+export async function getKv<T>(key: string) { return db?.kvGet<T>(key); }
+export function getDb() { return db; }
+
+export async function importArchiveFile(file: File) {
+  const { parseArchive } = await import('../core/archive');
+  store.set({ busy: 'Importing archive…' });
+  try {
+    const a = await parseArchive(new Uint8Array(await file.arrayBuffer()));
+    if (!db) throw new Error('Storage unavailable');
+    const existing = (await db.listProjects()).find(x => x.id === a.project.id);
+    if (existing) { a.project.id = uid(); a.project.name += ' (imported)'; }
+    for (const [id, data] of a.media) { const m = byId(a.project.media, id)!; await db.putMedia(id, new Blob([data as BlobPart], { type: m.mime })); }
+    await db.saveProject(a.project);
+    await refreshProjects();
+    await openProject(a.project.id);
+    toast(`Archive imported${a.missing.length ? `, ${a.missing.length} media missing` : ''}`, a.missing.length ? 'warn' : 'ok');
+  } catch (e) { toast('Archive import failed: ' + (e as Error).message, 'error', 9000); }
+  finally { store.set({ busy: undefined }); }
+}
+
+export { decodeWav, isVideoFile };
