@@ -1,0 +1,30 @@
+import { useEffect, useState } from 'preact/hooks';
+import { getUpdateStatus, onUpdateStatus, startUpdate, dismissUpdate, UpdateStatus } from '../app/updates';
+import { saveNow, toast } from '../app/store';
+import { Btn } from './widgets';
+import { t } from './i18n';
+
+export function UpdateBanner() {
+  const [s, setS] = useState<UpdateStatus>(getUpdateStatus());
+  const [notes, setNotes] = useState(false);
+  useEffect(() => onUpdateStatus(setS), []);
+  // Always render a node: the app shell is a CSS grid with a fixed row order.
+  if (s.dismissed || !['available', 'downloading', 'ready'].includes(s.state)) return <div class="update-slot" />;
+  const click = async () => {
+    const refused = await startUpdate(saveNow);
+    if (refused) toast(`${t('Update postponed')}: ${t(refused)}. ${t('Finish the current work and press Update again.')}`, 'warn', 9000);
+  };
+  return (
+    <div class="update-banner" role="status" data-testid="update-banner">
+      <span>⬆ <b>{t('New version available')}: {s.latest}</b> <span class="muted">({t('you have')} {s.current})</span></span>
+      {s.state === 'downloading' && <span class="small mono">{t('Downloading')} {Math.round(s.progress ?? 0)}%</span>}
+      <span class="spacer" />
+      {s.notes && <Btn small onClick={() => setNotes(!notes)}>{t('What’s new')}</Btn>}
+      {s.state === 'available' && <Btn small kind="primary" data-testid="update-now" onClick={click}>{s.platform === 'desktop' ? t('Update') : s.platform === 'android' ? t('Download update') : t('How to update')}</Btn>}
+      {s.state === 'ready' && <Btn small kind="primary" onClick={click}>{t('Restart and install')}</Btn>}
+      {s.state === 'available' && <Btn small onClick={dismissUpdate}>{t('Later')}</Btn>}
+      {notes && s.notes && <div class="update-notes small">{s.notes}</div>}
+      {s.platform === 'web' && <div class="update-notes small muted">{t('Launcher version: run “git pull” in the project folder (Git Bash), then START_PREVIEW.bat again.')}</div>}
+    </div>
+  );
+}

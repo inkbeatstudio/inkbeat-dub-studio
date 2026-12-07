@@ -1,5 +1,6 @@
 /* INKBEAT DUB STUDIO — design tokens (docs/UX.md) */
 :root, [data-theme="dark"] {
+  color-scheme: dark;
   --bg: #101216; --surface: #191d23; --elevated: #232830; --border: #303640;
   --text: #f1f3f5; --text2: #9ca5b1; --accent: #d6a36c; --accent-ink: #1a1308;
   --ok: #62b88a; --warn: #e2b35c; --err: #d75b60; --info: #6c9bd6;
@@ -9,12 +10,14 @@
   --scale: 1;
 }
 [data-theme="light"] {
+  color-scheme: light;
   --bg: #eef0f3; --surface: #ffffff; --elevated: #f3f4f6; --border: #cfd4db;
   --text: #15181d; --text2: #545d69; --accent: #9a6a33; --accent-ink: #fff;
   --ok: #2f8a5c; --warn: #9a6c12; --err: #b23b40; --info: #3463a8;
   --wave: #2f7c69; --grid: #e3e6ea; --clip: #dbe8e5; --sel: #9a6a3344;
 }
 [data-theme="contrast"] {
+  color-scheme: dark;
   --bg: #000; --surface: #000; --elevated: #0d0d0d; --border: #ffffff;
   --text: #ffffff; --text2: #e8e8e8; --accent: #ffd28a; --accent-ink: #000;
   --ok: #7dffb0; --warn: #ffe066; --err: #ff7b80; --info: #9cc8ff;
@@ -25,8 +28,8 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 button, input, select, textarea { font: inherit; color: inherit; }
 a { color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.app { display: grid; grid-template-rows: auto auto 1fr auto; height: 100vh; overflow: hidden; }
-.app[data-layout="phone"] { grid-template-rows: auto 1fr auto auto; }
+.app { display: grid; grid-template-rows: auto auto auto 1fr auto; height: 100vh; overflow: hidden; }
+.app[data-layout="phone"] { grid-template-rows: auto auto 1fr auto auto; }
 
 /* top bar */
 .topbar { display: flex; align-items: center; gap: 12px; padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--border); min-height: 52px; flex-wrap: wrap; }
@@ -173,3 +176,19 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 .sev-error { color: var(--err); } .sev-warning { color: var(--warn); } .sev-info { color: var(--info); }
 .drop-hint { position: fixed; inset: 0; border: 3px dashed var(--accent); background: #0007; display: grid; place-items: center; font-size: 1.4em; z-index: 70; pointer-events: none; }
 .demo-label { background: var(--warn); color: #000; font-weight: 700; font-size: .75em; padding: 1px 6px; border-radius: 4px; }
+
+/* ---- scrollbars: thin, themed, consistent in every scrollable area ---- */
+:root { --sb-thumb: color-mix(in srgb, var(--text2) 45%, transparent); --sb-thumb-hover: var(--text2); }
+[data-theme="contrast"] { --sb-thumb: #ffffff; --sb-thumb-hover: var(--accent); }
+* { scrollbar-width: thin; scrollbar-color: var(--sb-thumb) transparent; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: var(--sb-thumb); border-radius: 99px; border: 3px solid transparent; background-clip: padding-box; min-height: 32px; }
+*::-webkit-scrollbar-thumb:hover { background: var(--sb-thumb-hover); border: 2px solid transparent; background-clip: padding-box; }
+*::-webkit-scrollbar-corner, *::-webkit-scrollbar-button { background: transparent; display: none; }
+/* horizontal strips (tabs, status bar): scroll with wheel/swipe, no visible bar */
+.tabs, .statusbar { scrollbar-width: none; }
+.tabs::-webkit-scrollbar, .statusbar::-webkit-scrollbar { display: none; }
+
+.update-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 12px; background: color-mix(in srgb, var(--accent) 18%, var(--surface)); border-bottom: 1px solid var(--accent); }
+.update-notes { flex-basis: 100%; white-space: pre-line; max-height: 140px; overflow: auto; }

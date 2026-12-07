@@ -55,6 +55,11 @@ async def main():
             f"--use-file-for-fake-audio-capture={FIX / 'fake_mic.wav'}", "--autoplay-policy=no-user-gesture-required"])
         ctx = await browser.new_context(viewport={"width": 1440, "height": 900}, accept_downloads=True)
         await ctx.grant_permissions(["microphone"], origin=URL.rstrip("/"))
+        # GitHub release check is offline in CI: answer with a controllable fake "latest release".
+        fake_release = {"tag_name": "v0.0.1", "body": "", "html_url": "https://github.com/inkbeatstudio/inkbeat-dub-studio/releases", "assets": []}
+        async def gh_route(route):
+            await route.fulfill(status=200, content_type="application/json", body=json.dumps(fake_release))
+        await ctx.route("https://api.github.com/**", gh_route)
         page = await ctx.new_page()
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -83,6 +88,16 @@ async def main():
         except Exception:
             has_video = False
         record("import MP4 video + SRT -> 4 cues", has_video, f"video readyState>=1: {has_video}")
+
+        # 2b. automatic preparation ran after the import (speech, voices, scenes)
+        await page.click("[data-testid=tab-analysis]")
+        await page.wait_for_selector("[data-testid=analysis-stats]", timeout=20000)
+        st = await page.inner_text("[data-testid=analysis-stats]")
+        sc = re.search(r"Scene cuts: (\d+)", st); sp = re.search(r"Speech regions: (\d+)", st)
+        markers = await page.evaluate("JSON.stringify((window.__ib?.markers) || null)")
+        record("auto-prepare after import (Silero VAD in worker): 4 speech regions, music chord rejected, 2 scene cuts (ffmpeg: 6 s, 11 s)", bool(sc and sp) and sc.group(1) == "2" and sp.group(1) == "4" and "Silero" in st, st.replace("\n", " ")[:200])
+        await page.screenshot(path=str(PREV / "00_analysis_autoprep.png"))
+        await page.click("[data-testid=tab-studio]")
 
         # 3. record a take for cue 1 with the (simulated) microphone; auto-stops at cue end + post-roll
         await page.locator(".cueitem").nth(0).click()
@@ -174,7 +189,8 @@ async def main():
         srt_path = OUT / d.suggested_filename
         await d.save_as(str(srt_path))
         srt = srt_path.read_text(encoding="utf-8")
-        record("export SRT roundtrip timing", "00:00:01,000 --> 00:00:03,200" in srt and srt.count("-->") == 4, f"{srt.count('-->')} cues")
+        first = (DIST_FIX / "demo_episode.srt").read_text(encoding="utf-8").splitlines()[1]
+        record("export SRT roundtrip timing", first in srt and srt.count("-->") == 4, f"{srt.count('-->')} cues, expects {first}")
 
         # 10b. export MP4 (WebCodecs + mp4-muxer) with burned-in cue text; verify with ffprobe
         await page.select_option("select[aria-label=burn]", "cues")
@@ -228,7 +244,9 @@ async def main():
         await page.click("[data-testid=tab-media]")
         await page.wait_for_selector("[data-testid=media-table]")
         rows = await page.locator("[data-testid=media-table] tbody tr").count()
+        auto_rows = await page.locator("[data-testid=media-table] tbody tr:has-text('_auto')").count()
         record("media library lists project media with lineage", rows >= 4, f"{rows} media")
+        record("new takes were auto-processed (processed copies '_auto' with parent link)", auto_rows >= 1, f"{auto_rows} auto-processed copies")
         await page.screenshot(path=str(PREV / "05b_media_library.png"))
 
         # 13. crash recovery: start recording cue 3, then reload mid-capture (journal must survive)
@@ -258,6 +276,31 @@ async def main():
             overflow = await page.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
             await page.screenshot(path=str(PREV / f"{name}.png"))
             record(f"visual: {name} renders without horizontal page overflow", not overflow)
+
+        # 15. models / device tier / ML gating (no model download possible in CI)
+        await page.set_viewport_size({"width": 1440, "height": 900})
+        await page.goto(URL + "?lang=en&ws=models")
+        await page.wait_for_selector("[data-testid=device-profile]", timeout=10000)
+        prof = await page.inner_text("[data-testid=device-profile]")
+        mrows = await page.locator("[data-testid=model-table] tbody tr").count()
+        record("Models: device tier detected and model manager lists built-in + optional models", "Tier:" in prof and mrows >= 6, prof.splitlines()[0] + f"; {mrows} models")
+        await page.click("[data-testid=tab-analysis]")
+        await page.click("[data-testid=ml-asr]")
+        await page.wait_for_selector(".toast.error", timeout=10000)
+        gate = await page.locator(".toast.error").last.inner_text()
+        record("ASR without a downloaded model reports it honestly (no fake transcript)", "not downloaded" in gate, gate[:120])
+
+        # 16. update notification: shown only for a newer release, never installs by itself
+        await page.wait_for_timeout(500)
+        record("no update banner when the latest release is not newer", await page.locator("[data-testid=update-banner]").count() == 0)
+        fake_release.update({"tag_name": "v9.9.9", "body": "Test notes"})
+        await page.goto(URL + "?lang=uk&ws=projects")
+        await page.wait_for_selector("[data-testid=update-banner]", timeout=10000)
+        btxt = await page.inner_text("[data-testid=update-banner]")
+        await page.screenshot(path=str(PREV / "11_update_banner.png"))
+        await page.get_by_role("button", name="Пізніше").click()
+        gone = await page.locator("[data-testid=update-banner]").count() == 0
+        record("update banner: newer GitHub release -> notification with an explicit button; 'Later' hides it", "9.9.9" in btxt and "Як оновити" in btxt and gone, btxt.replace("\n", " ")[:120])
 
         real_errors = [e for e in errors if "favicon" not in e]
         record("no uncaught page errors / console errors", not real_errors, "; ".join(real_errors[:5]))

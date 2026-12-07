@@ -50,3 +50,31 @@ boot → create project/autosave → import MP4+SRT (4 репліки) → за�
 - **Калібрування затримки loopback** — немає фізичного loopback; автотесту немає.
 - **Фізичні тести телефона** (latency, USB, Bluetooth, переривання, нагрів, батарея) — Deferred до появи обладнання.
 - Golden-тести Flutter — не застосовно (Flutter відсутній); замінено браузерними скриншотами `docs/previews/`.
+
+## Перший запуск на Windows (користувач, 2026-12-07, Git Bash / MINGW64)
+- `git clone` — OK (521 об'єкт, 16.9 MiB).
+- `START_PREVIEW.bat` — **FAIL**: «Server did not become ready … Processing -File 'D:\…' failed because the file does not have a '.ps1' extension». Причина: Windows PowerShell 5.1 склеює `Start-Process -ArgumentList` без лапок, а шлях проєкту `D:\Нова папка (2)\…` містить пробіли.
+- Виправлення: гілка `fix/windows-launcher-paths` — дочірнім процесам передаються лише відносні шляхи, `serve.ps1` визначає `dist\` у тілі скрипта. **Очікує повторної перевірки на Windows.**
+
+## Прогін сесії 3 (2026-12-07, гілка feature/auto-dub-pipeline)
+- Native C++: 4/4 набори, 42 кейси — pass. Web unit: **71/71** pass. Browser E2E: **28/28** pass.
+- Автопідготовка на демо-відео: 4 ділянки мовлення, 2 голоси (silhouette 1.00 — синтетичні тони 220/330 Гц, реальні голоси дадуть гірше розділення), 2 зміни сцен = еталон `ffmpeg select=gt(scene,0.3)`: 6.0 с і 11.0 с.
+- Оцінка висоти тону (синтетичний гармонічний сигнал): похибка < 3% для 110/220/330 Гц.
+
+## Прогін сесії 3b (2026-12-07)
+- Native C++ 42/42 · Web unit **78/78** · Browser E2E **30/30** · exit 0.
+- Silero VAD v5 (реальна модель) на `tests/e2e/fixtures/speech_two_voices.wav` (eSpeak NG: 4 фрази двома голосами + 3 с акорд): 4 ділянки, межі ±0.3/0.4 с від еталона, макс. імовірність мовлення на акорді < 0.5; енергетичний VAD той самий акорд хибно вважає мовленням. 18.7 с аудіо — ≈0.5 с (Node, 1 потік).
+- У браузері (E2E, воркер): демо-відео — 4 ділянки (Silero), 2 голоси (silhouette 0.88), 2 сцени.
+- ASR/MT/ембедінги: перевірено лише оркестрацію з заглушками; реальні ваги не завантажувались (huggingface.co недоступний). **Не верифіковано.**
+
+## Повторний запуск на Windows (користувач, 2026-12-07 22:20)
+- `START_PREVIEW.bat` з гілки з виправленням шляхів — **OK**: застосунок відкрився на http://127.0.0.1:8765/ у Chrome (Windows 10, шлях із кирилицею й пробілами). Знімок користувача: Visual Lab з рамкою iPhone Pro Max.
+- Зауваження користувача: системні скролбари не відповідають дизайну → виправлено (тонкі тематичні скролбари для dark/light/contrast; у смугах вкладок і статусу повзунок прихований, прокрутка колесом/свайпом лишилась).
+
+## Прогін сесії 4 (2026-12-07, desktop/Android)
+- `node scripts/build.mjs` → dist, build-info version 0.5.0, wasm true.
+- `cd web && npx tsc -p . && npx vitest run` → 15 файлів, **81/81 passed** (нові: updates.test.ts 2, nativeSave.test.ts 1).
+- `cd desktop && npm run check` → node --check main/preload/paths + **3/3** node:test (мапінг app:// URL, захист від виходу за корінь, MIME).
+- E2E `python3 tests/e2e/test_workbench.py` → **32/32 passed** (нові: банер оновлення ×2; GitHub API підмінено в тесті).
+- `npx cap add android` / `cap sync` → Android-проєкт згенеровано (Capacitor 8.6.3; Capacitor 9 відмовив: потрібен Node ≥ 24).
+- **Не виконувалось тут:** Electron-запуск, electron-builder, Gradle-збірка APK (services.gradle.org, dl.google.com, GitHub-бінарники Electron → 403). Результат буде у прогоні workflow Release на GitHub.
