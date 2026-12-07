@@ -4,9 +4,14 @@
 # Only GET/HEAD, no directory listing, path traversal rejected.
 param(
   [int]$Port = 8765,
-  [string]$Root = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist')
+  [string]$Root = ''
 )
 $ErrorActionPreference = 'Stop'
+# Resolve dist\ here (not in the param default): older Windows PowerShell leaves $PSScriptRoot empty there.
+if (-not $Root) {
+  $here = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+  $Root = Join-Path (Split-Path -Parent $here) 'dist'
+}
 $Root = [System.IO.Path]::GetFullPath($Root).TrimEnd([System.IO.Path]::DirectorySeparatorChar)
 $RootPrefix = $Root + [System.IO.Path]::DirectorySeparatorChar
 $types = @{

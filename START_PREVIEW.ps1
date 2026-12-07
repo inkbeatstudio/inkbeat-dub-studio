@@ -46,10 +46,13 @@ $url = "http://127.0.0.1:$p/"
 if ($Dev) {
   if (-not $node) { Write-Error 'Dev mode needs Node.js (https://nodejs.org). Run without -Dev to use the prebuilt build.' }
   if (-not (Test-Path (Join-Path $root 'web\node_modules'))) { Push-Location (Join-Path $root 'web'); npm ci; Pop-Location }
-  $proc = Start-Process -FilePath $node.Source -ArgumentList @((Join-Path $root 'scripts\dev.mjs'), "$p") -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+  # Relative paths only: Windows PowerShell 5.1 joins -ArgumentList without quoting, so a project
+  # folder with spaces or non-ASCII letters (e.g. 'D:\Nova papka (2)') must not appear in the command line.
+  $proc = Start-Process -FilePath $node.Source -ArgumentList "scripts\dev.mjs $p" -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
 } else {
   $ps = (Get-Process -Id $PID).Path
-  $proc = Start-Process -FilePath $ps -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'scripts\serve.ps1'), '-Port', "$p", '-Root', $dist) -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+  # serve.ps1 derives its dist\ root from its own location; only relative paths go on the command line.
+  $proc = Start-Process -FilePath $ps -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File scripts\serve.ps1 -Port $p" -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
 }
 $proc.Id | Set-Content $pidFile
 $url | Set-Content $urlFile
