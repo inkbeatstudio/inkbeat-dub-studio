@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { store, useStore, edit, runtime, startTake, stopTake, playRange, seek, importTakeFile, toast, getVideoUrl, openMic } from '../app/store';
+import { store, useStore, edit, runtime, startTake, stopTake, playRange, seek, importTakeFile, toast, getVideoUrl, openMic, alignTake } from '../app/store';
 import * as E from '../core/edit';
 import { byId, cueText, Cue, Project } from '../core/model';
 import { samplesToTimecode, FPS, msToSamples, formatClock } from '../core/time';
@@ -93,6 +93,7 @@ function TakeList({ cue }: { cue: Cue }) {
             </div>
             <div class="row" style={{ gap: '4px' }}>
               <Btn small icon title={t('Play take')} onClick={() => clip && playRange(clip.start, clip.start + clip.length)}>▶</Btn>
+              <Btn small icon title={t('Align speech onset to cue start')} onClick={() => alignTake(tk.id)}>⇤</Btn>
               <Btn small icon title={t('Approve')} onClick={() => edit('Approve take', d => E.setTakeProps(d, tk.id, { status: 'approved' }))}>✓</Btn>
               <Btn small icon title={t('Reject')} onClick={() => edit('Reject take', d => E.setTakeProps(d, tk.id, { status: 'rejected' }))}>✕</Btn>
             </div>

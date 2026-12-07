@@ -6,7 +6,7 @@
 
 using namespace ib;
 
-static constexpr int kAbiVersion = 3;
+static constexpr int kAbiVersion = 4;
 
 IB_API int ib_abi_version() { return kAbiVersion; }
 IB_API int ib_fx_param_count() { return P_COUNT; }
@@ -61,6 +61,10 @@ IB_API int ib_engine_add_clip(Engine* e, int track, int buffer, double start, do
   if (!e || length <= 0 || start < 0 || srcOffset < 0) return -1;
   Clip c{track, buffer, start, srcOffset, length, dbToLin(clampf(gainDb, -96, 24)), fadeIn < 0 ? 0 : fadeIn, fadeOut < 0 ? 0 : fadeOut, muted};
   return e->addClip(c);
+}
+IB_API int ib_engine_set_automation(Engine* e, int track, const double* pos, const float* db, int n) {
+  if (!e || track < 0 || track >= Engine::kMaxTracks) return -1;
+  return e->tracks[track].setAutomation(pos, db, n) ? 0 : -2;
 }
 IB_API float* ib_engine_fx_params(Engine* e, int track) {
   if (!e) return nullptr;

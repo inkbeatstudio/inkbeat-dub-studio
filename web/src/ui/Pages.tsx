@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { store, useStore, edit, runtime, seek, toast, newProject, openProject, deleteProject, loadDemo, importArchiveFile, recoverSessions, requestPersistence, refreshProjects, getDb, restoreRevision, openMic, setKv, getKv, savePrefs, Lang, Theme } from '../app/store';
+import { importActorReturn, store, useStore, edit, runtime, seek, toast, newProject, openProject, deleteProject, loadDemo, importArchiveFile, recoverSessions, requestPersistence, refreshProjects, getDb, restoreRevision, openMic, setKv, getKv, savePrefs, Lang, Theme } from '../app/store';
 import { byId, projectEnd } from '../core/model';
 import { FPS, FpsId, formatClock } from '../core/time';
 import { runQc, QcIssue, LOUDNESS_PROFILES } from '../core/qc';
@@ -166,7 +166,9 @@ export function ExportPage() {
           <div class="row" style={{ marginTop: '8px' }}>
             <div style={{ width: '180px' }}><Select label="character" value={ch} options={[['', t('All characters')], ...p.characters.map(c => [c.id, c.name] as [string, string])]} onChange={setCh} /></div>
             <Btn onClick={() => exportActor(ch || undefined)}>⤓ {t('Actor package')}</Btn>
+            <Btn onClick={async () => { const [f] = await pickFiles('.zip'); if (f) importActorReturn(f); }}>⤒ {t('Import returned takes (ZIP)')}</Btn>
           </div>
+          <div class="small muted">{t('Actors return WAV files named <number>_<cue id>.wav; they are matched to cues by the stable cue ID.')}</div>
         </Panel>
         <VideoExportPanel />
       </div>
@@ -334,6 +336,7 @@ export function Help() {
           <li>{t('QC → Run QC. Export → Full mix / stems / SRT / archive.')}</li>
         </ol>
         <div class="small muted">{t('This is the browser workbench of INKBEAT DUB STUDIO. Measurements are for this PC only; phone latency/thermal/USB tests are pending hardware.')}</div>
+        <p><a href="report.html" target="_blank" rel="noopener">{t('Open test & capability report')}</a></p>
       </Panel>
     </div>
   );

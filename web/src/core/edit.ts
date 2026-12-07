@@ -269,3 +269,28 @@ export function addMarker(p: Project, pos: number, name: string) {
   p.markers.push({ id: uid(), pos: Math.round(pos), name, color: '#e2b35c' });
   p.markers.sort((a, b) => a.pos - b.pos);
 }
+
+export interface DuckOptions { depthDb: number; attackMs: number; releaseMs: number; padMs: number }
+export const DEFAULT_DUCK: DuckOptions = { depthDb: -10, attackMs: 150, releaseMs: 400, padMs: 60 };
+
+/** Volume automation that dips `depthDb` while any audible dialogue clip plays. */
+export function duckingPoints(p: Project, targetTrackId: ID, o: DuckOptions = DEFAULT_DUCK): { pos: number; db: number }[] {
+  const r = p.sampleRate, ms = (x: number) => Math.round((x * r) / 1000);
+  const dlg = new Set(p.tracks.filter(t => t.kind === 'dialogue' && !t.mute && t.id !== targetTrackId).map(t => t.id));
+  const iv = p.clips.filter(c => dlg.has(c.trackId) && !c.muted).map(c => [c.start - ms(o.padMs), c.start + c.length + ms(o.padMs)] as [number, number]).sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  const gap = ms(o.attackMs + o.releaseMs);
+  for (const [a, b] of iv) { const last = merged[merged.length - 1]; if (last && a - last[1] < gap) last[1] = Math.max(last[1], b); else merged.push([a, b]); }
+  const pts: { pos: number; db: number }[] = [];
+  for (const [a, b] of merged) {
+    const a0 = Math.max(0, a - ms(o.attackMs)), a1 = Math.max(a0 + 1, a);
+    pts.push({ pos: a0, db: 0 }, { pos: a1, db: o.depthDb }, { pos: Math.max(a1, b), db: o.depthDb }, { pos: Math.max(a1, b) + ms(o.releaseMs), db: 0 });
+  }
+  return pts;
+}
+
+export function setAutomation(p: Project, trackId: ID, pts: { pos: number; db: number }[]) {
+  const t = byId(p.tracks, trackId);
+  if (!t) throw new EditError('Unknown track');
+  t.automation = pts.length ? [...pts].sort((a, b) => a.pos - b.pos).map(x => ({ pos: Math.max(0, Math.round(x.pos)), db: Math.max(-96, Math.min(24, x.db)) })) : undefined;
+}

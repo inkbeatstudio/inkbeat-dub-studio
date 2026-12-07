@@ -13,6 +13,7 @@ void ib_engine_render(Engine*, double, int, float*, float*);
 float* ib_engine_fx_params(Engine*, int); void ib_engine_fx_commit(Engine*, int);
 void ib_engine_clear_clips(Engine*);
 int ib_process_fx(const float*, float*, float*, int, double); void ib_fx_defaults(float*);
+int ib_engine_set_automation(Engine*, int, const double*, const float*, int);
 }
 
 static const double FS = 48000;
@@ -25,7 +26,7 @@ static int ones(Engine* e, int frames, float v = 1.f) {
 }
 
 TEST(abi_basics) {
-  CHECK(ib_abi_version() == 3);
+  CHECK(ib_abi_version() == 4);
   CHECK(ib_fx_param_count() == P_COUNT);
   CHECK(ib_engine_create(10, 128) == nullptr);
 }
@@ -133,6 +134,29 @@ TEST(muted_track_is_silent_from_first_sample) {
   ib_engine_render(e, 0, 1000, L.data(), R.data());
   CHECK(ibt::peak(L.data(), 0, 1000) == 0.0);
   ib_engine_destroy(e);
+}
+
+TEST(volume_automation_is_sample_accurate_and_partition_invariant) {
+  std::vector<float> ref(3000), refR(3000), got(3000), gotR(3000);
+  for (int pass = 0; pass < 2; ++pass) {
+    Engine* e = ib_engine_create(FS, 128);
+    int a = ones(e, 3000);
+    ib_engine_set_track(e, 0, 0, 0, 0, 0, 0);
+    ib_engine_add_clip(e, 0, a, 0, 0, 3000, 0, 0, 0, 0);
+    const double pos[3] = {0, 1000, 2000}; const float db[3] = {0, -6.0206f, -6.0206f};
+    CHECK(ib_engine_set_automation(e, 0, pos, db, 3) == 0);
+    const double bad[2] = {10, 5}; const float bdb[2] = {0, 0};
+    CHECK(ib_engine_set_automation(e, 1, bad, bdb, 2) == -2);
+    if (pass == 0) ib_engine_render(e, 0, 3000, ref.data(), refR.data());
+    else for (int p = 0; p < 3000; p += 77) ib_engine_render(e, p, std::min(77, 3000 - p), got.data() + p, gotR.data() + p);
+    ib_engine_destroy(e);
+  }
+  CHECK_NEAR(ref[0], 1.0, 1e-5);
+  CHECK_NEAR(ref[500], std::pow(10, -3.0103 / 20), 1e-4);
+  CHECK_NEAR(ref[1000], 0.5, 1e-4);
+  CHECK_NEAR(ref[2999], 0.5, 1e-4);
+  double d = 0; for (int i = 0; i < 3000; ++i) d = std::fmax(d, std::fabs(ref[i] - got[i]));
+  CHECK(d < 1e-6);
 }
 
 TEST(buffer_free_removes_clips) {

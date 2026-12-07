@@ -113,6 +113,16 @@ export function Timeline({ compact = false }: { compact?: boolean }) {
         if (sel.clipId === c.id) { g.strokeStyle = col('--accent'); g.lineWidth = 2; g.strokeRect(a + 1, y + 2, b - a - 2, h - 5); }
         g.globalAlpha = 1;
       }
+      if (tr.automation?.length) {
+        const yOf = (db: number) => y + 6 + (Math.min(0, Math.max(-24, db)) / -24) * (h - 14);
+        g.strokeStyle = col('--warn'); g.lineWidth = 2; g.beginPath();
+        g.moveTo(0, yOf(tr.automation[0].db));
+        for (const pt of tr.automation) g.lineTo(xOf(pt.pos), yOf(pt.db));
+        g.lineTo(size.w, yOf(tr.automation[tr.automation.length - 1].db));
+        g.stroke();
+        g.fillStyle = col('--warn');
+        for (const pt of tr.automation) { const x = xOf(pt.pos); if (x >= -4 && x <= size.w + 4) g.fillRect(x - 2, yOf(pt.db) - 2, 4, 4); }
+      }
     }
   }, [p, zoom, scroll, size.w, height, sel, theme, compact, peaksV]);
 

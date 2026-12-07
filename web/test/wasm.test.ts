@@ -108,3 +108,25 @@ describe('EQ display curve', () => {
     eng.destroy();
   });
 });
+
+describe('automation + ducking', () => {
+  it('ducking points dip under dialogue and the engine applies them', () => {
+    const p = createProject('d');
+    const orig = E.addTrack(p, 'Original', 'original');
+    const dlg = E.addTrack(p, 'Aki / VO', 'dialogue');
+    E.addMedia(p, { id: 'o', name: 'o', kind: 'audio', mime: '', size: 0, sampleRate: 48000, channels: 1, frames: 48000 * 4, durationSec: 4, source: 'fixture', createdAt: '' });
+    E.addMedia(p, { id: 'v', name: 'v', kind: 'audio', mime: '', size: 0, sampleRate: 48000, channels: 1, frames: 48000, durationSec: 1, source: 'fixture', createdAt: '' });
+    E.addClip(p, { trackId: orig.id, mediaId: 'o', name: 'o', start: 0, srcOffset: 0, length: 48000 * 4, gainDb: 0, fadeIn: 0, fadeOut: 0, muted: false });
+    E.addClip(p, { trackId: dlg.id, mediaId: 'v', name: 'v', start: 96000, srcOffset: 0, length: 48000, gainDb: 0, fadeIn: 0, fadeOut: 0, muted: true });
+    expect(E.duckingPoints(p, orig.id)).toEqual([]);          // muted dialogue -> no ducking
+    p.clips[1].muted = false;
+    const pts = E.duckingPoints(p, orig.id, { depthDb: -12, attackMs: 100, releaseMs: 200, padMs: 0 });
+    expect(pts).toEqual([{ pos: 91200, db: 0 }, { pos: 96000, db: -12 }, { pos: 144000, db: -12 }, { pos: 153600, db: 0 }]);
+    E.setAutomation(p, orig.id, pts);
+    const ones = new Float32Array(48000 * 4).fill(0.5);
+    const r = renderProject(w, p, id => (id === 'o' ? [ones] : [new Float32Array(48000)]), 0, 48000 * 4, { soloTrackId: orig.id });
+    expect(r.channels[0][48000]).toBeCloseTo(0.5, 4);
+    expect(r.channels[0][120000]).toBeCloseTo(0.5 * 10 ** (-12 / 20), 4);
+    expect(r.channels[0][170000]).toBeCloseTo(0.5, 4);
+  });
+});
