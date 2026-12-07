@@ -14,7 +14,7 @@ import { firstOnset } from '../core/vad';
 import { FpsId } from '../core/time';
 import { t as tr } from '../ui/i18n';
 
-export type Workspace = 'projects' | 'studio' | 'script' | 'timeline' | 'mixer' | 'subtitles' | 'characters' | 'qc' | 'export' | 'models' | 'settings' | 'lab' | 'help';
+export type Workspace = 'projects' | 'studio' | 'script' | 'timeline' | 'mixer' | 'subtitles' | 'characters' | 'actions' | 'qc' | 'export' | 'models' | 'settings' | 'lab' | 'help';
 export type Lang = 'uk' | 'en';
 export type Theme = 'dark' | 'light' | 'contrast';
 
