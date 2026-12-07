@@ -1,0 +1,7 @@
+native/build/
+web/node_modules/
+web/.vitest/
+*.log
+.preview/
+tests/e2e/out/
+__pycache__/
