@@ -12,6 +12,7 @@
 | playwright (Python) | 1.63.0 | E2E | Apache-2.0 | — | ні | Approved (test, вже встановлено) |
 | LLVM clang/wasm-ld | 18.1.3 | збірка wasm | Apache-2.0 WITH LLVM-exception | — | ні | Approved (toolchain) |
 | ffmpeg (CLI) | 6.1.1 | генерація фікстур | LGPL/GPL (збірка дистрибутива) | — | **ні** (лише вихідні файли) | Використано тільки офлайн для тестових медіа |
+| Pillow (Python) | 13.0 | генерація PNG-іконок (офлайн) | MIT-CMU (HPND) | — | ні (лише вихідні PNG) | Approved (tool) |
 | Власний C++ DSP/рушій | — | ядро | власний код | — | так (wasm) | Ліцензію продукту обирає власник |
 
 Не використовуються: FFmpeg у застосунку, Emscripten, ML-моделі, сторонні DSP-бібліотеки, шрифти (системні).
