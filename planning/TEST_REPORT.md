@@ -1,2 +1,46 @@
 # TEST_REPORT
-No tests executed; no application code supplied. Record commands, environment, results and skipped tests.
+
+## Environment (фактичне)
+- Платформа розробки: Linux x86_64 (хмарний контейнер), 2 vCPU, 7.8 GB RAM. **Не Windows і не телефон.**
+- Node.js 22.23.5; TypeScript 5.9.3; esbuild 0.28.2; vitest 2.1.9; fake-indexeddb 6.2.9 (лише тести).
+- clang 18.1.3 (wasm32 + wasm-ld), g++ 13.3.0, CMake 3.28.3.
+- Google Chrome for Testing 158.0.8127.88 (headless) через Playwright 1.63.0 (Python).
+- Мікрофон: фейковий пристрій Chrome (`--use-fake-device-for-media-stream --use-file-for-fake-audio-capture=fixtures/fake_mic.wav`) — **simulated input**, у застосунку позначається SIMULATED INPUT.
+
+## Команди
+```
+./RUN_TESTS.sh                    # усе нижче разом; лог: tests/logs/run_tests.log
+cmake -S native -B native/build && cmake --build native/build -j2 && (cd native/build && ctest --output-on-failure)
+cd web && npx tsc -p . && npx vitest run
+node scripts/build.mjs && node scripts/serve.mjs 8799 & python3 tests/e2e/test_workbench.py --url=http://127.0.0.1:8799/
+```
+
+## Результати останнього прогону (2026-12-07)
+| Рівень | Набір | Результат |
+|---|---|---|
+| Native C++ (host) | dsp (16), loudness (7), engine (11) | **3/3 suites, 34/34 cases pass** |
+| Web unit | time, model/edit/history/migration, formats (SRT/VTT/ASS/CSV/WAV/ZIP/RPP), wasm (спільний рушій), storage (IndexedDB), archive, VAD/QC | **50/50 pass** |
+| Type check | `tsc --noEmit` strict | pass |
+| Browser E2E | tests/e2e/test_workbench.py | **19/19 pass** |
+
+### Ключові виміряні значення (а не цілі)
+- EQ peak +6 дБ @1 кГц: виміряно 6.0 ± 0.1 дБ; HPF 80 Гц: −3.0 ± 0.2 дБ на 80 Гц, < −20 дБ на 20 Гц.
+- Компресор (−18 дБ, 4:1, knee 0, вхід −6 dBFS): вихідний пік −15 ± 0.6 дБ.
+- Лімітер −1 dBFS: жодного семпла вище стелі на сигналі +6 dBFS.
+- Loudness: стерео синус 1 кГц −23 dBFS → −23.0 ± 0.1 LUFS (host і wasm); EBU 3342-подібний тест LRA → 10 ± 1 LU; true-peak інтерсемпл-пік детектується (семпл-пік −3.01 дБ, TP > −0.6 дБ).
+- Спектральний денойз (синтетичний шум + тон 440 Гц): шум ≤ −12 дБ, кореляція з тоном > 0.98. **Синтетичний тест, не гарантія на реальних записах.**
+- Рендер незалежний від розбиття на блоки (preview == export): макс. різниця < 1e-6 (host і wasm).
+- E2E експорт міксу: 48000 Гц, 24-bit, 2 канали, 768000 кадрів = точна довжина таймлайну 16 с; пік ≈ 0.44.
+- QC-рендер міксу демо (16 с): ≈ 0.4 с, ≈ 39× реального часу (headless Chrome, цей контейнер).
+- Дрейф A/V у headless Chrome: середній ≈ 21 мс, макс. ≈ 53 мс, 0 жорстких ресинхронізацій (вимір через `HTMLVideoElement.currentTime`; headless без реального аудіовиходу — **не репрезентативно** для ПК користувача чи телефона).
+
+## E2E сценарій (усі pass)
+boot → create project/autosave → import MP4+SRT (4 репліки) → запис дубля з simulated mic (пре-рол, відлік, автостоп) → імпорт WAV-дубля → затвердження → пресет EQ + A/B → відтворення → експорт WAV (перевірено декодуванням) → експорт SRT → reload (персистентність) → QC з LUFS → «краш» під час запису (reload) → відновлення з журналу → 5 візуальних знімків без горизонтального переповнення → без помилок консолі.
+
+## Skipped / Blocked / Not executed
+- **BAT/PS1 на Windows** — не виконувались (немає Windows; завантаження PowerShell для Linux заблоковане політикою середовища).
+- **Flutter/Android/iOS збірки** — Blocked: Flutter SDK недоступний (storage.googleapis.com, pub.dev → 403 від проксі). iOS — потребує macOS.
+- **REAPER**: RPP перевірено лише структурним парсером у тестах; відкриття в REAPER не виконувалось.
+- **Калібрування затримки loopback** — немає фізичного loopback; автотесту немає.
+- **Фізичні тести телефона** (latency, USB, Bluetooth, переривання, нагрів, батарея) — Deferred до появи обладнання.
+- Golden-тести Flutter — не застосовно (Flutter відсутній); замінено браузерними скриншотами `docs/previews/`.
