@@ -7,6 +7,8 @@ import { detectSpeech, mixToMono } from '../core/vad';
 import { checkSubtitles, shiftCues, splitCue, mergeCues, searchReplace, cps } from '../core/subtitles';
 import { FX_PRESETS, applyPreset } from '../engine/fxparams';
 import { exportSubtitles } from '../app/exporter';
+import { checkGlossary } from '../core/library';
+import { uid } from '../core/model';
 import { pickFiles } from '../app/media';
 import { Btn, Panel, TextIn, NumIn, Select, Empty, Toggle, Badge } from './widgets';
 import { addCueAtPlayhead, VideoPanel } from './Studio';
@@ -55,6 +57,7 @@ export function Script() {
         </div>
         <div class="small muted" style={{ marginTop: '6px' }}>{t('Machine translation and ASR are not installed (no local model approved yet) — translation is manual. Workflow: Original → Translation → Adapted (lip-sync) → Approved.')}</div>
       </Panel>
+      <Glossary />
       {!cues.length ? <Empty>{t('No cues.')}</Empty> :
         <div class="panel" style={{ overflow: 'auto' }}>
           <table class="t" data-testid="script-table">
@@ -195,3 +198,21 @@ export function Characters() {
 }
 
 export { Toggle };
+
+function Glossary() {
+  const p = useStore(s => s.project)!;
+  const [src, setSrc] = useState(''); const [dst, setDst] = useState('');
+  const g = p.glossary ?? [];
+  const issues = checkGlossary(p);
+  return (
+    <Panel title={`${t('Glossary')} (${g.length})`} extra={issues.length ? <span class="sev-warning small">{issues.length} {t('term issues')}</span> : <span class="small muted">{t('consistent')}</span>}>
+      <div class="row">
+        <input type="text" placeholder={t('Source term')} value={src} onInput={e => setSrc((e.target as HTMLInputElement).value)} onKeyDown={e => e.stopPropagation()} style={{ maxWidth: '200px' }} />
+        <input type="text" placeholder={t('Agreed translation')} value={dst} onInput={e => setDst((e.target as HTMLInputElement).value)} onKeyDown={e => e.stopPropagation()} style={{ maxWidth: '200px' }} />
+        <Btn small disabled={!src.trim()} onClick={() => { edit('Add glossary term', d => { d.glossary = [...(d.glossary ?? []), { id: uid(), source: src.trim(), target: dst.trim(), note: '' }]; }); setSrc(''); setDst(''); }}>+ {t('Add')}</Btn>
+        {g.map(term => <span class="badge partial" style={{ cursor: 'pointer' }} title={t('Click to remove')} onClick={() => edit('Remove glossary term', d => { d.glossary = (d.glossary ?? []).filter(x => x.id !== term.id); })}>{term.source} → {term.target || '?'} ✕</span>)}
+      </div>
+      {issues.length > 0 && <div class="small" style={{ marginTop: '6px' }}>{issues.slice(0, 20).map(i => <div class="sev-warning">• #{String(i.number).padStart(3, '0')} {i.message}</div>)}</div>}
+    </Panel>
+  );
+}

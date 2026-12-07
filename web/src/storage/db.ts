@@ -117,6 +117,8 @@ export class Store {
   async getMedia(id: string): Promise<Blob | undefined> {
     return await req(this.db.transaction('media').objectStore('media').get(id)) as Blob | undefined;
   }
+  /** Delete a blob (caller must ensure it is an unused processed copy, never an original). */
+  async deleteMedia(id: string) { const tx = this.db.transaction('media', 'readwrite'); tx.objectStore('media').delete(id); await done(tx); }
   async listMediaKeys(): Promise<string[]> {
     return await req(this.db.transaction('media').objectStore('media').getAllKeys()) as string[];
   }

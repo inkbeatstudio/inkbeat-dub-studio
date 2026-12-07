@@ -4,6 +4,9 @@ import { byId, projectEnd } from '../core/model';
 import { FPS, FpsId, formatClock } from '../core/time';
 import { runQc, QcIssue, LOUDNESS_PROFILES } from '../core/qc';
 import { renderProject } from '../engine/render';
+import { loudnessCorrection, retakeRows } from '../core/library';
+import { toCSV } from '../core/subtitles';
+import { FX } from '../engine/fxparams';
 import { exportAudio, exportSubtitles, exportCueSheet, exportReaper, exportArchive, exportActor, exportRange, ExportReport } from '../app/exporter';
 import { CAPABILITIES, MODEL_CANDIDATES } from '../app/capabilities';
 import { pickFiles } from '../app/media';
@@ -95,6 +98,17 @@ export function QC() {
     }) : [];
     setIssues(runQc(p, { mix, clips, expectedDurationSec: mix ? Math.max(projectEnd(p), p.sampleRate) / p.sampleRate : undefined }));
   };
+  const matchLoudness = () => {
+    const w = runtime.wasm; if (!w) return;
+    const prof = LOUDNESS_PROFILES.find(x => x.id === p.settings.loudnessProfile) ?? LOUDNESS_PROFILES[0];
+    const end = Math.max(projectEnd(p), p.sampleRate);
+    const before = renderProject(w, p, id => runtime.pcm.get(id), 0, end).analysis;
+    const c = loudnessCorrection(before.integratedLufs, before.truePeakDb, prof.targetLufs, prof.maxTruePeak);
+    if (!c) { toast(t('Mix is silent — nothing to match'), 'warn'); return; }
+    edit('Match loudness target', d => { d.master.gainDb = Math.max(-60, Math.min(12, d.master.gainDb + c.gainDb)); if (c.needLimiter) { d.master.fx[FX.LIM_ON] = 1; d.master.fx[FX.LIM_CEIL] = c.ceiling; } });
+    const after = renderProject(w, store.state.project!, id => runtime.pcm.get(id), 0, end).analysis;
+    setMixInfo(`${t('Loudness match')}: ${before.integratedLufs.toFixed(1)} → ${after.integratedLufs.toFixed(1)} LUFS (${t('target')} ${prof.targetLufs}), TP ${before.truePeakDb.toFixed(2)} → ${after.truePeakDb.toFixed(2)} dBTP${c.needLimiter ? ` · ${t('master limiter enabled at')} ${c.ceiling} dB` : ''}`);
+  };
   const counts = issues ? { error: issues.filter(i => i.severity === 'error').length, warning: issues.filter(i => i.severity === 'warning').length, info: issues.filter(i => i.severity === 'info').length } : null;
   return (
     <div class="col">
@@ -103,6 +117,7 @@ export function QC() {
           <Btn kind="primary" data-testid="run-qc" onClick={() => run(true)}>{t('Run QC (with mix loudness)')}</Btn>
           <Btn onClick={() => run(false)}>{t('Quick QC (project only)')}</Btn>
           <div style={{ width: '240px' }}><Select label="profile" value={p.settings.loudnessProfile} options={LOUDNESS_PROFILES.map(l => [l.id, l.name] as [string, string])} onChange={v => edit('Loudness profile', d => { d.settings.loudnessProfile = v; })} /></div>
+          <Btn data-testid="match-loudness" onClick={matchLoudness}>{t('Match loudness target')}</Btn>
           {counts && <span class="small"><b class="sev-error">{counts.error}</b> {t('errors')} · <b class="sev-warning">{counts.warning}</b> {t('warnings')} · <b class="sev-info">{counts.info}</b> {t('info')}</span>}
         </div>
         {mixInfo && <div class="small mono" style={{ marginTop: '6px' }} data-testid="qc-mix">{mixInfo}</div>}
@@ -154,6 +169,7 @@ export function ExportPage() {
             <Btn onClick={() => exportSubtitles('srt', 'cues', 'original')}>SRT ({t('original')})</Btn>
             <Btn onClick={() => exportSubtitles('srt', 'subtitles')}>SRT ({t('subtitle track')})</Btn>
             <Btn onClick={exportCueSheet}>CSV + JSON {t('cue sheet')}</Btn>
+            <Btn onClick={() => downloadBytes('\uFEFF' + toCSV(retakeRows(p)), `${p.name.replace(/[^\p{L}\p{N}_ -]/gu, '_')}_retakes.csv`, 'text/csv;charset=utf-8')}>{t('Retake list (CSV)')}</Btn>
           </div>
         </Panel>
         <Panel title={t('Interchange & team')}>
