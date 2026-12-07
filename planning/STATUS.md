@@ -32,7 +32,7 @@ Flutter SDK недоступний у середовищі розробки (sto
 | P0-13 | Відеоекспорт (mux) | Implemented+Tested (Partial) | E2E: MP4 H.264+Opus (у Linux Chrome немає AAC-енкодера), 16.02 с, ffprobe 2 потоки, ffmpeg-декодування без помилок, вшиті субтитри (docs/previews/04c). Покадрове перекодування — повільно для довгих відео |
 | P0-14 | Web workbench E2E | Implemented+Tested | tests/e2e/test_workbench.py 26/26 |
 | P0-15 | Host QA (CTest, browser E2E, screenshots) | Implemented; Android compile — Blocked | RUN_TESTS.sh |
-| P0-16 | Лаунчер | Implemented, **не перевірено на Windows** | START_PREVIEW.bat/.ps1, STOP_PREVIEW, serve.ps1 |
+| P0-16 | Лаунчер | Implemented+Tested on Windows (користувач, 2026-12-07; після виправлення шляхів) | START_PREVIEW.bat/.ps1, STOP_PREVIEW, serve.ps1 |
 | P0-17 | Capability report | Implemented | вкладка «Моделі» (матриця REAL/PARTIAL/NATIVE/DEMO/UNAVAILABLE) |
 
 ### Фази ROADMAP
