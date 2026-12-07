@@ -52,3 +52,18 @@ export function fitRatio(p: Project, clipId: string): { ratio: number; target: n
   const within = clip.start + clip.length - Math.max(clip.start, cue.start);
   return { ratio: target / Math.max(1, within), target };
 }
+
+/** Original-track audio under the take's cue (fallback: under the clip). Used as Match EQ reference. */
+export function originalReference(p: Project, clipId: string): Float32Array | null {
+  const clip = byId(p.clips, clipId); if (!clip) return null;
+  const take = p.takes.find(t => t.clipId === clip.id); const cue = take && byId(p.cues, take.cueId);
+  const [a, b] = cue ? [cue.start, cue.end] : [clip.start, clip.start + clip.length];
+  const origTracks = new Set(p.tracks.filter(t => t.kind === 'original').map(t => t.id));
+  const oc = p.clips.find(c => origTracks.has(c.trackId) && c.start < b && c.start + c.length > a);
+  const pcm = oc && runtime.pcm.get(oc.mediaId);
+  if (!oc || !pcm) return null;
+  const s0 = Math.max(a, oc.start), s1 = Math.min(b, oc.start + oc.length);
+  const mono = new Float32Array(s1 - s0);
+  for (const ch of pcm) for (let i = 0; i < mono.length; i++) mono[i] += ch[oc.srcOffset + (s0 - oc.start) + i] / pcm.length;
+  return mono.length >= 4096 ? mono : null;
+}

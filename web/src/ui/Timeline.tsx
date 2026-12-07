@@ -8,7 +8,7 @@ import { Btn, Panel, Slider, Toggle, Empty, fmtDb } from './widgets';
 import { t } from './i18n';
 import { encodeWav } from '../core/wav';
 import type { Analysis } from '../engine/wasm';
-import { processClip, fitRatio } from '../app/process';
+import { processClip, fitRatio, originalReference } from '../app/process';
 
 const RULER = 24, CUELANE = 28, TOP = RULER + CUELANE;
 type Drag =
@@ -327,6 +327,8 @@ function ClipInspector() {
   const stretch = (ratio: number) => run('Time-stretch', `TS${Math.round(ratio * 100)}`, `WSOLA time-stretch ×${ratio.toFixed(3)}`, seg => seg.map(ch => w.timeStretch(ch, Math.max(1, Math.round(ch.length * ratio)))));
   const pitch = (semi: number) => run('Pitch shift', `P${semi > 0 ? '+' : ''}${semi}`, `Pitch shift ${semi} semitones (duration kept)`, seg => seg.map(ch => w.pitchShift(ch, semi)));
   const fit = fitRatio(p, clip.id);
+  const matchEq = () => { const ref = originalReference(p, clip.id); if (!ref) { toast(t('Needs Original-track audio (≥ 0.1 s) under the cue or clip'), 'warn'); return; } run('Match EQ', 'MEQ', 'Match EQ to original (1/3-octave, ±12 dB, level-neutral)', (seg, r) => seg.map(ch => w.matchEq(ch, ref, r, 12).out)); };
+  const dereverb = (rt: number) => run('Dereverb', `DR${rt}`, `Late-reverb suppression, RT60 ${rt} s, max 12 dB`, (seg, r) => seg.map(ch => w.dereverb(ch, r, rt, 12)));
   return (
     <Panel class="inspector" title={`${t('Clip')}: ${clip.name}`} extra={<span class="muted small mono">{formatClock(clip.start, p.sampleRate)} · {formatClock(clip.length, p.sampleRate)}</span>}>
       <div class="grid3">
@@ -361,6 +363,10 @@ function ClipInspector() {
           <div class="row">
             <Btn small onClick={() => dehum(50)}>{t('Dehum')} 50 Hz</Btn><Btn small onClick={() => dehum(60)}>{t('Dehum')} 60 Hz</Btn>
             <Btn small onClick={declick}>{t('Declick')}</Btn>
+          </div>
+          <div class="row">
+            <Btn small title={t('Shape this clip’s tone towards the original dialogue under the same cue')} onClick={matchEq}>{t('Match EQ to original')}</Btn>
+            <span class="muted">{t('Dereverb')}:</span>{[0.4, 0.8, 1.5].map(rt => <Btn small onClick={() => dereverb(rt)}>RT60 {rt}s</Btn>)}
           </div>
           <div class="row">
             <span class="muted">{t('Time-stretch')}:</span>

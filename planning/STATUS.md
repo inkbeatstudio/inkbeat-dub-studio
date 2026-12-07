@@ -21,7 +21,7 @@ Flutter SDK недоступний у середовищі розробки (sto
 | P0-02 | Браузерний preview (phone/tablet/desktop, теми, мови) | Implemented+Tested | E2E «visual: …» ×5, docs/previews/06–10 |
 | P0-03 | Збереження проєкту (ревізії, атомарність, міграції, відновлення) | Implemented+Tested | vitest storage.test.ts, model_edit.test.ts (migration v1→v3); E2E reload |
 | P0-04 | Імпорт/відтворення медіа | Implemented+Tested (time-based seek) | E2E import MP4+SRT; VFR/PTS — Partial |
-| P0-05 | Аудіорушій (host DSP tests, браузерний запис/відтворення) | Implemented+Tested (host+web); Android — Blocked | CTest 40 кейсів у 4 наборах (C ABI v5); E2E record/playback |
+| P0-05 | Аудіорушій (host DSP tests, браузерний запис/відтворення) | Implemented+Tested (host+web); Android — Blocked | CTest 42 кейси у 4 наборах (C ABI v5); E2E record/playback |
 | P0-06 | ADR репліки/дублі (stable IDs, кілька дублів, оригінали незмінні) | Implemented+Tested | model_edit.test.ts takes; E2E |
 | P0-07 | Синхронізація (вимірювання дрейфу, ручний offset, калібрування) | Implemented; калібрування не тестоване автоматично | SyncPanel; дрейф у headless Chrome: середній ≈21 мс, макс ≈53 мс (див. TEST_REPORT) |
 | P0-08 | WAV експорт | Implemented+Tested | E2E: 768000 кадрів = 16 с × 48 кГц, 24-bit, stereo |
@@ -58,10 +58,11 @@ Flutter SDK недоступний у середовищі розробки (sto
 | Медіатека: використання, походження, безпечне очищення оброблених копій, перепідключення за SHA-256/ім'ям | Implemented+Tested (domain), E2E список | library.test.ts; E2E |
 | Вирівнювання міксу до цільової гучності (+ лімітер за потреби) | Implemented+Tested | E2E: −11.8 → −23.0 LUFS |
 | Список перезаписів (CSV) | Implemented+Tested | library.test.ts |
+| Match EQ за оригіналом, дереверберація (+ кроки макросів, макрос «Підігнати дублі під оригінал») | Implemented+Tested | test_restore (7 кейсів), wasm.test.ts |
 
 ## Що залишилось і чому (стан «завершення» в межах цього середовища)
 - **Blocked середовищем:** Flutter/Android/iOS-збірки, нативний аудіо I/O (Oboe/AAudio/Core Audio), ML-моделі (ASR/MT/сепарація/TTS) — хости SDK і моделей повертають 403. Перевірка BAT/PS1 на Windows і фізичні тести телефона — немає обладнання.
-- **Not started (реалізовні тут у наступних сесіях):** дереверб, формант-шифт, match-EQ, sidechain-компресія, stream-copy відео (без перекодування), PTS-демукс для VFR, режими write/touch/latch автоматизації, синхронізація команди/ролі.
+- **Not started (реалізовні тут у наступних сесіях):** формант-шифт, sidechain-компресія, stream-copy відео (без перекодування), PTS-демукс для VFR, режими write/touch/latch автоматизації, синхронізація команди/ролі.
 
 ## Точка продовження (наступні ID)
 1. Перевірити `START_PREVIEW.bat` на Windows 10 (8 GB) і зафіксувати результат.

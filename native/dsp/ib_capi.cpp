@@ -148,3 +148,5 @@ IB_API int ib_time_stretch(const float* x, int n, float* y, int m, int win) { re
 IB_API int ib_pitch_shift(const float* x, int n, float* y, double semitones, int win) { return pitchShift(x, n, y, semitones, win); }
 IB_API int ib_resample(const float* x, int n, float* y, int m) { resampleCubic(x, n, y, m); return 0; }
 IB_API int ib_spectrogram(const float* x, int n, int fftSize, int hop, float* out, int maxFrames) { return spectrogram(x, n, fftSize, hop, out, maxFrames); }
+IB_API int ib_match_eq(float* x, int n, const float* ref, int nRef, double fs, float maxDb, float* curveOut) { return matchEq(x, n, ref, nRef, fs, maxDb, curveOut); }
+IB_API int ib_dereverb(float* x, int n, double fs, float rt60, float reductionDb) { return dereverb(x, n, fs, rt60, reductionDb); }

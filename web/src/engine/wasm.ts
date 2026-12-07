@@ -18,6 +18,7 @@ export interface IbExports {
   ib_dehum(x: number, n: number, fs: number, f0: number, h: number, q: number): number; ib_declick(x: number, n: number, thr: number, w: number): number;
   ib_time_stretch(x: number, n: number, y: number, m: number, win: number): number; ib_pitch_shift(x: number, n: number, y: number, semis: number, win: number): number;
   ib_resample(x: number, n: number, y: number, m: number): number; ib_spectrogram(x: number, n: number, fft: number, hop: number, out: number, maxFrames: number): number;
+  ib_match_eq(x: number, n: number, ref: number, nRef: number, fs: number, maxDb: number, curve: number): number; ib_dereverb(x: number, n: number, fs: number, rt60: number, red: number): number;
   ib_engine_fx_params(e: number, t: number): number; ib_engine_fx_commit(e: number, t: number): void; ib_engine_fx_reset(e: number): void;
   ib_engine_fx_response_db(e: number, t: number, f: number): number; ib_engine_set_master_gain(e: number, db: number): void;
   ib_engine_render(e: number, pos: number, frames: number, l: number, r: number): void; ib_engine_meters(e: number, out: number): number;
@@ -110,6 +111,18 @@ export class IbWasm {
   spectrogram(x: Float32Array, fftSize = 1024, maxFrames = 600): { data: Float32Array; frames: number; bins: number } {
     const bins = fftSize / 2; const op = this.alloc(maxFrames * bins);
     try { return this.withBuffers([x], ([p]) => { const f = this.x.ib_spectrogram(p, x.length, fftSize, Math.max(1, Math.floor((x.length - fftSize) / maxFrames)), op, maxFrames); return { data: this.read(op, f * bins), frames: f, bins }; }); } finally { this.free(op); }
+  }
+  matchEq(x: Float32Array, ref: Float32Array, rate: number, maxDb = 12): { out: Float32Array; curveDb: Float32Array } {
+    const cp = this.alloc(2049);
+    try {
+      return this.withBuffers([x, ref], ([p, r]) => {
+        if (this.x.ib_match_eq(p, x.length, r, ref.length, rate, maxDb, cp) < 0) throw new Error('Match EQ needs ≥ 4096 samples of take and reference');
+        return { out: this.read(p, x.length), curveDb: this.read(cp, 2049) };
+      });
+    } finally { this.free(cp); }
+  }
+  dereverb(x: Float32Array, rate: number, rt60 = 0.8, reductionDb = 12): Float32Array {
+    return this.withBuffers([x], ([p]) => { if (this.x.ib_dereverb(p, x.length, rate, rt60, reductionDb) < 0) throw new Error('Clip too short for dereverb'); return this.read(p, x.length); });
   }
   fxDefaults(): number[] { const p = this.alloc(FX_COUNT); try { this.x.ib_fx_defaults(p); return Array.from(this.read(p, FX_COUNT)); } finally { this.free(p); } }
   createEngine(rate: number, block = 128): IbEngine { return new IbEngine(this, rate, block); }

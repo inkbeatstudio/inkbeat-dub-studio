@@ -10,7 +10,7 @@ import { t } from './i18n';
 const SCOPES: [MacroScope, string][] = [['selected-clip', 'Selected clip'], ['cue-takes', 'All takes of selected cue'], ['selected-takes', 'Selected (comped) take of every cue'], ['dialogue-clips', 'All audible dialogue clips']];
 const NEW_STEP: Record<MacroStep['type'], MacroStep> = {
   dehum: { type: 'dehum', f0: 50 }, declick: { type: 'declick', threshold: 6 }, denoise: { type: 'denoise', noiseMs: 400, reductionDb: 15 },
-  'fit-to-cue': { type: 'fit-to-cue' }, normalize: { type: 'normalize', peakDb: -1 }, preset: { type: 'preset', presetId: 'clean-dialogue' }, qc: { type: 'qc' },
+  'fit-to-cue': { type: 'fit-to-cue' }, dereverb: { type: 'dereverb', rt60: 0.8, reductionDb: 12 }, 'match-eq': { type: 'match-eq' }, normalize: { type: 'normalize', peakDb: -1 }, preset: { type: 'preset', presetId: 'clean-dialogue' }, qc: { type: 'qc' },
 };
 
 function StepEditor({ s, onChange }: { s: MacroStep; onChange: (s: MacroStep) => void }) {
@@ -19,6 +19,7 @@ function StepEditor({ s, onChange }: { s: MacroStep; onChange: (s: MacroStep) =>
     case 'dehum': return <Select label="hz" value={String(s.f0)} options={[['50', '50 Hz'], ['60', '60 Hz']]} onChange={v => onChange({ ...s, f0: Number(v) as 50 | 60 })} />;
     case 'declick': return <span class="small">{t('threshold')} {num(s.threshold, n => onChange({ ...s, threshold: n }))}×</span>;
     case 'denoise': return <span class="small">{t('noise')} {num(s.noiseMs, n => onChange({ ...s, noiseMs: n }), 50)} ms · {t('reduction')} {num(s.reductionDb, n => onChange({ ...s, reductionDb: n }))} dB</span>;
+    case 'dereverb': return <span class="small">RT60 {num(s.rt60, n => onChange({ ...s, rt60: n }), 0.1)} s · {t('reduction')} {num(s.reductionDb, n => onChange({ ...s, reductionDb: n }))} dB</span>;
     case 'normalize': return <span class="small">{t('peak')} {num(s.peakDb, n => onChange({ ...s, peakDb: n }), 0.5)} dBFS</span>;
     case 'preset': return <Select label="preset" value={s.presetId} options={FX_PRESETS.map(p => [p.id, p.nameUa] as [string, string])} onChange={v => onChange({ ...s, presetId: v })} />;
     default: return <span class="small muted">—</span>;
