@@ -97,3 +97,14 @@ describe('wasm engine (shared C++)', () => {
     expect(w.x.ib_heap_used()).toBe(used);
   });
 });
+
+import { chainResponseDb } from '../src/core/biquad';
+describe('EQ display curve', () => {
+  it('TS display response equals wasm engine response', () => {
+    const fx = applyPreset(FX_PRESETS.find(x => x.id === 'smartphone-repair')!);
+    const eng = w.createEngine(48000, 128);
+    eng.setFx(0, fx);
+    for (const f of [30, 100, 450, 1000, 3000, 9000, 15000]) expect(chainResponseDb(eng.getFx(0), 48000, f)).toBeCloseTo(eng.responseDb(0, f), 3);
+    eng.destroy();
+  });
+});
