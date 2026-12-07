@@ -36,11 +36,11 @@ export function detectFormat(text: string): ParseResult['format'] {
   return 'unknown';
 }
 
-export function parseSubtitles(text: string, rate: number): ParseResult {
+export function parseSubtitles(text: string, rate: number, detectSpeakers = false): ParseResult {
   const f = detectFormat(text);
   if (f === 'ass') return parseASS(text, rate);
   if (f === 'vtt') return parseVTT(text, rate);
-  if (f === 'srt') return parseSRT(text, rate);
+  if (f === 'srt') return parseSRT(text, rate, detectSpeakers);
   return { cues: [], errors: ['Unrecognized subtitle format'], format: 'unknown' };
 }
 

@@ -155,3 +155,11 @@ describe('rpp', () => {
     expect((rpp.match(/</g) ?? []).length).toBe((rpp.match(/^\s*>$/gm) ?? []).length);
   });
 });
+
+describe('speaker detection on import', () => {
+  it('parseSubtitles(…, detectSpeakers) splits "Name: line"', () => {
+    const r = parseSubtitles('1\n00:00:01,000 --> 00:00:02,000\nAki: Hello there\n\n2\n00:00:03,000 --> 00:00:04,000\n12:30 is the time\n', 48000, true);
+    expect(r.cues[0].speaker).toBe('Aki'); expect(r.cues[0].text).toBe('Hello there');
+    expect(r.cues[1].speaker).toBeUndefined();
+  });
+});

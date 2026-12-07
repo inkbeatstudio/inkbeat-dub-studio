@@ -11,6 +11,7 @@ import { parseSubtitles } from '../core/subtitles';
 import { encodeWav, decodeWav } from '../core/wav';
 import { msToSamples } from '../core/time';
 import { FpsId } from '../core/time';
+import { t as tr } from '../ui/i18n';
 
 export type Workspace = 'projects' | 'studio' | 'script' | 'timeline' | 'mixer' | 'subtitles' | 'characters' | 'qc' | 'export' | 'models' | 'settings' | 'lab' | 'help';
 export type Lang = 'uk' | 'en';
@@ -79,7 +80,7 @@ export function savePrefs() {
 
 let toastId = 0;
 export function toast(text: string, kind: Toast['kind'] = 'info', ms = 4500) {
-  const t = { id: ++toastId, kind, text };
+  const t = { id: ++toastId, kind, text: tr(text) };
   store.set({ toasts: [...store.state.toasts, t].slice(-5) });
   setTimeout(() => store.set({ toasts: store.state.toasts.filter(x => x.id !== t.id) }), ms);
 }
@@ -266,11 +267,11 @@ export async function importFiles(files: File[]) {
 
 export async function importSubtitleText(text: string, name = 'subtitles', asCues = true) {
   const p = store.state.project; if (!p) return;
-  const r = parseSubtitles(text, p.sampleRate);
+  const r = parseSubtitles(text, p.sampleRate, true);
   if (!r.cues.length) { toast(`${name}: ${r.errors[0] ?? 'no subtitles found'}`, 'error'); return; }
   edit(`Import subtitles ${name}`, d => {
     d.subtitles = r.cues;
-    if (asCues) E.cuesFromSubtitles(d, r.cues, 'original');
+    if (asCues) { E.cuesFromSubtitles(d, r.cues, 'original'); for (const c of d.cues) if (c.characterId) E.ensureCharacterTrack(d, c.characterId); }
   });
   toast(`${name}: ${r.cues.length} subtitles (${r.format.toUpperCase()})${r.errors.length ? `, ${r.errors.length} skipped` : ''}`, r.errors.length ? 'warn' : 'ok');
 }
