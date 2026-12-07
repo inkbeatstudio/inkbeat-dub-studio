@@ -55,6 +55,11 @@ async def main():
             f"--use-file-for-fake-audio-capture={FIX / 'fake_mic.wav'}", "--autoplay-policy=no-user-gesture-required"])
         ctx = await browser.new_context(viewport={"width": 1440, "height": 900}, accept_downloads=True)
         await ctx.grant_permissions(["microphone"], origin=URL.rstrip("/"))
+        # GitHub release check is offline in CI: answer with a controllable fake "latest release".
+        fake_release = {"tag_name": "v0.0.1", "body": "", "html_url": "https://github.com/inkbeatstudio/inkbeat-dub-studio/releases", "assets": []}
+        async def gh_route(route):
+            await route.fulfill(status=200, content_type="application/json", body=json.dumps(fake_release))
+        await ctx.route("https://api.github.com/**", gh_route)
         page = await ctx.new_page()
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -284,6 +289,18 @@ async def main():
         await page.wait_for_selector(".toast.error", timeout=10000)
         gate = await page.locator(".toast.error").last.inner_text()
         record("ASR without a downloaded model reports it honestly (no fake transcript)", "not downloaded" in gate, gate[:120])
+
+        # 16. update notification: shown only for a newer release, never installs by itself
+        await page.wait_for_timeout(500)
+        record("no update banner when the latest release is not newer", await page.locator("[data-testid=update-banner]").count() == 0)
+        fake_release.update({"tag_name": "v9.9.9", "body": "Test notes"})
+        await page.goto(URL + "?lang=uk&ws=projects")
+        await page.wait_for_selector("[data-testid=update-banner]", timeout=10000)
+        btxt = await page.inner_text("[data-testid=update-banner]")
+        await page.screenshot(path=str(PREV / "11_update_banner.png"))
+        await page.get_by_role("button", name="Пізніше").click()
+        gone = await page.locator("[data-testid=update-banner]").count() == 0
+        record("update banner: newer GitHub release -> notification with an explicit button; 'Later' hides it", "9.9.9" in btxt and "Як оновити" in btxt and gone, btxt.replace("\n", " ")[:120])
 
         real_errors = [e for e in errors if "favicon" not in e]
         record("no uncaught page errors / console errors", not real_errors, "; ".join(real_errors[:5]))

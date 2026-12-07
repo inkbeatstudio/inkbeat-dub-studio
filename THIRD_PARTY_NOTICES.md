@@ -58,3 +58,9 @@ SOFTWARE.
 Full text: https://www.apache.org/licenses/LICENSE-2.0
 
 ## Silero VAD v5 model (dist/models/silero_vad_v5.onnx) — MIT (snakers4/silero-vad), redistributed via @ricky0123/vad-web (ISC)
+
+## Electron 45.6.1, electron-updater 6.8.11 (Windows app) — MIT
+Electron bundles Chromium and Node.js; their licenses ship inside the installed app (LICENSES.chromium.html). https://github.com/electron/electron/blob/main/LICENSE
+
+## Capacitor 8.6.3 (@capacitor/core, @capacitor/android), @capacitor/filesystem 8.1.6, @capacitor/share 8.0.3 (Android app) — MIT
+https://github.com/ionic-team/capacitor/blob/main/LICENSE
