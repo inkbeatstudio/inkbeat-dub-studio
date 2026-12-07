@@ -84,6 +84,16 @@ async def main():
             has_video = False
         record("import MP4 video + SRT -> 4 cues", has_video, f"video readyState>=1: {has_video}")
 
+        # 2b. automatic preparation ran after the import (speech, voices, scenes)
+        await page.click("[data-testid=tab-analysis]")
+        await page.wait_for_selector("[data-testid=analysis-stats]", timeout=20000)
+        st = await page.inner_text("[data-testid=analysis-stats]")
+        sc = re.search(r"Scene cuts: (\d+)", st); sp = re.search(r"Speech regions: (\d+)", st)
+        markers = await page.evaluate("JSON.stringify((window.__ib?.markers) || null)")
+        record("auto-prepare after import: 4 speech regions, 2 scene cuts (ffmpeg reference: 6 s, 11 s)", bool(sc and sp) and sc.group(1) == "2" and sp.group(1) == "4", st.replace("\n", " ")[:160])
+        await page.screenshot(path=str(PREV / "00_analysis_autoprep.png"))
+        await page.click("[data-testid=tab-studio]")
+
         # 3. record a take for cue 1 with the (simulated) microphone; auto-stops at cue end + post-roll
         await page.locator(".cueitem").nth(0).click()
         await page.click("[data-testid=rec]")
@@ -228,7 +238,9 @@ async def main():
         await page.click("[data-testid=tab-media]")
         await page.wait_for_selector("[data-testid=media-table]")
         rows = await page.locator("[data-testid=media-table] tbody tr").count()
+        auto_rows = await page.locator("[data-testid=media-table] tbody tr:has-text('_auto')").count()
         record("media library lists project media with lineage", rows >= 4, f"{rows} media")
+        record("new takes were auto-processed (processed copies '_auto' with parent link)", auto_rows >= 1, f"{auto_rows} auto-processed copies")
         await page.screenshot(path=str(PREV / "05b_media_library.png"))
 
         # 13. crash recovery: start recording cue 3, then reload mid-capture (journal must survive)

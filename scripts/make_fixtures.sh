@@ -15,9 +15,13 @@ FONT=$(fc-match -f '%{file}' 'DejaVu Sans Mono' 2>/dev/null || true)
 EXPR="0.01*(random(0)-0.5)+0.3*sin(2*PI*220*t)*(0.6+0.4*sin(2*PI*4*t))*(between(t,1,3.2)+between(t,7,9.5))+0.3*sin(2*PI*330*t)*(0.6+0.4*sin(2*PI*5*t))*(between(t,4,5.8)+between(t,11,12.6))"
 DT=""
 if [ -n "$FONT" ]; then DT=",drawtext=fontfile=$FONT:timecode='00\:00\:00\:00':rate=25:fontsize=36:fontcolor=white:box=1:boxcolor=black@0.6:x=20:y=20,drawtext=fontfile=$FONT:text='INKBEAT DEMO - generated test media':fontsize=18:fontcolor=white:x=20:y=h-40"; fi
+# three visually different shots -> real scene cuts at 6 s and 11 s
 ffmpeg -hide_banner -loglevel error -y \
-  -f lavfi -i "testsrc2=size=640x360:rate=25:duration=16$DT" \
+  -f lavfi -i "testsrc2=size=640x360:rate=25:duration=6" \
+  -f lavfi -i "smptehdbars=size=640x360:rate=25:duration=5" \
+  -f lavfi -i "testsrc=size=640x360:rate=25:duration=5" \
   -f lavfi -i "aevalsrc=exprs='$EXPR|$EXPR':sample_rate=48000:duration=16" \
+  -filter_complex "[0:v][1:v][2:v]concat=n=3:v=1:a=0,format=yuv420p${DT}[v]" -map "[v]" -map 3:a \
   -c:v libx264 -preset veryfast -crf 30 -pix_fmt yuv420p -g 25 -c:a aac -b:a 96k -movflags +faststart -shortest "$OUT/demo_episode.mp4"
 cat > "$OUT/demo_episode.srt" <<'SRT'
 1

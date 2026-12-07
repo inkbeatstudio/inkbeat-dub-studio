@@ -8,6 +8,7 @@ import { checkSubtitles, shiftCues, splitCue, mergeCues, searchReplace, cps } fr
 import { FX_PRESETS, applyPreset } from '../engine/fxparams';
 import { exportSubtitles } from '../app/exporter';
 import { checkGlossary } from '../core/library';
+import { lengthBudget } from '../core/autoanalysis';
 import { uid } from '../core/model';
 import { pickFiles } from '../app/media';
 import { Btn, Panel, TextIn, NumIn, Select, Empty, Toggle, Badge } from './widgets';
@@ -70,7 +71,7 @@ export function Script() {
                 return (
                   <tr class={sel.cueId === c.id ? 'sel' : ''} onClick={() => store.set({ sel: { ...sel, cueId: c.id } })}>
                     <td class="mono"><a href="#" onClick={e => { e.preventDefault(); seek(c.start); }}>{String(c.number).padStart(3, '0')}</a>{c.origin === 'vad' && <div><span class="badge partial" title={c.notes}>VAD</span></div>}</td>
-                    <td><TcIn value={c.start} onCommit={v => edit('Cue in', d => E.updateCue(d, c.id, { start: v }))} /><TcIn value={c.end} onCommit={v => edit('Cue out', d => E.updateCue(d, c.id, { end: v }))} /><div class={`small ${rate > 17 ? 'sev-warning' : 'muted'}`}>{dur.toFixed(2)} s · {rate.toFixed(0)} {t('ch/s')}</div></td>
+                    <td><TcIn value={c.start} onCommit={v => edit('Cue in', d => E.updateCue(d, c.id, { start: v }))} /><TcIn value={c.end} onCommit={v => edit('Cue out', d => E.updateCue(d, c.id, { end: v }))} /><div class={`small ${rate > 17 ? 'sev-warning' : 'muted'}`}>{dur.toFixed(2)} s · {rate.toFixed(0)} {t('ch/s')}</div>{(() => { const b = lengthBudget(dur, c.original, c.approved || c.adapted || c.translation); return <div class={`small ${b.status === 'long' ? 'sev-warning' : b.status === 'short' ? 'sev-info' : 'muted'}`} title={t('Lip-sync budget: characters / syllables vs original')}>≤{b.maxChars} {t('chars')} · {b.textSyllables}/{b.origSyllables} {t('syll.')}</div>; })()}</td>
                     <td style={{ minWidth: '110px' }}><Select label="character" value={c.characterId ?? ''} options={[['', '—'], ...p.characters.map(ch => [ch.id, ch.name] as [string, string])]} onChange={v => edit('Assign character', d => E.updateCue(d, c.id, { characterId: v || undefined }))} /></td>
                     <td style={{ minWidth: '160px' }}><TextIn area value={c.original} onCommit={v => edit('Edit original', d => E.updateCue(d, c.id, { original: v }))} /></td>
                     <td style={{ minWidth: '160px' }}><TextIn area value={c.translation} onCommit={v => edit('Edit translation', d => E.updateCue(d, c.id, { translation: v }))} /></td>
