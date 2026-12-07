@@ -27,6 +27,8 @@ function getWorker(): Worker {
   if (!worker) {
     worker = new Worker('ml-worker.js', { type: 'module' });
     worker.onmessage = ev => { for (const l of listeners) l(ev.data); };
+    // A missing ml-worker.js (not committed to git; built by BUILD_WEB.bat) must fail loudly, not hang.
+    worker.onerror = () => { for (const l of [...listeners]) l({ type: 'error', message: 'ML worker not available (dist/ml-worker.js missing) — run BUILD_WEB.bat (needs Node.js) to build it' }); worker = null; };
   }
   return worker;
 }
