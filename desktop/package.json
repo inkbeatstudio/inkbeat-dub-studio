@@ -1,9 +1,12 @@
 {
   "name": "inkbeat-dub-studio-desktop",
   "productName": "INKBEAT DUB STUDIO",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "INKBEAT DUB STUDIO desktop app",
-  "author": "INKBEAT Studio",
+  "author": {
+    "name": "INKBEAT Studio",
+    "email": "inkbeatstudio@users.noreply.github.com"
+  },
   "license": "UNLICENSED",
   "private": true,
   "main": "main.js",
@@ -11,7 +14,9 @@
     "start": "electron .",
     "check": "node --check main.js && node --check preload.js && node --check paths.js && node --test test/paths.test.js",
     "dist:win": "electron-builder --win nsis --x64 --publish never",
-    "dist:dir": "electron-builder --dir --publish never"
+    "dist:dir": "electron-builder --dir --publish never",
+    "dist:mac": "electron-builder --mac dmg zip --x64 --arm64 --publish never",
+    "dist:linux": "electron-builder --linux AppImage deb --x64 --publish never"
   },
   "dependencies": {
     "electron-updater": "6.8.11"
@@ -23,7 +28,7 @@
   "build": {
     "appId": "studio.inkbeat.dub",
     "productName": "INKBEAT DUB STUDIO",
-    "artifactName": "INKBEAT-DUB-STUDIO-Setup-${version}.${ext}",
+    "artifactName": "INKBEAT-DUB-STUDIO-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -52,7 +57,8 @@
           ]
         }
       ],
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "artifactName": "INKBEAT-DUB-STUDIO-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -70,6 +76,38 @@
         "repo": "inkbeat-dub-studio",
         "releaseType": "release"
       }
-    ]
-  }
+    ],
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.music",
+      "icon": "build/icon.png",
+      "identity": null,
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "INKBEAT DUB STUDIO записує голос для дубляжу."
+      }
+    },
+    "dmg": {
+      "artifactName": "INKBEAT-DUB-STUDIO-${version}-mac-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "AudioVideo",
+      "icon": "build/icon.png",
+      "maintainer": "INKBEAT Studio <inkbeatstudio@users.noreply.github.com>",
+      "synopsis": "Dubbing studio",
+      "executableName": "inkbeat-dub-studio",
+      "artifactName": "INKBEAT-DUB-STUDIO-${version}-linux-${arch}.${ext}"
+    },
+    "deb": {
+      "artifactName": "inkbeat-dub-studio_${version}_${arch}.${ext}"
+    }
+  },
+  "homepage": "https://github.com/inkbeatstudio/inkbeat-dub-studio"
 }

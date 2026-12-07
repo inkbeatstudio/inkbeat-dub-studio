@@ -78,3 +78,9 @@ boot → create project/autosave → import MP4+SRT (4 репліки) → за�
 - E2E `python3 tests/e2e/test_workbench.py` → **32/32 passed** (нові: банер оновлення ×2; GitHub API підмінено в тесті).
 - `npx cap add android` / `cap sync` → Android-проєкт згенеровано (Capacitor 8.6.3; Capacitor 9 відмовив: потрібен Node ≥ 24).
 - **Не виконувалось тут:** Electron-запуск, electron-builder, Gradle-збірка APK (services.gradle.org, dl.google.com, GitHub-бінарники Electron → 403). Результат буде у прогоні workflow Release на GitHub.
+
+## Перший реліз v0.5.0 (2026-12-07 23:00, GitHub Actions run 47917424842, запуск власником)
+- Jobs: web ✓, windows ✓, android ✓, publish ✓. Реліз v0.5.0 опубліковано.
+- Файли: INKBEAT-DUB-STUDIO-Setup-0.5.0.exe (130 081 206 B) + .blockmap + latest.yml (version 0.5.0, sha512 збігається з розміром файла), INKBEAT-DUB-STUDIO-0.5.0.apk (13 052 330 B).
+- APK зібрано гілкою release-підпису (немає попередження про debug-ключ, ім'я без «-debug») → секрети підпису діють.
+- Не перевірено: встановлення й запуск exe/APK на реальних пристроях; сценарій оновлення 0.5.0 → 0.5.1 (потребує наступного релізу).

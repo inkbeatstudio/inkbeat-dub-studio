@@ -20,10 +20,11 @@ export function UpdateBanner() {
       {s.state === 'downloading' && <span class="small mono">{t('Downloading')} {Math.round(s.progress ?? 0)}%</span>}
       <span class="spacer" />
       {s.notes && <Btn small onClick={() => setNotes(!notes)}>{t('What’s new')}</Btn>}
-      {s.state === 'available' && <Btn small kind="primary" data-testid="update-now" onClick={click}>{s.platform === 'desktop' ? t('Update') : s.platform === 'android' ? t('Download update') : t('How to update')}</Btn>}
+      {s.state === 'available' && <Btn small kind="primary" data-testid="update-now" onClick={click}>{s.platform === 'web' ? t('How to update') : s.manual ? t('Download update') : t('Update')}</Btn>}
       {s.state === 'ready' && <Btn small kind="primary" onClick={click}>{t('Restart and install')}</Btn>}
       {s.state === 'available' && <Btn small onClick={dismissUpdate}>{t('Later')}</Btn>}
       {notes && s.notes && <div class="update-notes small">{s.notes}</div>}
+      {s.error && s.manual && s.platform === 'desktop' && <div class="update-notes small muted">{t('Automatic install failed; download the new version from GitHub.')}</div>}
       {s.platform === 'web' && <div class="update-notes small muted">{t('Launcher version: run “git pull” in the project folder (Git Bash), then START_PREVIEW.bat again.')}</div>}
     </div>
   );
