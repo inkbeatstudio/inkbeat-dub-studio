@@ -1,7 +1,7 @@
 // INKBEAT service worker: network-first for the app shell with cache fallback,
 // so the workbench opens offline after the first visit. Project data lives in
 // IndexedDB and is never touched here.
-const CACHE = 'inkbeat-shell-mxdpvulw';
+const CACHE = 'inkbeat-shell-mxdqff32';
 const SHELL = ['./', 'index.html', 'app.js', 'worklet.js', 'styles.css', 'ib_engine.wasm', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {

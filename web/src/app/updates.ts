@@ -1,0 +1,115 @@
+// Update notifications. The app never updates itself silently:
+//  - desktop (Electron): electron-updater via the preload bridge; download and
+//    install happen only after the user clicks, and never during recording or
+//    processing;
+//  - Android (Capacitor): GitHub latest release -> open the APK download;
+//  - web/launcher: GitHub latest release -> show what to run (git pull).
+import { store, runtime } from './store';
+
+declare const __APP_VERSION__: string;
+export const APP_VERSION: string = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0';
+export const REPO = 'inkbeatstudio/inkbeat-dub-studio';
+
+export type Platform = 'desktop' | 'android' | 'web';
+export type UpdateState = 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'none' | 'error';
+export interface UpdateStatus { platform: Platform; current: string; latest?: string; notes?: string; url?: string; apkUrl?: string; state: UpdateState; progress?: number; error?: string; dismissed?: boolean }
+
+export interface DesktopBridge {
+  version: string;
+  onUpdate(cb: (e: { type: string; version?: string; notes?: string; percent?: number; message?: string }) => void): void;
+  check(): Promise<void>; download(): Promise<void>; install(): Promise<void>;
+}
+declare global { interface Window { inkbeatDesktop?: DesktopBridge; Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string } } }
+
+/** Semantic version compare: 1 if a > b, -1 if a < b, 0 if equal ("v" prefix and pre-release tags handled). */
+export function compareVersions(a: string, b: string): number {
+  const parse = (v: string) => { const [core, pre] = v.trim().replace(/^v/i, '').split('-', 2); return { n: core.split('.').map(x => parseInt(x, 10) || 0), pre: pre ?? '' }; };
+  const x = parse(a), y = parse(b);
+  for (let i = 0; i < Math.max(x.n.length, y.n.length); i++) { const d = (x.n[i] ?? 0) - (y.n[i] ?? 0); if (d) return d > 0 ? 1 : -1; }
+  if (x.pre === y.pre) return 0;
+  if (!x.pre) return 1;           // release > pre-release
+  if (!y.pre) return -1;
+  return x.pre > y.pre ? 1 : -1;
+}
+
+export function detectPlatform(): Platform {
+  if (typeof window === 'undefined') return 'web';
+  if (window.inkbeatDesktop) return 'desktop';
+  if (window.Capacitor?.isNativePlatform?.()) return 'android';
+  return 'web';
+}
+
+/** Work that must not be interrupted by a restart. */
+export function busyReason(): string | null {
+  const s = store.state;
+  if (s.rec.active) return 'Recording in progress';
+  if (s.busy) return s.busy;
+  if (s.saveState === 'saving') return 'Saving';
+  return null;
+}
+
+let status: UpdateStatus = { platform: 'web', current: APP_VERSION, state: 'idle' };
+const listeners = new Set<(s: UpdateStatus) => void>();
+const set = (p: Partial<UpdateStatus>) => { status = { ...status, ...p }; for (const l of listeners) l(status); };
+export const getUpdateStatus = () => status;
+export function onUpdateStatus(cb: (s: UpdateStatus) => void) { listeners.add(cb); return () => { listeners.delete(cb); }; }
+
+/** Pick the APK and release info from a GitHub "latest release" payload. */
+export function parseRelease(rel: { tag_name?: string; body?: string; html_url?: string; assets?: { name: string; browser_download_url: string }[] }) {
+  const apk = rel.assets?.find(a => /\.apk$/i.test(a.name));
+  return { latest: (rel.tag_name ?? '').replace(/^v/i, ''), notes: (rel.body ?? '').slice(0, 2000), url: rel.html_url, apkUrl: apk?.browser_download_url };
+}
+
+async function checkGithub(manifestUrl?: string) {
+  set({ state: 'checking' });
+  try {
+    const url = manifestUrl ?? `https://api.github.com/repos/${REPO}/releases/latest`;
+    const r = await fetch(url, { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+    if (r.status === 404) { set({ state: 'none' }); return; }   // no releases yet
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const info = parseRelease(await r.json());
+    set({ ...info, state: info.latest && compareVersions(info.latest, APP_VERSION) > 0 ? 'available' : 'none' });
+  } catch (e) { set({ state: 'error', error: (e as Error).message }); }
+}
+
+export function initUpdates() {
+  const platform = detectPlatform();
+  set({ platform, current: platform === 'desktop' ? window.inkbeatDesktop!.version : APP_VERSION });
+  const params = new URLSearchParams(location.search);
+  const testManifest = params.get('updateManifest') ?? undefined;   // E2E/test hook only
+  if (platform === 'desktop') {
+    const b = window.inkbeatDesktop!;
+    b.onUpdate(e => {
+      if (e.type === 'checking') set({ state: 'checking' });
+      else if (e.type === 'available') set({ state: 'available', latest: e.version, notes: e.notes });
+      else if (e.type === 'none') set({ state: 'none' });
+      else if (e.type === 'progress') set({ state: 'downloading', progress: e.percent });
+      else if (e.type === 'downloaded') set({ state: 'ready', progress: 100 });
+      else if (e.type === 'error') set({ state: 'error', error: e.message });
+    });
+    b.check().catch(() => {});
+    setInterval(() => { if (status.state === 'none' || status.state === 'error') b.check().catch(() => {}); }, 30 * 60 * 1000);
+  } else if (platform === 'android' || testManifest || location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
+    checkGithub(testManifest);
+    setInterval(() => { if (status.state !== 'available') checkGithub(testManifest); }, 30 * 60 * 1000);
+  }
+}
+
+export function dismissUpdate() { set({ dismissed: true }); }
+
+/** User clicked "Update". Returns a message if refused (busy). */
+export async function startUpdate(save: () => Promise<void>): Promise<string | null> {
+  const busy = busyReason();
+  if (busy) return busy;
+  if (status.platform === 'desktop') {
+    await save();
+    runtime.stop();
+    if (status.state === 'ready') { await window.inkbeatDesktop!.install(); return null; }
+    set({ state: 'downloading', progress: 0 });
+    await window.inkbeatDesktop!.download();
+    return null;
+  }
+  const target = status.platform === 'android' ? status.apkUrl ?? status.url : status.url;
+  if (target) window.open(target, '_blank');
+  return null;
+}

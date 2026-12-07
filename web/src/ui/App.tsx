@@ -15,6 +15,8 @@ import { Lab } from './Lab';
 import { Actions } from './Actions';
 import { MediaLib } from './MediaLib';
 import { Analysis } from './Analysis';
+import { UpdateBanner } from './UpdateBanner';
+import { initUpdates } from '../app/updates';
 import { t } from './i18n';
 import { pickFiles } from '../app/media';
 
@@ -86,6 +88,7 @@ export function App() {
     document.documentElement.style.setProperty('--scale', String(s.textScale));
     document.documentElement.lang = s.lang;
   }, [s.theme, s.textScale, s.lang]);
+  useEffect(() => { if (!store.state.embed) initUpdates(); }, []);
   useEffect(() => {
     const ws = new URLSearchParams(location.search).get('ws') as Workspace | null;
     if (ws) store.set({ workspace: ws });
@@ -137,6 +140,7 @@ export function App() {
       <nav class="tabs" role="tablist" onWheel={e => { const el = e.currentTarget as HTMLElement; if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { el.scrollLeft += e.deltaY; e.preventDefault(); } }}>
         {TABS.filter(([k]) => !(s.embed && k === 'lab')).map(([k, label]) => <button role="tab" aria-selected={s.workspace === k} data-testid={`tab-${k}`} onClick={() => store.set({ workspace: k })}>{t(label)}</button>)}
       </nav>
+      <UpdateBanner />
       <main class="ws">
         {needProject && !s.project ? <div class="empty"><p>{t('No project open.')}</p><Btn kind="primary" onClick={() => store.set({ workspace: 'projects' })}>{t('Go to Projects')}</Btn></div> :
           s.workspace === 'projects' ? <Projects /> :

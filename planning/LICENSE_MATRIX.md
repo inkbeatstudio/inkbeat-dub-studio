@@ -16,6 +16,11 @@
 | LLVM clang/wasm-ld | 18.1.3 | збірка wasm | Apache-2.0 WITH LLVM-exception | — | ні | Approved (toolchain) |
 | ffmpeg (CLI) | 6.1.1 | генерація фікстур | LGPL/GPL (збірка дистрибутива) | — | **ні** (лише вихідні файли) | Використано тільки офлайн для тестових медіа |
 | Pillow (Python) | 13.0 | генерація PNG-іконок (офлайн) | MIT-CMU (HPND) | — | ні (лише вихідні PNG) | Approved (tool) |
+| Electron | 45.6.1 | Windows-оболонка | MIT | npm | так (інсталятор) | Approved |
+| electron-builder | 26.18.0 | збирання NSIS-інсталятора (CI) | MIT | npm | ні (інструмент) | Approved (tool) |
+| electron-updater | 6.8.11 | сповіщення/оновлення з GitHub Releases | MIT | npm | так | Approved |
+| @capacitor/core, /android, /cli | 8.6.3 | Android-оболонка | MIT | npm | так (APK) | Approved |
+| @capacitor/filesystem 8.1.6, @capacitor/share 8.0.3 | — | експорт файлів на Android | MIT | npm | так (APK) | Approved |
 | Власний C++ DSP/рушій | — | ядро | власний код | — | так (wasm) | Ліцензію продукту обирає власник |
 
 Не використовуються: FFmpeg у застосунку, Emscripten, ML-моделі, сторонні DSP-бібліотеки, шрифти (системні).

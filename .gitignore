@@ -10,3 +10,11 @@ web/node_modules
 # Generated optional ML worker (built by BUILD_WEB.bat / node scripts/build.mjs).
 # Not committed: GitHub secret scanning flags a false positive inside the bundled transformers.js.
 dist/ml-worker.js
+
+desktop/node_modules/
+desktop/release/
+mobile/node_modules/
+mobile/android/app/build/
+mobile/android/build/
+mobile/android/.gradle/
+mobile/android/app/src/main/assets/public/

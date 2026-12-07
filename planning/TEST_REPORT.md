@@ -70,3 +70,11 @@ boot → create project/autosave → import MP4+SRT (4 репліки) → за�
 ## Повторний запуск на Windows (користувач, 2026-12-07 22:20)
 - `START_PREVIEW.bat` з гілки з виправленням шляхів — **OK**: застосунок відкрився на http://127.0.0.1:8765/ у Chrome (Windows 10, шлях із кирилицею й пробілами). Знімок користувача: Visual Lab з рамкою iPhone Pro Max.
 - Зауваження користувача: системні скролбари не відповідають дизайну → виправлено (тонкі тематичні скролбари для dark/light/contrast; у смугах вкладок і статусу повзунок прихований, прокрутка колесом/свайпом лишилась).
+
+## Прогін сесії 4 (2026-12-07, desktop/Android)
+- `node scripts/build.mjs` → dist, build-info version 0.5.0, wasm true.
+- `cd web && npx tsc -p . && npx vitest run` → 15 файлів, **81/81 passed** (нові: updates.test.ts 2, nativeSave.test.ts 1).
+- `cd desktop && npm run check` → node --check main/preload/paths + **3/3** node:test (мапінг app:// URL, захист від виходу за корінь, MIME).
+- E2E `python3 tests/e2e/test_workbench.py` → **32/32 passed** (нові: банер оновлення ×2; GitHub API підмінено в тесті).
+- `npx cap add android` / `cap sync` → Android-проєкт згенеровано (Capacitor 8.6.3; Capacitor 9 відмовив: потрібен Node ≥ 24).
+- **Не виконувалось тут:** Electron-запуск, electron-builder, Gradle-збірка APK (services.gradle.org, dl.google.com, GitHub-бінарники Electron → 403). Результат буде у прогоні workflow Release на GitHub.

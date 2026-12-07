@@ -77,6 +77,15 @@ Flutter SDK недоступний у середовищі розробки (sto
 | Менеджер моделей зі згодою; ASR (Whisper tiny/base/small), переклад (OPUS-MT en→uk), ембедінги голосу (WavLM) через transformers.js | **Implemented, NOT verified with real weights** (Hugging Face недоступний із середовища) | mlcore.test.ts (логіка з заглушками); E2E: без моделі — чесна відмова |
 | Демо: синтетичне мовлення eSpeak (2 голоси) + музичний акорд, SRT з реальних тривалостей | Implemented | scripts/make_fixtures.sh |
 
+## Сесія 4 — застосунки Windows і Android, сповіщення про оновлення (D-018)
+| Функція | Статус | Доказ |
+|---|---|---|
+| Сповіщення про нову версію (GitHub Releases), кнопка «Оновити»/«Пізніше», відмова під час запису/обробки/збереження | Implemented+Tested (web) | updates.test.ts (порівняння версій, вибір APK); E2E: немає смуги для старішої версії, є для 9.9.9, «Пізніше» ховає; docs/previews/11_update_banner.png |
+| Windows-застосунок (Electron 45, NSIS-інсталятор, `app://studio`, electron-updater: завантаження/встановлення лише за кліком) | **Implemented, NOT built here** (Electron-бінарники заблоковані) | desktop/: `npm run check` (синтаксис + 3 тести протоколу/шляхів); збірка — workflow Release |
+| Android-застосунок (Capacitor 8.6.3, мікрофон, експорт через системне меню «Поділитися», власні іконки) | **Implemented, NOT built here** (Gradle/Google Maven заблоковані) | mobile/android; nativeSave.test.ts; збірка — workflow Release |
+| CI (ci.yml) і реліз (release.yml: чернетка → exe+latest.yml+apk → публікація) | Implemented, перевіряється першим прогоном у GitHub | .github/workflows |
+| Єдина версія: version.json → web/desktop/mobile/Android versionCode | Implemented | scripts/set-version.mjs |
+
 ## Що залишилось і чому (стан «завершення» в межах цього середовища)
 - **Blocked середовищем:** Flutter/Android/iOS-збірки, нативний аудіо I/O (Oboe/AAudio/Core Audio), ML-моделі (ASR/MT/сепарація/TTS) — хости SDK і моделей повертають 403. Перевірка BAT/PS1 на Windows і фізичні тести телефона — немає обладнання.
 - **Not started (реалізовні тут у наступних сесіях):** формант-шифт, sidechain-компресія, stream-copy відео (без перекодування), PTS-демукс для VFR, режими write/touch/latch автоматизації, синхронізація команди/ролі.
