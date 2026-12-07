@@ -16,7 +16,9 @@ type Drag =
   | { kind: 'move'; clipId: string; dx: number; startPos: number; trackY: number }
   | { kind: 'trimL' | 'trimR'; clipId: string }
   | { kind: 'cue' | 'cueL' | 'cueR'; cueId: string; grab: number; len: number }
-  | { kind: 'pan'; x0: number; scroll0: number };
+  | { kind: 'pan'; x0: number; scroll0: number }
+  | { kind: 'slip'; clipId: string; x0: number }
+  | { kind: 'auto'; trackId: string; index: number; rowY: number; h: number };
 
 function trackRows(p: Project, compact: boolean) {
   let y = TOP;
@@ -172,9 +174,22 @@ export function Timeline({ compact = false }: { compact?: boolean }) {
       drag.current = { kind: h.edge === 'L' ? 'cueL' : h.edge === 'R' ? 'cueR' : 'cue', cueId: h.cue.id, grab: posOf(x) - h.cue.start, len: h.cue.end - h.cue.start };
       return;
     }
+    if (store.state.autoEdit && (h.area === 'clip' || h.area === 'track')) {
+      const row = h.row; const tr = row.tr;
+      const dbOf = (yy: number) => Math.max(-24, Math.min(0, -24 * (yy - row.y - 6) / (row.h - 14)));
+      const yOf = (db: number) => row.y + 6 + (Math.min(0, Math.max(-24, db)) / -24) * (row.h - 14);
+      const idx = (tr.automation ?? []).findIndex(pt => Math.abs(xOf(pt.pos) - x) < 7 && Math.abs(yOf(pt.db) - y) < 7);
+      if (idx >= 0 && e.detail >= 2) { edit('Delete automation point', d => E.deleteAutomationPoint(d, tr.id, idx)); return; }
+      if (idx >= 0) { drag.current = { kind: 'auto', trackId: tr.id, index: idx, rowY: row.y, h: row.h }; return; }
+      let ni = 0;
+      edit('Add automation point', d => { ni = E.addAutomationPoint(d, tr.id, E.snap(d, posOf(x)), Math.round(dbOf(y) * 10) / 10); });
+      drag.current = { kind: 'auto', trackId: tr.id, index: ni, rowY: row.y, h: row.h };
+      return;
+    }
     if (h.area === 'clip') {
       store.set({ sel: { ...sel, clipId: h.clip.id, trackId: h.clip.trackId } });
       if (h.row.tr.locked) return;
+      if (e.shiftKey && !h.edge) { drag.current = { kind: 'slip', clipId: h.clip.id, x0: x }; return; }
       if (h.edge === 'L') drag.current = { kind: 'trimL', clipId: h.clip.id };
       else if (h.edge === 'R') drag.current = { kind: 'trimR', clipId: h.clip.id };
       else drag.current = { kind: 'move', clipId: h.clip.id, dx: posOf(x) - h.clip.start, startPos: h.clip.start, trackY: y };
@@ -194,6 +209,8 @@ export function Timeline({ compact = false }: { compact?: boolean }) {
       const row = trackRows(pr, compact).find(rw => y >= rw.y && y < rw.y + rw.h);
       edit('Move clip', dr => E.moveClip(dr, d.clipId, E.snap(dr, pos - d.dx), row?.tr.id), 'move:' + d.clipId);
     }
+    else if (d.kind === 'slip') { const delta = -((x - d.x0) / zoom) * rate; d.x0 = x; edit('Slip clip', dr => E.slipClip(dr, d.clipId, delta), 'slip:' + d.clipId); }
+    else if (d.kind === 'auto') { const db = Math.max(-24, Math.min(0, -24 * (y - d.rowY - 6) / (d.h - 14))); edit('Move automation point', dr => E.moveAutomationPoint(dr, d.trackId, d.index, E.snap(dr, pos), Math.round(db * 10) / 10), `auto:${d.trackId}:${d.index}`); }
     else if (d.kind === 'trimL') edit('Trim clip', dr => E.trimClipStart(dr, d.clipId, E.snap(dr, pos)), 'trim:' + d.clipId);
     else if (d.kind === 'trimR') edit('Trim clip', dr => E.trimClipEnd(dr, d.clipId, E.snap(dr, pos)), 'trim:' + d.clipId);
     else if (d.kind === 'cue') edit('Move cue', dr => { const s = Math.max(0, E.snap(dr, pos - d.grab)); E.updateCue(dr, d.cueId, { start: s, end: s + d.len }); }, 'cue:' + d.cueId);
@@ -241,6 +258,7 @@ export function Timeline({ compact = false }: { compact?: boolean }) {
 
 function TimelineBar({ compact, width }: { compact: boolean; width: number }) {
   const p = useStore(s => s.project)!;
+  const autoEdit = useStore(s => s.autoEdit);
   const sel = useStore(s => s.sel);
   const zoom = useStore(s => s.zoom);
   const fit = () => { const end = Math.max(projectEnd(p), p.sampleRate * 10); store.set({ zoom: Math.max(2, (width - 20) / (end / p.sampleRate)), scroll: 0 }); };
@@ -252,6 +270,8 @@ function TimelineBar({ compact, width }: { compact: boolean; width: number }) {
       <Btn small title={t('Split at playhead (S)')} onClick={() => splitSelected()}>✂ {t('Split')}</Btn>
       <Btn small disabled={!sel.clipId} onClick={() => sel.clipId && edit('Duplicate clip', d => { E.duplicateClip(d, sel.clipId!); })}>⧉ {t('Duplicate')}</Btn>
       <Btn small kind="danger" disabled={!sel.clipId} onClick={() => deleteSelected()}>🗑 {t('Delete')}</Btn>
+      <Btn small kind="danger" disabled={!sel.clipId} title={t('Delete and close the gap on this track (Shift+Delete)')} onClick={() => rippleDeleteSelected()}>⇤ {t('Ripple delete')}</Btn>
+      <Btn small pressed={autoEdit} data-testid="auto-edit" title={t('Click to add points, drag to move, double-click to delete (0…−24 dB)')} onClick={() => store.set({ autoEdit: !autoEdit })}>〰 {t('Edit automation')}</Btn>
       <Toggle label={t('Snap')} value={p.settings.snap} onChange={v => edit('Snap', d => { d.settings.snap = v; })} />
       {!compact && <Btn small onClick={() => edit('Add marker', d => E.addMarker(d, Math.round(runtime.position), `M${d.markers.length + 1}`))}>⚑ {t('Marker')}</Btn>}
       <span class="muted small">{Math.round(zoom)} px/s</span>
@@ -268,6 +288,10 @@ export function splitSelected() {
     else if (!E.splitAt(d, pos, sel.trackId)) throw new Error(t('No clip under the playhead'));
   });
 }
+export function rippleDeleteSelected() {
+  const sel = store.state.sel;
+  if (sel.clipId) { edit('Ripple delete', d => { E.rippleDelete(d, sel.clipId!); }); store.set({ sel: { ...sel, clipId: undefined } }); }
+}
 export function deleteSelected() {
   const sel = store.state.sel;
   if (sel.clipId) { edit('Delete clip', d => E.deleteClip(d, sel.clipId!)); store.set({ sel: { ...sel, clipId: undefined } }); }
@@ -281,7 +305,7 @@ function ClipInspector() {
   const [reduction, setReduction] = useState(18);
   const clip = byId(p.clips, sel.clipId);
   useEffect(() => setAn(null), [sel.clipId]);
-  if (!clip) return <Panel class="inspector" title={t('Clip')}><Empty>{t('Select a clip on the timeline. Drag to move (also across tracks), drag edges to trim, S to split, Delete to remove, Ctrl+Z to undo.')}</Empty></Panel>;
+  if (!clip) return <Panel class="inspector" title={t('Clip')}><Empty>{t('Select a clip on the timeline. Drag to move (also across tracks), drag edges to trim, Shift+drag to slip, S to split, Delete to remove, Shift+Delete to ripple, Ctrl+Z to undo.')}</Empty></Panel>;
   const media = byId(p.media, clip.mediaId);
   const pcmOf = (c: Clip) => { const pcm = runtime.pcm.get(c.mediaId); if (!pcm) return null; return pcm.map(ch => ch.subarray(c.srcOffset, c.srcOffset + c.length)); };
   const analyze = () => { const seg = pcmOf(clip); if (!seg || !runtime.wasm) return toast(t('Media audio not loaded'), 'warn'); setAn(runtime.wasm.analyze(seg, p.sampleRate)); };

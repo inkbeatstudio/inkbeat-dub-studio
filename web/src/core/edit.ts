@@ -294,3 +294,53 @@ export function setAutomation(p: Project, trackId: ID, pts: { pos: number; db: n
   if (!t) throw new EditError('Unknown track');
   t.automation = pts.length ? [...pts].sort((a, b) => a.pos - b.pos).map(x => ({ pos: Math.max(0, Math.round(x.pos)), db: Math.max(-96, Math.min(24, x.db)) })) : undefined;
 }
+
+/** Delete a clip and pull every later clip on the same track left by its length. */
+export function rippleDelete(p: Project, clipId: ID, allTracks = false): number {
+  const c = getClip(p, clipId);
+  const gapStart = c.start, len = c.length;
+  p.clips = p.clips.filter(x => x.id !== clipId);
+  for (const t of p.takes) if (t.clipId === clipId) t.clipId = undefined;
+  let moved = 0;
+  for (const x of p.clips) {
+    if ((allTracks || x.trackId === c.trackId) && x.start >= gapStart + len) {
+      if (byId(p.tracks, x.trackId)?.locked) continue;
+      x.start -= len; moved++;
+    }
+  }
+  return moved;
+}
+
+/** Slip: move the audio inside the clip without moving the clip (srcOffset). */
+export function slipClip(p: Project, clipId: ID, delta: number) {
+  const c = getClip(p, clipId);
+  const maxOff = Math.max(0, mediaFrames(p, c.mediaId) - c.length);
+  c.srcOffset = Math.max(0, Math.min(maxOff === Infinity ? c.srcOffset + delta : maxOff, Math.round(c.srcOffset + delta)));
+}
+
+export function addAutomationPoint(p: Project, trackId: ID, pos: number, db: number): number {
+  const t = byId(p.tracks, trackId);
+  if (!t) throw new EditError('Unknown track');
+  const pts = [...(t.automation ?? [])];
+  const pt = { pos: Math.max(0, Math.round(pos)), db: Math.max(-96, Math.min(24, db)) };
+  let i = pts.findIndex(x => x.pos > pt.pos);
+  if (i < 0) i = pts.length;
+  pts.splice(i, 0, pt);
+  t.automation = pts;
+  return i;
+}
+
+export function moveAutomationPoint(p: Project, trackId: ID, index: number, pos: number, db: number) {
+  const t = byId(p.tracks, trackId);
+  if (!t?.automation?.[index]) throw new EditError('Unknown automation point');
+  const pts = t.automation;
+  const lo = index > 0 ? pts[index - 1].pos : 0, hi = index < pts.length - 1 ? pts[index + 1].pos : Infinity;
+  pts[index] = { pos: Math.max(lo, Math.min(hi, Math.round(pos))), db: Math.max(-96, Math.min(24, db)) };
+}
+
+export function deleteAutomationPoint(p: Project, trackId: ID, index: number) {
+  const t = byId(p.tracks, trackId);
+  if (!t?.automation) return;
+  t.automation = t.automation.filter((_, i) => i !== index);
+  if (!t.automation.length) t.automation = undefined;
+}
