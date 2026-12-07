@@ -54,7 +54,7 @@ TEST(src_offset_gain_and_fades) {
   ib_engine_add_clip(e, 0, id, 0, 500, 400, 0, 100, 100, 0);
   std::vector<float> L(600), R(600);
   ib_engine_render(e, 0, 600, L.data(), R.data());
-  // sample 200: src 700 -> 0.7, no fade, -6.02 dB -> 0.35 (track gain smoothed from 1 over first block)
+  // sample 200: src 700 -> 0.7, no fade, -6.02 dB -> 0.35
   CHECK_NEAR(L[200], 0.35, 1e-3);
   CHECK_NEAR(L[350], 0.5 * 0.85 * 0.5, 2e-3);  // fade-out: toEnd=50 -> 0.5
   CHECK(L[400] == 0.f);
@@ -121,6 +121,17 @@ TEST(master_limiter_bounds_mix) {
   std::vector<float> L(48000), R(48000);
   ib_engine_render(e, 0, 48000, L.data(), R.data());
   CHECK(ibt::peak(L.data(), 0, 48000) <= std::pow(10, -1 / 20.0) + 1e-6);
+  ib_engine_destroy(e);
+}
+
+TEST(muted_track_is_silent_from_first_sample) {
+  Engine* e = ib_engine_create(FS, 512);
+  int a = ones(e, 1000);
+  ib_engine_set_track(e, 0, 0, 0, 1, 0, 0);
+  ib_engine_add_clip(e, 0, a, 0, 0, 1000, 0, 0, 0, 0);
+  std::vector<float> L(1000), R(1000);
+  ib_engine_render(e, 0, 1000, L.data(), R.data());
+  CHECK(ibt::peak(L.data(), 0, 1000) == 0.0);
   ib_engine_destroy(e);
 }
 
