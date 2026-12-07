@@ -69,6 +69,8 @@ export interface ProjectSettings {
   preRollMs: number; postRollMs: number; beeps: boolean; countdown: boolean;
   latencyMs: number; autoNext: boolean; snap: boolean; loopCue: boolean;
   loudnessProfile: string; recordFormat: 'wav16' | 'wav24' | 'wav32f';
+  autoAnalyze?: boolean;  // run auto-preparation after importing a video (default true)
+  autoProcess?: Partial<{ enabled: boolean; declick: boolean; denoise: boolean; align: boolean; matchEq: boolean; normalize: boolean; duck: boolean }>;
 }
 
 export interface Project {
@@ -81,6 +83,7 @@ export interface Project {
   buses: AuxBus[];
   macros?: import('./macros').Macro[];
   glossary?: import('./library').GlossaryTerm[];
+  analysis?: { at: string; speechRegions: [number, number][]; regionSpeaker: number[]; sceneCuts: number[]; original?: { lufs: number; tp: number; noise: number; lra: number }; speakers: { k: number; silhouette: number; assigned: number } };
   settings: ProjectSettings;
 }
 

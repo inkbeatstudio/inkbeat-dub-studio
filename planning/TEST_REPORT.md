@@ -55,3 +55,8 @@ boot → create project/autosave → import MP4+SRT (4 репліки) → за�
 - `git clone` — OK (521 об'єкт, 16.9 MiB).
 - `START_PREVIEW.bat` — **FAIL**: «Server did not become ready … Processing -File 'D:\…' failed because the file does not have a '.ps1' extension». Причина: Windows PowerShell 5.1 склеює `Start-Process -ArgumentList` без лапок, а шлях проєкту `D:\Нова папка (2)\…` містить пробіли.
 - Виправлення: гілка `fix/windows-launcher-paths` — дочірнім процесам передаються лише відносні шляхи, `serve.ps1` визначає `dist\` у тілі скрипта. **Очікує повторної перевірки на Windows.**
+
+## Прогін сесії 3 (2026-12-07, гілка feature/auto-dub-pipeline)
+- Native C++: 4/4 набори, 42 кейси — pass. Web unit: **71/71** pass. Browser E2E: **28/28** pass.
+- Автопідготовка на демо-відео: 4 ділянки мовлення, 2 голоси (silhouette 1.00 — синтетичні тони 220/330 Гц, реальні голоси дадуть гірше розділення), 2 зміни сцен = еталон `ffmpeg select=gt(scene,0.3)`: 6.0 с і 11.0 с.
+- Оцінка висоти тону (синтетичний гармонічний сигнал): похибка < 3% для 110/220/330 Гц.

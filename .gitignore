@@ -5,3 +5,4 @@ web/.vitest/
 .preview/
 tests/e2e/out/
 __pycache__/
+web/node_modules

@@ -13,11 +13,12 @@ import { Projects, QC, ExportPage, Models, Settings, Help } from './Pages';
 import { Lab } from './Lab';
 import { Actions } from './Actions';
 import { MediaLib } from './MediaLib';
+import { Analysis } from './Analysis';
 import { t } from './i18n';
 import { pickFiles } from '../app/media';
 
 const TABS: [Workspace, string][] = [
-  ['projects', 'Projects'], ['studio', 'Dubbing'], ['script', 'Script'], ['timeline', 'Timeline'], ['mixer', 'Mixer'],
+  ['projects', 'Projects'], ['analysis', 'Analysis'], ['studio', 'Dubbing'], ['script', 'Script'], ['timeline', 'Timeline'], ['mixer', 'Mixer'],
   ['subtitles', 'Subtitles'], ['characters', 'Characters'], ['actions', 'Actions'], ['media', 'Media'], ['qc', 'QC'], ['export', 'Export'], ['models', 'Models'], ['settings', 'Settings'], ['lab', 'Visual Lab'], ['help', 'Help'],
 ];
 
@@ -138,6 +139,7 @@ export function App() {
       <main class="ws">
         {needProject && !s.project ? <div class="empty"><p>{t('No project open.')}</p><Btn kind="primary" onClick={() => store.set({ workspace: 'projects' })}>{t('Go to Projects')}</Btn></div> :
           s.workspace === 'projects' ? <Projects /> :
+          s.workspace === 'analysis' ? <Analysis /> :
           s.workspace === 'studio' ? <Studio /> :
           s.workspace === 'script' ? <Script /> :
           s.workspace === 'timeline' ? <Timeline /> :
