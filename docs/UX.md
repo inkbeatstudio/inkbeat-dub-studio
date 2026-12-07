@@ -1,0 +1,8 @@
+# UX та браузерний preview
+Темна професійна студія: background #101216, surface #191D23, elevated #232830, border #303640, text #F1F3F5, secondary #9CA5B1, accent #D6A36C, success #62B88A, warning #E2B35C, error #D75B60. Світла та контрастна теми. Без неону, зайвих анімацій, AI-кліше. Ліцензовані шрифти, design tokens, доступні touch targets, масштаб тексту, клавіатура, миша, стилус. Телефон portrait для запису, landscape для timeline; планшет — resizable video/script/FX/timeline/mixer panels.
+
+Вже на першій фазі Flutter Web preview зі спільними production UI-компонентами, окремим demo adapter для нативного рушія; чітко позначати симуляцію. Localhost, hot reload де підтримується. Навігація, demo project, редагування cue/clip/subtitle, mixer/FX, стани помилок, теми, мови. Device presets: small/large Android, S21+, iPhone/Pro Max, 8/10/12-inch Android tablets, iPad mini/Air/Pro 11/13, desktop/custom; portrait/landscape, safe areas, cutouts, text scaling, keyboard. Галерея компонентів: faders, knobs, meters, waveform, spectrogram, EQ, compressor, clips, automation, track headers, ADR cards, menus, dialogs, progress. Golden tests та screenshots у docs/previews/. Не створювати окремий HTML, що розходиться з Flutter UI. Preview не доводить реальну якість аудіо.
+
+Створи START_PREVIEW.bat/.ps1, STOP_PREVIEW.bat, BUILD_ANDROID.bat, RUN_TESTS.bat; запуск браузера, перевірка залежностей, без Docker/емулятора, підтримка іншого диска. Скрипти мають бути перевірені, не завершувати чужі процеси.
+
+v2: WEB_WORKBENCH.md має пріоритет: реальні браузерні операції, а demo adapter лише для явно позначених непідтримуваних функцій. Не чекати фізичного телефона.
