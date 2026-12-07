@@ -313,6 +313,7 @@ export const UA: Record<string, string> = {
   'Restart and install': 'Перезапустити й встановити',
   'Later': 'Пізніше',
   'Launcher version: run “git pull” in the project folder (Git Bash), then START_PREVIEW.bat again.': 'Версія з лаунчером: виконайте «git pull» у папці проєкту (Git Bash) і знову запустіть START_PREVIEW.bat.',
+  'Automatic install failed; download the new version from GitHub.': 'Автоматичне встановлення не вдалося; завантажте нову версію з GitHub.',
   'Take saved': 'Дубль збережено',
   'Create or open a project first': 'Спершу створіть або відкрийте проєкт',
   'Demo project loaded (generated test media, labeled DEMO)': 'Демо-проєкт завантажено (згенеровані тестові медіа, позначено DEMO)',

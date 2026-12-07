@@ -1,4 +1,4 @@
-# Builds the Windows installer and the Android APK.
+# Builds the desktop apps (Windows installer, macOS dmg, Linux AppImage/deb) and the Android APK.
 #  - every push to main / feature/**: builds and keeps them as workflow artifacts (no release);
 #  - pushing a tag vX.Y.Z, or "Run workflow" with release=true: also publishes GitHub release vX.Y.Z
 #    (version from version.json). The release stays a draft until every file is uploaded, so installed
@@ -71,6 +71,51 @@ jobs:
         env: { TAG: '${{ needs.web.outputs.tag }}' }
         run: gh release upload "$TAG" *.exe *.exe.blockmap latest.yml --clobber
 
+  macos:
+    needs: web
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: web-dist, path: dist }
+      - name: Build dmg + zip (Intel and Apple Silicon)
+        working-directory: desktop
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+        run: npm ci && npm run check && npx electron-builder --mac dmg zip --x64 --arm64 --publish never
+      - uses: actions/upload-artifact@v4
+        with: { name: macos-dmg, path: "desktop/release/*.dmg", if-no-files-found: error }
+      - name: Upload to release
+        if: env.RELEASE == 'true'
+        working-directory: desktop/release
+        env: { TAG: '${{ needs.web.outputs.tag }}' }
+        run: |
+          ls -la
+          gh release upload "$TAG" *.dmg *.zip *.blockmap latest-mac.yml --clobber
+
+  linux:
+    needs: web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: web-dist, path: dist }
+      - name: Build AppImage + deb
+        working-directory: desktop
+        run: npm ci && npm run check && npx electron-builder --linux AppImage deb --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with: { name: linux-packages, path: "desktop/release/*.AppImage\ndesktop/release/*.deb", if-no-files-found: error }
+      - name: Upload to release
+        if: env.RELEASE == 'true'
+        working-directory: desktop/release
+        env: { TAG: '${{ needs.web.outputs.tag }}' }
+        run: |
+          ls -la
+          gh release upload "$TAG" *.AppImage *.deb latest-linux.yml --clobber
+
   android:
     needs: web
     runs-on: ubuntu-latest
@@ -114,7 +159,7 @@ jobs:
         run: gh release upload "$TAG" "$RUNNER_TEMP"/INKBEAT-DUB-STUDIO-*.apk --clobber
 
   publish:
-    needs: [web, windows, android]
+    needs: [web, windows, macos, linux, android]
     if: github.ref_type == 'tag' || github.event.inputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
