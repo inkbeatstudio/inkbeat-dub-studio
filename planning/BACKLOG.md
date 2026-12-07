@@ -22,3 +22,22 @@ Expand remaining requirements from docs into traceable backlog before each phase
 | P0-16 | Preview launcher | one-click localhost, readiness, actual URL, safe stop |
 | P0-17 | Capability report | real/demo/native-only/unavailable per feature |
 Після P0 продовжувати всі доступні фази без погодження.
+
+---
+## Статус P0 на 2026-12-07
+Див. planning/STATUS.md (таблиця з доказами). Done: P0-01..12, P0-14, P0-17. Partial/неперевірено: P0-15 (Android — Blocked), P0-16 (не запускалось на Windows). Not started: P0-13.
+
+## Розгорнутий backlog (наступні фази)
+| ID | Завдання | Залежності | Приймання | Статус |
+|---|---|---|---|---|
+| P1-01 | Відеоекспорт WebCodecs + MP4 mux (нове аудіо, оригінальне відео без перекодування де можливо) | ліцензія муксера | файл відкривається, тривалість/аудіо перевірені ffprobe | Not started |
+| P1-02 | PTS-демукс для frame-accurate seek (VFR) | P1-01 (той самий демуксер) | seek на відомі PTS тестового VFR-файлу | Not started |
+| P1-03 | Automation envelopes (volume/pan/mute) у C++ + UI | — | sample-accurate тест рампи | Not started |
+| P1-04 | Buses/sends, sidechain ducking | P1-03 | тест маршрутизації, відмова від циклів | Not started |
+| P1-05 | Ripple/slip edit, crossfade-редактор | — | domain-тести | Not started |
+| P1-06 | Дереверб/деклік/дехам (offline) | — | вимірювання на синтетичних сигналах | Not started |
+| P1-07 | Action Builder (декларативні макроси, dry-run, undo) | QC | тест ланцюжка analyze→repair→QC | Not started |
+| P1-08 | ASR (whisper.cpp wasm або localhost worker) + Model Manager із SHA256 | згода на завантаження, ліцензія | WER на власному тестовому записі | Blocked (моделі) |
+| P1-09 | Повернення пакету актора (імпорт дублів за cue ID) | є matchReturnedTakes() | E2E імпорт ZIP | Partial |
+| P1-10 | Android: NDK/Oboe збірка native/, FFI | рішення D-001 | Gradle build | Blocked |
+| P1-11 | Перевірка START_PREVIEW на Windows 10 | ПК користувача | URL відкривається, STOP працює | Pending |
