@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useStore, edit, store, seek, toast } from '../app/store';
-import { autoPrepare, AutoPrepOptions, DEFAULT_AUTOPREP, autoProcessSettings, AutoProcessSettings, currentJob } from '../app/autoprep';
+import { autoPrepare, AutoPrepOptions, DEFAULT_AUTOPREP, autoProcessSettings, AutoProcessSettings, pauseAuto, resumeAuto, cancelAuto, skipSceneScan } from '../app/autoprep';
+import { translateProgress } from './BackgroundTask';
 import { MODEL_REGISTRY, transcribeCues, translateCues, regroupVoices, cancelMl, consentedModels } from '../app/ml';
 import { projectEnd, cueText, byId } from '../core/model';
 import { lengthBudget } from '../core/autoanalysis';
@@ -41,13 +42,14 @@ export function Analysis() {
   const [opts, setOpts] = useState<AutoPrepOptions>(DEFAULT_AUTOPREP);
   const [log, setLog] = useState<string[]>([]);
   const [prog, setProg] = useState('');
+  const bgTask = useStore(st => st.bgTask);
   const [paused, setPaused] = useState(false);
   const a = p.analysis;
   const ap = autoProcessSettings(p.settings);
   const setAp = (k: keyof AutoProcessSettings, v: boolean) => edit('Auto-process settings', d => { d.settings.autoProcess = { ...autoProcessSettings(d.settings), [k]: v }; });
   const run = async () => {
     try { const r = await autoPrepare(opts, setProg); setLog(r.log); toast(t('Auto-prepare finished'), 'ok'); }
-    catch (e) { toast((e as Error).message, 'error'); } finally { setProg(''); }
+    catch (e) { if ((e as Error).name === 'AbortError') toast(t('Automatic analysis cancelled. Run it again from Analysis any time.'), 'info'); else toast((e as Error).message, 'error'); } finally { setProg(''); }
   };
   const budgets = p.cues.map(c => ({ c, b: lengthBudget((c.end - c.start) / p.sampleRate, c.original, c.approved || c.adapted || c.translation) }));
   const long = budgets.filter(x => x.b.status === 'long'), short = budgets.filter(x => x.b.status === 'short'), empty = budgets.filter(x => x.b.status === 'empty');
@@ -60,9 +62,9 @@ export function Analysis() {
           <Toggle label={t('Align cues to speech')} value={opts.align} onChange={v => setOpts({ ...opts, align: v })} />
           <Toggle label={t('Scene cuts → markers')} value={opts.scenes} onChange={v => setOpts({ ...opts, scenes: v })} />
           <div style={{ width: '190px' }}><Select label="voices" value={String(opts.speakers)} options={[['auto', t('Voices: auto')], ['off', t('Voices: off')], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5'], ['6', '6']]} onChange={v => setOpts({ ...opts, speakers: v === 'auto' || v === 'off' ? v : Number(v) })} /></div>
-          <Btn kind="primary" data-testid="run-autoprep" onClick={run}>✦ {t('Auto-prepare project')}</Btn>
-          {prog && <><Btn small onClick={() => { if (paused) currentJob?.resume(); else currentJob?.pause(); setPaused(!paused); }}>{paused ? '▶ ' + t('Resume') : '⏸ ' + t('Pause')}</Btn><Btn small kind="danger" onClick={() => currentJob?.cancel()}>{t('Cancel')}</Btn></>}
-          <span class="small mono">{prog}</span>
+          <Btn kind="primary" data-testid="run-autoprep" disabled={!!bgTask || !!prog} title={bgTask ? t('Auto-prepare already running') : ''} onClick={run}>✦ {t('Auto-prepare project')}</Btn>
+          {prog && <><Btn small onClick={() => { if (paused) resumeAuto(); else pauseAuto(); setPaused(!paused); }}>{paused ? '▶ ' + t('Resume') : '⏸ ' + t('Pause')}</Btn>{/Scanning video/.test(prog) && <Btn small onClick={skipSceneScan}>⏭ {t('Skip scene scan')}</Btn>}<Btn small kind="danger" onClick={cancelAuto}>{t('Cancel')}</Btn></>}
+          <span class="small mono">{translateProgress(prog)}</span>
         </div>
         <div class="row" style={{ marginTop: '6px' }}>
           <Toggle label={t('Auto-prepare after video import')} value={p.settings.autoAnalyze !== false} onChange={v => edit('Auto-analyze setting', d => { d.settings.autoAnalyze = v; })} />

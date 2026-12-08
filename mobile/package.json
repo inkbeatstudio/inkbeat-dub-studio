@@ -1,6 +1,6 @@
 {
   "name": "inkbeat-dub-studio-mobile",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "license": "UNLICENSED",
   "description": "Android shell (Capacitor) for INKBEAT DUB STUDIO; web assets come from ../dist",
