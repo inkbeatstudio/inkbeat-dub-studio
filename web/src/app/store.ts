@@ -32,6 +32,8 @@ export interface AppState {
   mic: { open: boolean; label: string; simulated: boolean; error?: string };
   rec: { active: boolean; cueId?: ID; countdown?: number };
   busy?: string; progress?: number;
+  /** Non-blocking background task (automatic analysis): shown in a corner panel, UI stays usable. */
+  bgTask?: string;
   storage?: { usage: number; quota: number; persisted: boolean } | null;
   unfinished: number;
   videoUrl?: string;
@@ -279,12 +281,15 @@ export async function runAutoPrepare() {
     if (d.charging === false) { toast('Automatic analysis postponed: device is not charging (Models → Load policy). Run it from Analysis any time.', 'info', 9000); return; }
   }
   try {
-    store.set({ busy: tr('Auto-preparing project…') });
-    const r = await autoPrepare(undefined, s => store.set({ busy: tr(s) + '…' }));
+    store.set({ bgTask: 'Auto-preparing project…' });
+    const r = await autoPrepare(undefined, s => store.set({ bgTask: s || 'Auto-preparing project…' }));
     toast(`${tr('Auto-prepare')}: ${r.speechRegions.length} ${tr('speech regions')}, ${r.cuesCreated ? r.cuesCreated + ' ' + tr('cues created') : r.cuesAligned + ' ' + tr('cues aligned')}, ${r.speakers.k} ${tr('voices')}, ${r.sceneCuts.length} ${tr('scene cuts')}`, 'ok', 9000);
     return r;
-  } catch (e) { toast('Auto-prepare failed: ' + (e as Error).message, 'error'); }
-  finally { store.set({ busy: undefined }); }
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') toast(tr('Automatic analysis cancelled. Run it again from Analysis any time.'), 'info', 7000);
+    else toast('Auto-prepare failed: ' + (e as Error).message, 'error');
+  }
+  finally { store.set({ bgTask: undefined }); }
 }
 
 export async function importSubtitleText(text: string, name = 'subtitles', asCues = true) {
