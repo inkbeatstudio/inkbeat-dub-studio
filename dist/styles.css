@@ -192,3 +192,9 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 
 .update-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 12px; background: color-mix(in srgb, var(--accent) 18%, var(--surface)); border-bottom: 1px solid var(--accent); }
 .update-notes { flex-basis: 100%; white-space: pre-line; max-height: 140px; overflow: auto; }
+
+.bgtask { position: fixed; right: 12px; bottom: 40px; z-index: 55; max-width: min(460px, calc(100vw - 24px)); background: var(--surface); border: 1px solid var(--accent); border-radius: 10px; padding: 10px 12px; box-shadow: 0 6px 24px #0006; display: grid; gap: 8px; }
+.bgtask-text { font-size: 13px; }
+.bgtask .spin { display: inline-block; animation: bgspin 1.2s linear infinite; color: var(--accent); }
+@keyframes bgspin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .bgtask .spin { animation: none; } }

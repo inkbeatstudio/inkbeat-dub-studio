@@ -16,6 +16,7 @@ import { Actions } from './Actions';
 import { MediaLib } from './MediaLib';
 import { Analysis } from './Analysis';
 import { UpdateBanner } from './UpdateBanner';
+import { BackgroundTask } from './BackgroundTask';
 import { initUpdates } from '../app/updates';
 import { t } from './i18n';
 import { pickFiles } from '../app/media';
@@ -161,6 +162,7 @@ export function App() {
       </main>
       <StatusBar />
       <div class="toasts" role="status">{s.toasts.map(x => <div class={`toast ${x.kind}`}>{x.text}</div>)}</div>
+      <BackgroundTask />
       {s.busy && <div class="busy"><div>{s.busy}</div></div>}
       {drop && <div class="drop-hint">{t('Drop video, audio or subtitle files to import')}</div>}
     </div>

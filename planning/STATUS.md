@@ -87,6 +87,13 @@ Flutter SDK недоступний у середовищі розробки (sto
 | CI (ci.yml) і release.yml (кожен пуш: exe+APK як artifacts; реліз — тег або «Run workflow»: чернетка → exe+latest.yml+apk → публікація) | Implemented+Tested у GitHub Actions (реліз v0.5.0 опубліковано) | .github/workflows |
 | Єдина версія: version.json → web/desktop/mobile/Android versionCode | Implemented | scripts/set-version.mjs |
 
+## Сесія 5 — фоновий аналіз
+| Функція | Статус | Доказ |
+|---|---|---|
+| Автоаналіз у фоні: панель у кутку (етапи, %, орієнтовний час), «Пауза», «Пропустити сцени», «Скасувати»; програма не блокується | Implemented+Tested | E2E 15b; бенчмарк у TEST_REPORT |
+| Сканування сцен: прискорене відтворення до 16×, паралельно з Silero, тайм-аути (не зависає), відкат на seek | Implemented+Tested | 10-хв відео 94 с → 42 с; демо 6 с/11 с |
+| Захист: результат аналізу не застосовується, якщо за цей час відкрито інший проєкт | Implemented | autoprep.ts |
+
 ## Що залишилось і чому (стан «завершення» в межах цього середовища)
 - **Blocked середовищем:** Flutter/Android/iOS-збірки, нативний аудіо I/O (Oboe/AAudio/Core Audio), ML-моделі (ASR/MT/сепарація/TTS) — хости SDK і моделей повертають 403. Перевірка BAT/PS1 на Windows і фізичні тести телефона — немає обладнання.
 - **Not started (реалізовні тут у наступних сесіях):** формант-шифт, sidechain-компресія, stream-copy відео (без перекодування), PTS-демукс для VFR, режими write/touch/latch автоматизації, синхронізація команди/ролі.
