@@ -46,6 +46,7 @@ export function busyReason(): string | null {
   const s = store.state;
   if (s.rec.active) return 'Recording in progress';
   if (s.busy) return s.busy;
+  if (s.bgTask) return s.bgTask;
   if (s.saveState === 'saving') return 'Saving';
   return null;
 }

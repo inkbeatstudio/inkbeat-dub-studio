@@ -290,6 +290,25 @@ async def main():
         gate = await page.locator(".toast.error").last.inner_text()
         record("ASR without a downloaded model reports it honestly (no fake transcript)", "not downloaded" in gate, gate[:120])
 
+        # 15b. automatic analysis runs in the background: UI not blocked, Cancel works
+        await page.goto(URL + "?lang=en")
+        await page.wait_for_selector("[data-testid=tab-projects]", timeout=15000)
+        await page.click("[data-testid=tab-projects]")
+        await page.wait_for_selector("[data-testid=create-project]", timeout=15000)
+        await page.fill("[data-testid=new-name]", "E2E Cancel")
+        await page.click("[data-testid=create-project]")
+        await page.wait_for_selector("[data-testid=import]", timeout=10000)
+        async with page.expect_file_chooser() as fc:
+            await page.click("[data-testid=import]")
+        await (await fc.value).set_files(str(DIST_FIX / "demo_episode.mp4"))
+        await page.wait_for_selector("[data-testid=bgtask]", timeout=20000)
+        overlay = await page.locator(".busy").count()
+        await page.click("[data-testid=tab-analysis]")          # UI stays usable during analysis
+        await page.click("[data-testid=bgtask-cancel]")
+        await page.wait_for_selector("[data-testid=bgtask]", state="detached", timeout=10000)
+        await page.wait_for_selector(".toast:has-text('Automatic analysis cancelled')", timeout=5000)
+        record("background analysis: no blocking overlay, tabs usable, Cancel stops it", overlay == 0)
+
         # 16. update notification: shown only for a newer release, never installs by itself
         await page.wait_for_timeout(500)
         record("no update banner when the latest release is not newer", await page.locator("[data-testid=update-banner]").count() == 0)

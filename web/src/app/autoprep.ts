@@ -14,6 +14,14 @@ import { startAnalysis, AnalysisJob } from './analysisClient';
 import { DEFAULT_POLICY, ProcessingPolicy } from './device';
 
 export let currentJob: AnalysisJob | null = null;
+/** Running scene scan; set .cancelled = true to stop it (Analysis → Cancel / Skip). */
+export let sceneScan: SceneSignal | null = null;
+export interface SceneSignal { cancelled: boolean; paused?: boolean }
+export function pauseAuto() { currentJob?.pause(); if (sceneScan) sceneScan.paused = true; }
+export function resumeAuto() { currentJob?.resume(); if (sceneScan) sceneScan.paused = false; }
+export function skipSceneScan() { if (sceneScan) sceneScan.cancelled = true; }
+export function cancelAuto() { cancelRequested = true; currentJob?.cancel(); if (sceneScan) sceneScan.cancelled = true; }
+let cancelRequested = false;
 export let policy: ProcessingPolicy = { ...DEFAULT_POLICY };
 export function setPolicy(p: ProcessingPolicy) { policy = p; }
 
@@ -38,28 +46,70 @@ function originalPcm(p: Project): { mono: Float32Array; offset: number } | null 
 }
 
 
-/** Sample the reference video and return scene-cut times (seconds). */
-export async function scanSceneCuts(url: string, duration: number, onProgress?: (f: number) => void): Promise<number[]> {
+/** Sample the reference video and return scene-cut times (seconds).
+ *  Primary mode plays the video muted at up to 16x and grabs tiny frames as it goes: sequential
+ *  decoding is many times cheaper than seeking (each seek re-decodes from the previous keyframe),
+ *  so a 1-hour film takes ~4 min instead of tens of minutes. If playback stalls (background tab,
+ *  autoplay refused) it continues by seeking, with a timeout per seek so it can never hang. */
+export async function scanSceneCuts(url: string, duration: number, onProgress?: (f: number, etaSec?: number) => void, signal?: SceneSignal): Promise<number[]> {
   const fps = duration > 300 ? 1 : duration > 60 ? 2 : 4;
+  const step = 1 / fps;
   const v = document.createElement('video');
-  v.muted = true; v.preload = 'auto'; v.src = url;
-  await new Promise<void>((res, rej) => { v.onloadeddata = () => res(); v.onerror = () => rej(new Error('video not decodable')); });
+  v.muted = true; v.preload = 'auto'; v.playsInline = true; v.src = url;
+  await new Promise<void>((res, rej) => {
+    const to = setTimeout(() => rej(new Error('video did not load in 20 s')), 20000);
+    v.onloadeddata = () => { clearTimeout(to); res(); };
+    v.onerror = () => { clearTimeout(to); rej(new Error('video not decodable')); };
+  });
   const c = document.createElement('canvas'); c.width = 8; c.height = 4;
   const g = c.getContext('2d', { willReadFrequently: true })!;
   const sigs: Float32Array[] = [], times: number[] = [];
-  const n = Math.floor(duration * fps);
-  for (let i = 0; i < n; i++) {
-    const t = Math.min(duration - 0.05, (i + 0.5) / fps);
-    await new Promise<void>(res => { const h = () => { v.removeEventListener('seeked', h); res(); }; v.addEventListener('seeked', h); v.currentTime = t; });
+  const grab = (t: number) => {
     g.drawImage(v, 0, 0, 8, 4);
     const d = g.getImageData(0, 0, 8, 4).data;
-    const s = new Float32Array(96); for (let k = 0, j = 0; k < d.length; k += 4) { s[j++] = d[k] / 255; s[j++] = d[k + 1] / 255; s[j++] = d[k + 2] / 255; }
-    sigs.push(s); times.push(t);
-    if (i % 8 === 0) onProgress?.(i / n);
+    const sg = new Float32Array(96); for (let k = 0, j = 0; k < d.length; k += 4) { sg[j++] = d[k] / 255; sg[j++] = d[k + 1] / 255; sg[j++] = d[k + 2] / 255; }
+    sigs.push(sg); times.push(t);
+  };
+  const t0 = performance.now();
+  const report = (t: number) => { const f = Math.min(1, t / duration); const el = (performance.now() - t0) / 1000; onProgress?.(f, f > 0.02 ? el / f - el : undefined); };
+  const end = duration - 0.05;
+  let last = -Infinity;
+
+  // 1) fast sequential pass
+  try {
+    v.playbackRate = duration > 300 ? 16 : duration > 60 ? 8 : 4;
+    await v.play();
+    await new Promise<void>(resolve => {
+      let stallSince = performance.now(), lastT = v.currentTime;
+      const id = setInterval(() => {
+        const t = v.currentTime;
+        if (signal?.cancelled || v.ended || t >= end) { clearInterval(id); resolve(); return; }
+        if (signal?.paused) { if (!v.paused) v.pause(); stallSince = performance.now(); return; }
+        if (v.paused) v.play().catch(() => {});
+        if (t > lastT) { stallSince = performance.now(); lastT = t; }
+        else if (performance.now() - stallSince > 4000) { clearInterval(id); resolve(); return; }   // stalled → seek mode
+        if (t - last >= step * 0.9) { grab(t); last = t; report(t); }
+      }, 40);
+    });
+  } catch { /* autoplay refused → seek mode */ }
+  v.pause();
+
+  // 2) seek mode for whatever is left (also the fallback when playback is not allowed)
+  for (let t = Math.max(step / 2, last + step); t < end && !signal?.cancelled; t += step) {
+    while (signal?.paused && !signal.cancelled) await new Promise(r => setTimeout(r, 200));
+    const ok = await new Promise<boolean>(res => {
+      const to = setTimeout(() => { v.removeEventListener('seeked', h); res(false); }, 3000);
+      const h = () => { clearTimeout(to); v.removeEventListener('seeked', h); res(true); };
+      v.addEventListener('seeked', h); v.currentTime = t;
+    });
+    if (ok) grab(t);
+    report(t);
   }
   v.removeAttribute('src'); v.load();
   return detectSceneCuts(sigs, times).map(x => Math.max(0, x - 0.5 / fps));
 }
+
+const fmtEta = (s?: number) => s === undefined ? '' : s < 60 ? ` (~${Math.max(1, Math.round(s))} s)` : ` (~${Math.round(s / 60)} min)`;
 
 export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onProgress?: (s: string) => void): Promise<AutoPrepReport> {
   const p = store.state.project; const w = runtime.wasm;
@@ -68,30 +118,50 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
   const rep: AutoPrepReport = { ms: 0, speechRegions: [], cuesCreated: 0, cuesAligned: 0, speakers: { k: 0, silhouette: 0, assigned: 0 }, sceneCuts: [], log: [], regionSpeaker: [] };
   const r = p.sampleRate;
   const orig = originalPcm(p);
-  let cluster: { k: number; silhouette: number; labels: number[] } | null = null;
-  if (orig) {
-    onProgress?.('Analysing original audio');
+  type Cluster = { k: number; silhouette: number; labels: number[] };
+  let found = null as Cluster | null;
+  // Speech/voices (background worker) and scene cuts (video decoder) are independent: run them at the same time.
+  const prog: { audio?: string; video?: string } = {};
+  const show = () => onProgress?.([prog.audio, prog.video].filter(Boolean).join(' · '));
+  const sceneSignal: SceneSignal = { cancelled: false };
+  cancelRequested = false;
+  const audioTask = (async () => {
+    if (!orig) { rep.log.push('No Original track audio — speech/voice analysis skipped'); return; }
+    prog.audio = 'Analysing original audio'; show();
+    await new Promise(r => setTimeout(r, 0));
     rep.original = w.analyze([orig.mono], r);
     // Speech + voices run in a background worker (Silero VAD v5 via onnxruntime-web, single thread).
-    currentJob = startAnalysis(orig.mono, r, { engine: policy.engine, speakers: opts.speakers }, (stage, f) => onProgress?.(`${stage} ${Math.round(f * 100)}%`));
+    currentJob = startAnalysis(orig.mono, r, { engine: policy.engine, speakers: opts.speakers }, (stage, f) => { prog.audio = `${stage} ${Math.round(f * 100)}%`; show(); });
     try {
       const res = await currentJob.promise;
       rep.speechRegions = res.regions.map(x => ({ ...x, start: x.start + orig.offset, end: x.end + orig.offset }));
       rep.log.push(`${rep.speechRegions.length} speech regions (${res.engine === 'silero' ? 'Silero VAD v5' : 'energy VAD'}, ${(res.ms / 1000).toFixed(1)} s in background)`);
       if (res.engineNote) rep.log.push(res.engineNote);
       rep.engine = res.engine;
-      if (opts.speakers !== 'off') cluster = { k: res.k, silhouette: res.silhouette, labels: res.labels };
-    } finally { currentJob = null; }
-  } else rep.log.push('No Original track audio — speech/voice analysis skipped');
+      if (opts.speakers !== 'off') found = { k: res.k, silhouette: res.silhouette, labels: res.labels };
+    } catch (e) { sceneSignal.cancelled = true; throw e; }
+    finally { currentJob = null; prog.audio = undefined; show(); }
+  })();
 
   let sceneTimes: number[] = [];
   const vmedia = p.video && byId(p.media, p.video.mediaId);
   const vurl = p.video && getVideoUrl(p.video.mediaId);
-  if (opts.scenes && vmedia && vurl) {
-    onProgress?.('Scanning video for scene cuts');
-    try { sceneTimes = await scanSceneCuts(vurl, vmedia.durationSec, f => onProgress?.(`Scanning video ${Math.round(f * 100)}%`)); rep.log.push(`${sceneTimes.length} scene cuts`); }
-    catch (e) { rep.log.push(`Scene scan skipped: ${(e as Error).message}`); }
-  }
+  const videoTask = (async () => {
+    if (!(opts.scenes && vmedia && vurl)) return;
+    prog.video = 'Scanning video for scene cuts'; show();
+    try {
+      sceneTimes = await scanSceneCuts(vurl, vmedia.durationSec, (f, eta) => { prog.video = `Scanning video ${Math.round(f * 100)}%${fmtEta(eta)}`; show(); }, sceneSignal);
+      rep.log.push(sceneSignal.cancelled ? 'Scene scan stopped' : `${sceneTimes.length} scene cuts`);
+    } catch (e) { rep.log.push(`Scene scan skipped: ${(e as Error).message}`); }
+    finally { prog.video = undefined; show(); }
+  })();
+  sceneScan = sceneSignal;
+  try { await Promise.all([audioTask, videoTask]); }
+  finally { sceneSignal.cancelled = true; sceneScan = null; }
+  const cluster = found;
+  if (cancelRequested) throw new DOMException('Analysis cancelled', 'AbortError');
+  // The user may have opened another project while analysis ran in the background.
+  if (store.state.project?.id !== p.id) throw new Error('project changed during analysis; results discarded');
   rep.sceneCuts = sceneTimes;
 
   rep.regionSpeaker = cluster?.labels ?? [];
