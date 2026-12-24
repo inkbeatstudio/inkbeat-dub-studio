@@ -349,11 +349,19 @@ async def main():
             await page.click("text=Save a diagnostic report")
         rep_path = OUT / "diag.json"; await (await dl.value).save_as(str(rep_path))
         diag = json.loads(rep_path.read_text())
+        # remap "next line" to M, then M moves the selection
+        await page.click("[data-testid=key-next]")
+        await page.keyboard.press("KeyM")
+        remapped = "M" in await page.locator("[data-testid=shortcuts] tr", has_text="Next line").inner_text()
         await page.keyboard.press("Escape")
         closed = await page.locator("[data-testid=shortcuts]").count() == 0
+        await page.locator(".cueitem").nth(0).click()
+        await page.keyboard.press("KeyM")
+        await page.wait_for_timeout(200)
+        moved = "sel" in (await page.locator(".cueitem").nth(1).get_attribute("class") or "")
         clean = "demo_episode" not in rep_path.read_text() and "We can still" not in rep_path.read_text()
-        record("shortcuts overlay (?), diagnostic report without media names/texts, keyframe thumbnails in the cue list",
-               closed and diag["app"]["version"] and "device" in diag and clean and thumbs > 0, f"thumbs={thumbs}, report keys={list(diag)[:6]}")
+        record("shortcuts overlay (?) with key remapping, diagnostic report without media names/texts, keyframe thumbnails in the cue list",
+               closed and diag["app"]["version"] and "device" in diag and clean and thumbs > 0 and remapped and moved, f"thumbs={thumbs}, remap={remapped}/{moved}, report keys={list(diag)[:6]}")
 
         # 16. update notification: shown only for a newer release, never installs by itself
         await page.wait_for_timeout(500)

@@ -8,6 +8,7 @@ import { exportAudio, exportRange, exportSubtitles } from '../app/exporter';
 import { Btn, Spinner, ProgressRing, ProgressBar, AsyncBtn } from './widgets';
 import { t } from './i18n';
 import { TaskControls } from './BackgroundTask';
+import { getKeys, keyName } from '../app/keymap';
 
 const ACCEPT = 'video/*,audio/*,.srt,.vtt,.ass,.ssa,.mkv,.mov';
 const chooseAndImport = async () => { const f = await pickFiles(ACCEPT, true); if (f.length) await importFiles(f); };
@@ -267,9 +268,9 @@ export function RecordHint() {
   return (
     <div class="rec-hint" data-testid="rec-hint">
       <span class="rec-hint-step"><b>1</b> {t('Pick a line in the list')}</span>
-      <span class="rec-hint-step"><b>2</b> {t('Press')} <span class="kbd rec">●</span> {t('or the R key')}</span>
+      <span class="rec-hint-step"><b>2</b> {t('Press')} <span class="kbd rec">●</span> {t('or the key')} <span class="kbd">{keyName(getKeys().record)}</span></span>
       <span class="rec-hint-step"><b>3</b> {t('Speak with the video; the countdown helps you start')}</span>
-      <span class="rec-hint-step"><b>4</b> {t('Stop with')} <span class="kbd">■</span> / Esc</span>
+      <span class="rec-hint-step"><b>4</b> {t('Stop with')} <span class="kbd">■</span> / {keyName(getKeys().stop)}</span>
       <span class="spacer" />
       {p.takes.length > 0 && <Btn small kind="primary" onClick={() => store.set({ workspace: 'export' })}>{t('Finished?')} {t('Get the video')} →</Btn>}
       <Btn small icon title={t('Hide')} onClick={close}>✕</Btn>
