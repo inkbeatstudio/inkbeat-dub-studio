@@ -5,7 +5,7 @@ import { store, useStore, importFiles, openProject, finishTour, setUi, AnalysisS
 import { pickFiles, downloadBytes } from '../app/media';
 import { exportVideo, videoExportSupported } from '../app/videoexport';
 import { exportAudio, exportRange, exportSubtitles } from '../app/exporter';
-import { Btn, Spinner, ProgressRing, ProgressBar } from './widgets';
+import { Btn, Spinner, ProgressRing, ProgressBar, AsyncBtn } from './widgets';
 import { t } from './i18n';
 import { TaskControls } from './BackgroundTask';
 
@@ -146,6 +146,7 @@ export function SimpleHome() {
         {running && <ProgressBar f={overall(steps)} />}
         {running && bg && <div class="prep-ctl"><TaskControls task={bg} /></div>}
       </section>}
+      {hasVideo && !running && p.cues.length > 0 && <TextAssist />}
       {hasVideo && !running && <section class="card result" data-testid="result-card">
         <div class="result-stats">
           <div><b class="big-num">{p.cues.length}</b><span>{t('lines')}</span></div>
@@ -162,6 +163,54 @@ export function SimpleHome() {
         </div>
       </section>}
     </div>
+  );
+}
+
+// ---------- optional: text of the lines (speech recognition + translation), one click ----------
+type TStep = { label: string; state: 'wait' | 'run' | 'done' | 'error'; f?: number };
+function TextAssist() {
+  const p = useStore(s => s.project)!;
+  const lang = useStore(s => s.lang);
+  const [translate, setTranslate] = useState(lang === 'uk');
+  const [steps, setSteps] = useState<TStep[] | null>(null);
+  const [err, setErr] = useState('');
+  const empty = p.cues.length > 0 && p.cues.every(c => !c.original.trim() && !c.translation.trim());
+  if (!empty && !steps) return null;
+  const run = async () => {
+    const ml = await import('../app/ml');
+    const asr = ml.MODEL_REGISTRY.find(m => m.id === 'whisper-tiny')!, mt = ml.MODEL_REGISTRY.find(m => m.task === 'translate')!;
+    const have = await ml.consentedModels();
+    const plan: [string, () => Promise<unknown>][] = [];
+    const st: TStep[] = [];
+    const upd = (i: number, x: Partial<TStep>) => { st[i] = { ...st[i], ...x }; setSteps([...st]); };
+    const add = (label: string, fn: (on: (f: number) => void) => Promise<unknown>) => { const i = st.length; st.push({ label, state: 'wait' }); plan.push([label, async () => { upd(i, { state: 'run', f: 0 }); await fn(f => upd(i, { f })); upd(i, { state: 'done', f: 1 }); }]); };
+    if (!have.includes(asr.id)) add('Downloading speech recognition (once)', on => ml.downloadModel(asr, (_s, f) => on(f)));
+    add('Recognising the lines', on => ml.transcribeCues(asr, '', (_s, f) => on(f)));
+    if (translate) {
+      if (!have.includes(mt.id)) add('Downloading the translator (once)', on => ml.downloadModel(mt, (_s, f) => on(f)));
+      add('Translating to Ukrainian', on => ml.translateCues(mt, (_s, f) => on(f)));
+    }
+    setSteps([...st]); setErr('');
+    for (const [, fn] of plan) {
+      try { await fn(); }
+      catch (e) { const i = st.findIndex(x => x.state === 'run'); if (i >= 0) upd(i, { state: 'error' }); setErr((e as Error).message); return; }
+    }
+    toast(t('Text added to the lines. Please check it — automatic recognition makes mistakes.'), 'ok', 9000);
+  };
+  return (
+    <section class="card" data-testid="text-assist">
+      <h3 style={{ margin: '0 0 6px' }}>✨ {t('Get the text of the lines')}</h3>
+      {!steps ? <>
+        <div class="muted small">{t('The program can listen to the lines and write them down (and translate them). The model downloads once (about 45 MB; the translator about 110 MB more) and then works offline.')}</div>
+        <label class="row small" style={{ marginTop: '8px', gap: '6px' }}><input type="checkbox" checked={translate} onChange={e => setTranslate((e.target as HTMLInputElement).checked)} /> {t('also translate English lines to Ukrainian')}</label>
+        <div style={{ marginTop: '10px' }}><AsyncBtn kind="primary" data-testid="text-assist-run" onClick={run}>{t('Recognise the text')}</AsyncBtn></div>
+      </> : <>
+        <ol class="steplist">{steps.map(x => <li class={`steplist-item ${x.state}`}>
+          <span class="steplist-icon">{x.state === 'done' ? <span class="check">✓</span> : x.state === 'run' ? <ProgressRing f={x.f ?? 0} size={22} /> : x.state === 'error' ? '!' : '○'}</span>
+          <span class="steplist-label">{t(x.label)}</span><span class="steplist-val mono">{x.state === 'run' ? `${Math.round((x.f ?? 0) * 100)}%` : ''}</span></li>)}</ol>
+        {err && <div class="hint" style={{ borderLeftColor: 'var(--err)' }}>{err}<div style={{ marginTop: '6px' }}><Btn small onClick={() => setSteps(null)}>{t('Back')}</Btn></div></div>}
+      </>}
+    </section>
   );
 }
 
