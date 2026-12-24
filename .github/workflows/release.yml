@@ -1,5 +1,6 @@
 # Builds the desktop apps (Windows installer, macOS dmg, Linux AppImage/deb) and the Android APK.
-#  - every push to main / feature/**: builds and keeps them as workflow artifacts (no release);
+#  - every push to main / feature/**: builds everything to prove it still builds (installers are not
+#    kept, to stay inside the Actions storage quota; only the small APK is kept for 3 days);
 #  - pushing a tag vX.Y.Z, or "Run workflow" with release=true: also publishes GitHub release vX.Y.Z
 #    (version from version.json). The release stays a draft until every file is uploaded, so installed
 #    apps never see a half-made release.
@@ -39,7 +40,7 @@ jobs:
           (cd web && npm ci --ignore-scripts && npx tsc -p . && npx vitest run)
           node scripts/build.mjs
       - uses: actions/upload-artifact@v4
-        with: { name: web-dist, path: dist, if-no-files-found: error }
+        with: { name: web-dist, path: dist, if-no-files-found: error, retention-days: 1 }
       - name: Create draft release
         if: env.RELEASE == 'true'
         env: { TAG: '${{ steps.v.outputs.tag }}' }
@@ -62,8 +63,6 @@ jobs:
         working-directory: desktop
         shell: bash
         run: npm ci && npm run check && npx electron-builder --win nsis --x64 --publish never
-      - uses: actions/upload-artifact@v4
-        with: { name: windows-installer, path: "desktop/release/*.exe", if-no-files-found: error }
       - name: Upload to release
         if: env.RELEASE == 'true'
         shell: bash
@@ -84,8 +83,6 @@ jobs:
         working-directory: desktop
         env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
         run: npm ci && npm run check && npx electron-builder --mac dmg zip --x64 --arm64 --publish never
-      - uses: actions/upload-artifact@v4
-        with: { name: macos-dmg, path: "desktop/release/*.dmg", if-no-files-found: error }
       - name: Upload to release
         if: env.RELEASE == 'true'
         working-directory: desktop/release
@@ -106,8 +103,6 @@ jobs:
       - name: Build AppImage + deb
         working-directory: desktop
         run: npm ci && npm run check && npx electron-builder --linux AppImage deb --x64 --publish never
-      - uses: actions/upload-artifact@v4
-        with: { name: linux-packages, path: "desktop/release/*.AppImage\ndesktop/release/*.deb", if-no-files-found: error }
       - name: Upload to release
         if: env.RELEASE == 'true'
         working-directory: desktop/release
@@ -152,7 +147,8 @@ jobs:
           fi
           rm -f "$RUNNER_TEMP/release.keystore"
       - uses: actions/upload-artifact@v4
-        with: { name: android-apk, path: "${{ runner.temp }}/INKBEAT-DUB-STUDIO-*.apk", if-no-files-found: error }
+        if: env.RELEASE != 'true'
+        with: { name: android-apk, path: "${{ runner.temp }}/INKBEAT-DUB-STUDIO-*.apk", if-no-files-found: error, retention-days: 3 }
       - name: Upload to release
         if: env.RELEASE == 'true'
         env: { TAG: '${{ needs.web.outputs.tag }}' }
