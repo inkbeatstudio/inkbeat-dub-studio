@@ -1,0 +1,240 @@
+// Simple mode: three steps (Video → Voice-over → Finished video), everything else automatic.
+// A first-time user only has to drop a video; projects, analysis, cues and voices are created for them.
+import { useEffect, useState } from 'preact/hooks';
+import { store, useStore, importFiles, openProject, finishTour, setUi, AnalysisStep, Workspace, toast, runAutoPrepare } from '../app/store';
+import { pickFiles, downloadBytes } from '../app/media';
+import { exportVideo, videoExportSupported } from '../app/videoexport';
+import { exportAudio, exportRange, exportSubtitles } from '../app/exporter';
+import { Btn, Spinner, ProgressRing, ProgressBar } from './widgets';
+import { t } from './i18n';
+import { TaskControls } from './BackgroundTask';
+
+const ACCEPT = 'video/*,audio/*,.srt,.vtt,.ass,.ssa,.mkv,.mov';
+const chooseAndImport = async () => { const f = await pickFiles(ACCEPT, true); if (f.length) await importFiles(f); };
+
+// ---------- stepper (replaces the 16 tabs in simple mode) ----------
+const STEPS: [Workspace, string, string][] = [['home', '1', 'Video'], ['studio', '2', 'Voice-over'], ['export', '3', 'Finished video']];
+export function Stepper() {
+  const ws = useStore(s => s.workspace);
+  const p = useStore(s => s.project);
+  const hasCues = !!p?.cues.length;
+  const takes = p?.takes.length ?? 0;
+  const done = (k: Workspace) => k === 'home' ? hasCues : k === 'studio' ? takes > 0 : false;
+  return (
+    <nav class="stepper" aria-label={t('Steps')}>
+      {STEPS.map(([k, n, label], i) => {
+        const locked = k !== 'home' && !p;
+        return <>
+          {i > 0 && <span class={`stepper-line ${done(STEPS[i - 1][0]) ? 'on' : ''}`} aria-hidden="true" />}
+          <button class={`stepper-step ${ws === k ? 'cur' : ''} ${done(k) ? 'done' : ''}`} data-testid={`step-${k}`} disabled={locked} aria-current={ws === k ? 'step' : undefined}
+            title={locked ? t('Add a video first') : ''} onClick={() => store.set({ workspace: k })}>
+            <span class="stepper-num">{done(k) ? '✓' : n}</span><span class="stepper-label">{t(label)}</span>
+          </button>
+        </>;
+      })}
+    </nav>
+  );
+}
+
+// ---------- first-run tour ----------
+const TOUR: [string, string, string][] = [
+  ['🎬', 'Add a video', 'Drop a film or episode into the window. The program finds the lines, the voices and the scene changes by itself.'],
+  ['🎙', 'Record your voice', 'Pick a line and press the red button. Speak while the video plays; the text runs on the band below it.'],
+  ['✨', 'Get the finished video', 'One button saves the video with your voice-over. Your work is saved automatically all the time.'],
+];
+export function Tour() {
+  const show = useStore(s => s.tour);
+  const [i, setI] = useState(0);
+  if (!show) return null;
+  const [icon, title, text] = TOUR[i];
+  return (
+    <div class="tour-backdrop" role="dialog" aria-modal="true" aria-labelledby="tour-title" data-testid="tour">
+      <div class="tour-card" key={i}>
+        <div class="tour-icon" aria-hidden="true">{icon}</div>
+        <div class="tour-kicker">{t('Welcome to INKBEAT DUB STUDIO')} · {i + 1}/{TOUR.length}</div>
+        <h2 id="tour-title">{t(title)}</h2>
+        <p>{t(text)}</p>
+        <div class="tour-dots" aria-hidden="true">{TOUR.map((_, k) => <span class={k === i ? 'on' : ''} />)}</div>
+        <div class="row tour-actions">
+          <Btn onClick={finishTour} data-testid="tour-skip">{t('Skip')}</Btn>
+          <span class="spacer" />
+          {i > 0 && <Btn onClick={() => setI(i - 1)}>← {t('Back')}</Btn>}
+          {i < TOUR.length - 1 ? <Btn kind="primary" onClick={() => setI(i + 1)} data-testid="tour-next">{t('Next')} →</Btn>
+            : <Btn kind="primary" onClick={finishTour} data-testid="tour-start">{t('Start')}</Btn>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------- analysis checklist ----------
+const STEP_LABEL: Record<AnalysisStep['id'], string> = {
+  import: 'Opening the video', decode: 'Unpacking the sound', speech: 'Finding speech', voices: 'Telling voices apart', scenes: 'Finding scene changes', cues: 'Creating lines to record',
+};
+export function StepList({ steps }: { steps: AnalysisStep[] }) {
+  return (
+    <ol class="steplist" data-testid="steplist">
+      {steps.map(s => (
+        <li class={`steplist-item ${s.state}`} data-step={s.id}>
+          <span class="steplist-icon" aria-hidden="true">{s.state === 'done' ? <span class="check">✓</span> : s.state === 'run' ? (s.f !== undefined ? <ProgressRing f={s.f} size={22} /> : <Spinner size={18} />) : s.state === 'error' ? '!' : s.state === 'skip' ? '–' : '○'}</span>
+          <span class="steplist-label">{t(STEP_LABEL[s.id])}{s.state === 'run' && s.id === 'import' && s.note ? <span class="muted"> · {s.note}</span> : null}</span>
+          <span class="steplist-val mono">{s.state === 'run' && s.f !== undefined ? `${Math.round(s.f * 100)}%` : s.state === 'done' && s.note && s.id !== 'import' ? s.note : s.state === 'skip' ? t('skipped') : ''}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+// ---------- step 1: video ----------
+export function SimpleHome() {
+  const p = useStore(s => s.project);
+  const projects = useStore(s => s.projects);
+  const steps = useStore(s => s.steps);
+  const bg = useStore(s => s.bgTask);
+  const last = useStore(s => s.lastAuto);
+  const importing = useStore(s => s.importing);
+  const [over, setOver] = useState(false);
+  const running = !!bg || steps.some(s => s.state === 'run');
+
+  const Drop = ({ big }: { big: boolean }) => (
+    <div class={`dropzone ${big ? 'big' : ''} ${over ? 'over' : ''}`} data-testid="dropzone"
+      onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
+      onDrop={e => { e.preventDefault(); e.stopPropagation(); setOver(false); const f = Array.from(e.dataTransfer?.files ?? []); if (f.length) importFiles(f); }}>
+      <div class="dropzone-icon" aria-hidden="true"><span>🎬</span></div>
+      <div class="dropzone-title">{t('Drop a video here')}</div>
+      <div class="muted">{t('or')}</div>
+      <Btn kind="primary" class="big-btn" data-testid="choose-video" disabled={importing} onClick={chooseAndImport}>{t('Choose a video')}</Btn>
+      <div class="small muted">{t('MP4, MOV or WebM. You can add subtitles (SRT) at the same time — they become the lines.')}</div>
+    </div>
+  );
+
+  if (!p) return (
+    <div class="simple-home">
+      <div class="hero">
+        <h1>{t('Dub a video in three steps')}</h1>
+        <p class="muted">{t('Everything is prepared automatically. You only record your voice.')}</p>
+      </div>
+      <Drop big />
+      {projects.length > 0 && <section class="recent">
+        <h3>{t('Continue a project')}</h3>
+        <div class="recent-grid">
+          {projects.slice(0, 6).map(pr => (
+            <button class="recent-card" onClick={() => openProject(pr.id)} data-testid="recent-project">
+              <span class="recent-name">{pr.name}</span>
+              <span class="small muted">{new Date(pr.modifiedAt).toLocaleString()}</span>
+            </button>
+          ))}
+        </div>
+      </section>}
+    </div>
+  );
+
+  const hasVideo = !!p.video;
+  const fresh = last && last.projectId === p.id;
+  return (
+    <div class="simple-home">
+      {!hasVideo && !running && <><div class="hero"><h1>{p.name}</h1><p class="muted">{t('Add the video you want to dub.')}</p></div><Drop big /></>}
+      {(running || steps.length > 1) && <section class="card prep" data-testid="prep-card">
+        <div class="prep-head">
+          {running ? <Spinner size={28} /> : <span class="prep-done" aria-hidden="true">✓</span>}
+          <div>
+            <h2>{running ? t('Preparing your project…') : t('Your project is ready')}</h2>
+            <div class="muted small">{running ? t('You can already look around — this runs in the background.') : fresh ? `${t('Took')} ${last!.sec.toFixed(0)} ${t('s')}` : ''}</div>
+          </div>
+        </div>
+        <StepList steps={steps.length ? steps : []} />
+        {running && <ProgressBar f={overall(steps)} />}
+        {running && bg && <div class="prep-ctl"><TaskControls task={bg} /></div>}
+      </section>}
+      {hasVideo && !running && <section class="card result" data-testid="result-card">
+        <div class="result-stats">
+          <div><b class="big-num">{p.cues.length}</b><span>{t('lines')}</span></div>
+          <div><b class="big-num">{Math.max(p.characters.length, fresh ? last!.voices : 0)}</b><span>{t('voices')}</span></div>
+          <div><b class="big-num">{p.analysis?.sceneCuts?.length ?? 0}</b><span>{t('scenes')}</span></div>
+        </div>
+        {p.cues.length
+          ? <Btn kind="primary" class="big-btn" data-testid="go-record" onClick={() => store.set({ workspace: 'studio' })}>🎙 {t('Start the voice-over')} →</Btn>
+          : <div class="hint">{t('No speech was found. Add subtitles (SRT) to get lines, or run the analysis again.')}
+              <div class="row" style={{ marginTop: '8px' }}><Btn onClick={chooseAndImport}>{t('Add subtitles')}</Btn><Btn onClick={() => runAutoPrepare()}>{t('Analyse again')}</Btn></div></div>}
+        <div class="row small muted" style={{ marginTop: '10px', gap: '14px' }}>
+          <a href="#" onClick={e => { e.preventDefault(); chooseAndImport(); }}>{t('Add subtitles or another file')}</a>
+          <a href="#" onClick={e => { e.preventDefault(); store.set({ workspace: 'projects', ui: 'expert' }); }}>{t('Other projects')}</a>
+        </div>
+      </section>}
+    </div>
+  );
+}
+
+function overall(steps: AnalysisStep[]): number {
+  const counted = steps.filter(s => s.state !== 'skip');
+  if (!counted.length) return 0;
+  return counted.reduce((a, s) => a + (s.state === 'done' ? 1 : s.state === 'run' ? (s.f ?? 0.3) : 0), 0) / counted.length;
+}
+
+// ---------- recording helper strip over the studio ----------
+export function RecordHint() {
+  const [hide, setHide] = useState(() => { try { return localStorage.getItem('inkbeat.recHint') === '0'; } catch { return false; } });
+  const p = useStore(s => s.project);
+  if (hide || !p) return null;
+  const close = () => { setHide(true); try { localStorage.setItem('inkbeat.recHint', '0'); } catch { /* private mode */ } };
+  return (
+    <div class="rec-hint" data-testid="rec-hint">
+      <span class="rec-hint-step"><b>1</b> {t('Pick a line in the list')}</span>
+      <span class="rec-hint-step"><b>2</b> {t('Press')} <span class="kbd rec">●</span> {t('or the R key')}</span>
+      <span class="rec-hint-step"><b>3</b> {t('Speak with the video; the countdown helps you start')}</span>
+      <span class="rec-hint-step"><b>4</b> {t('Stop with')} <span class="kbd">■</span> / Esc</span>
+      <span class="spacer" />
+      {p.takes.length > 0 && <Btn small kind="primary" onClick={() => store.set({ workspace: 'export' })}>{t('Finished?')} {t('Get the video')} →</Btn>}
+      <Btn small icon title={t('Hide')} onClick={close}>✕</Btn>
+    </div>
+  );
+}
+
+// ---------- step 3: finished video ----------
+export function SimpleExport() {
+  const p = useStore(s => s.project)!;
+  const [f, setF] = useState<number | null>(null);
+  const [label, setLabel] = useState('');
+  const [ctl, setCtl] = useState<AbortController | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const unsupported = videoExportSupported();
+  const recorded = new Set(p.takes.map(x => x.cueId)).size;
+  useEffect(() => () => ctl?.abort(), []);
+  const safe = p.name.replace(/[^\p{L}\p{N}_ -]/gu, '_');
+  const video = async () => {
+    const ac = new AbortController(); setCtl(ac); setDone(null); setF(0);
+    try {
+      const r = await exportVideo({ burn: 'none', signal: ac.signal, onProgress: (x, l) => { setF(x); setLabel(l); } });
+      downloadBytes(r.bytes, `${safe}_dub.mp4`, 'video/mp4');
+      setDone(r.verified ? t('The video is saved.') : t('The video is saved, but the automatic check found a problem — open it to make sure.'));
+    } catch (e) { if ((e as Error).name !== 'AbortError') toast((e as Error).message, 'error'); }
+    finally { setCtl(null); setF(null); }
+  };
+  const audio = async () => {
+    setF(0); setLabel('Rendering audio');
+    try { await exportAudio({ range: exportRange(p, 'project'), format: 'pcm24', mix: true, stems: false }); setDone(t('The sound is saved (WAV).')); }
+    catch (e) { toast((e as Error).message, 'error'); } finally { setF(null); }
+  };
+  return (
+    <div class="simple-export">
+      <div class="hero"><h1>{t('Your finished video')}</h1>
+        <p class="muted">{recorded ? `${recorded} ${t('of')} ${p.cues.length} ${t('lines recorded')}` : t('Nothing recorded yet — you can still save the video with the original sound.')}</p></div>
+      <section class="card export-main">
+        {f !== null ? <div class="export-progress" data-testid="export-progress">
+          <ProgressRing f={f} size={96} stroke={8} label={`${Math.round(f * 100)}%`} />
+          <div><b>{t(label || 'Preparing')}</b><div class="muted small">{t('Keep the program open until it finishes.')}</div></div>
+          {ctl && <Btn kind="danger" onClick={() => ctl.abort()}>{t('Cancel')}</Btn>}
+        </div> : <>
+          <Btn kind="primary" class="big-btn" data-testid="simple-export-video" disabled={!!unsupported || !p.video} onClick={video}>⤓ {t('Save the video with my voice-over')}</Btn>
+          {unsupported && <div class="small muted">{unsupported}</div>}
+          <div class="row" style={{ justifyContent: 'center', marginTop: '10px' }}>
+            <Btn onClick={audio}>🎵 {t('Only the sound (WAV)')}</Btn>
+            <Btn onClick={() => exportSubtitles('srt', 'cues')}>💬 {t('Subtitles (SRT)')}</Btn>
+          </div>
+        </>}
+        {done && <div class="export-done" data-testid="export-done"><span class="check big">✓</span> {done}</div>}
+      </section>
+      <div class="small muted center">{t('More formats (stems, REAPER, actor packages):')} <a href="#" onClick={e => { e.preventDefault(); setUi('expert'); store.set({ workspace: 'export' }); }}>{t('all tools')}</a></div>
+    </div>
+  );
+}

@@ -194,8 +194,7 @@ export function CueList() {
 }
 
 export function Studio() {
-  const layout = useStore(s => (s.embed ? 'embed' : 'app'));
-  void layout;
+  const simple = useStore(s => s.ui === 'simple');
   return (
     <div class="studio">
       <div class="col">
@@ -205,7 +204,7 @@ export function Studio() {
       </div>
       <div class="col">
         <CueList />
-        <SyncPanel />
+        {!simple && <SyncPanel />}
       </div>
       <div class="bottom"><Timeline compact /></div>
     </div>

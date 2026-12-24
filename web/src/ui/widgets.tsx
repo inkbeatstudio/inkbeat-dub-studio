@@ -90,3 +90,47 @@ export function Stars({ value, onChange }: { value: number; onChange: (v: number
 
 export const fmtDb = (v: number) => (v <= -96 ? '-∞' : `${v > 0 ? '+' : ''}${v.toFixed(1)}`);
 export const fmtBytes = (b: number) => b > 1e9 ? `${(b / 1e9).toFixed(2)} GB` : b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.round(b / 1e3)} KB`;
+
+// ---------- activity / progress (animations respect prefers-reduced-motion and the lite tier) ----------
+export function Spinner({ size = 16, label }: { size?: number; label?: string }) {
+  return <span class="spinner" role={label ? 'status' : undefined} aria-label={label} style={{ width: `${size}px`, height: `${size}px` }} />;
+}
+
+/** Determinate circular progress (0..1). */
+export function ProgressRing({ f, size = 40, stroke = 4, label }: { f: number; size?: number; stroke?: number; label?: string }) {
+  const r = (size - stroke) / 2, c = 2 * Math.PI * r, v = Math.max(0, Math.min(1, f));
+  return (
+    <span class="ring" style={{ width: `${size}px`, height: `${size}px` }} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(v * 100)}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+        <circle class="ring-bg" cx={size / 2} cy={size / 2} r={r} stroke-width={stroke} fill="none" />
+        <circle class="ring-fg" cx={size / 2} cy={size / 2} r={r} stroke-width={stroke} fill="none" stroke-dasharray={c} stroke-dashoffset={c * (1 - v)} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+      </svg>
+      {label && <span class="ring-label">{label}</span>}
+    </span>
+  );
+}
+
+/** Linear progress; without `f` it is an indeterminate moving stripe. */
+export function ProgressBar({ f, thin }: { f?: number; thin?: boolean }) {
+  return (
+    <div class={`pbar ${f === undefined ? 'indet' : ''} ${thin ? 'thin' : ''}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={f === undefined ? undefined : Math.round(f * 100)}>
+      <div class="pbar-fill" style={f === undefined ? undefined : { width: `${Math.max(2, Math.min(100, f * 100))}%` }} />
+    </div>
+  );
+}
+
+/** Placeholder block with a shimmer while content loads. */
+export function Skeleton({ w = '100%', h = 14, r = 6 }: { w?: string; h?: number; r?: number }) {
+  return <span class="skeleton" aria-hidden="true" style={{ width: w, height: `${h}px`, borderRadius: `${r}px` }} />;
+}
+
+/** Button that shows a spinner and stays disabled while its async action runs. */
+export function AsyncBtn({ onClick, children, ...rest }: Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> & { kind?: string; small?: boolean; onClick: () => Promise<unknown> | void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Btn {...rest} disabled={busy || rest.disabled} aria-busy={busy} class={`${busy ? 'is-busy' : ''} ${rest.class ?? ''}`}
+      onClick={async () => { if (busy) return; setBusy(true); try { await onClick(); } finally { setBusy(false); } }}>
+      {busy && <Spinner size={12} />}{children}
+    </Btn>
+  );
+}

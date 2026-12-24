@@ -66,7 +66,7 @@ async def main():
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         t0 = time.time()
 
-        await page.goto(URL + "?lang=en")
+        await page.goto(URL + "?lang=en&ui=expert")
         await page.wait_for_selector("[data-testid=create-project]", timeout=15000)
         record("app boots (wasm engine + IndexedDB)", True, f"{time.time() - t0:.1f}s")
 
@@ -291,7 +291,7 @@ async def main():
         record("ASR without a downloaded model reports it honestly (no fake transcript)", "not downloaded" in gate, gate[:120])
 
         # 15b. automatic analysis runs in the background: UI not blocked, Cancel works
-        await page.goto(URL + "?lang=en")
+        await page.goto(URL + "?lang=en&ui=expert")
         await page.wait_for_selector("[data-testid=tab-projects]", timeout=15000)
         await page.click("[data-testid=tab-projects]")
         await page.wait_for_selector("[data-testid=create-project]", timeout=15000)
@@ -320,6 +320,41 @@ async def main():
         await page.get_by_role("button", name="Пізніше").click()
         gone = await page.locator("[data-testid=update-banner]").count() == 0
         record("update banner: newer GitHub release -> notification with an explicit button; 'Later' hides it", "9.9.9" in btxt and "Як оновити" in btxt and gone, btxt.replace("\n", " ")[:120])
+
+        # 17. simple mode for first-time users (fresh profile): tour -> drop video -> auto project & analysis -> record -> export
+        ctx2 = await browser.new_context(viewport={"width": 1366, "height": 860})
+        await ctx2.grant_permissions(["microphone"], origin=URL.rstrip("/"))
+        await ctx2.route("https://api.github.com/**", gh_route)
+        sp = await ctx2.new_page()
+        sp.on("pageerror", lambda e: errors.append(f"simple: {e}"))
+        await sp.goto(URL + "?lang=uk")
+        await sp.wait_for_selector("[data-testid=tour]", timeout=15000)
+        tour_ok = await sp.locator("[data-testid=tour] h2").inner_text()
+        await sp.screenshot(path=str(PREV / "12_simple_tour.png"))
+        await sp.click("[data-testid=tour-next]"); await sp.click("[data-testid=tour-next]"); await sp.click("[data-testid=tour-start]")
+        no_tabs = await sp.locator("[data-testid=tab-projects]").count() == 0
+        await sp.screenshot(path=str(PREV / "13_simple_home.png"))
+        async with sp.expect_file_chooser() as fc:
+            await sp.click("[data-testid=choose-video]")
+        await (await fc.value).set_files(str(DIST_FIX / "demo_episode.mp4"))
+        await sp.wait_for_selector("[data-testid=steplist]", timeout=20000)
+        saw_progress = await sp.locator(".steplist-item.run, .steplist-item.done").count() > 0
+        await sp.wait_for_selector("[data-testid=result-card]", timeout=120000)
+        await sp.wait_for_timeout(600)
+        await sp.screenshot(path=str(PREV / "14_simple_ready.png"))
+        stats = await sp.inner_text("[data-testid=result-card] .result-stats")
+        await sp.click("[data-testid=go-record]")
+        await sp.wait_for_selector("[data-testid=rec-hint]", timeout=5000)
+        await sp.click("[data-testid=step-export]")
+        await sp.wait_for_selector("[data-testid=simple-export-video]", timeout=5000)
+        await sp.screenshot(path=str(PREV / "15_simple_export.png"))
+        await sp.click("[data-testid=ui-mode]")
+        tabs_back = await sp.locator("[data-testid=tab-projects]").count() == 1
+        await sp.reload(); await sp.wait_for_selector("[data-testid=tab-projects]", timeout=15000)
+        remembered = await sp.locator("[data-testid=tour]").count() == 0
+        record("simple mode: tour, auto-created project from a dropped video, step checklist, result, record hint, one-button export, expert switch remembered",
+               "відео" in tour_ok.lower() and no_tabs and saw_progress and stats.split()[0] == "4" and tabs_back and remembered, f"{tour_ok} | {stats.replace(chr(10), ' ')}")
+        await ctx2.close()
 
         real_errors = [e for e in errors if "favicon" not in e]
         record("no uncaught page errors / console errors", not real_errors, "; ".join(real_errors[:5]))
