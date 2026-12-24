@@ -147,6 +147,7 @@ export function SimpleHome() {
         {running && bg && <div class="prep-ctl"><TaskControls task={bg} /></div>}
       </section>}
       {hasVideo && !running && p.cues.length > 0 && <TextAssist />}
+      {hasVideo && !running && <VoiceRemoval />}
       {hasVideo && !running && <section class="card result" data-testid="result-card">
         <div class="result-stats">
           <div><b class="big-num">{p.cues.length}</b><span>{t('lines')}</span></div>
@@ -210,6 +211,39 @@ function TextAssist() {
           <span class="steplist-label">{t(x.label)}</span><span class="steplist-val mono">{x.state === 'run' ? `${Math.round((x.f ?? 0) * 100)}%` : ''}</span></li>)}</ol>
         {err && <div class="hint" style={{ borderLeftColor: 'var(--err)' }}>{err}<div style={{ marginTop: '6px' }}><Btn small onClick={() => setSteps(null)}>{t('Back')}</Btn></div></div>}
       </>}
+    </section>
+  );
+}
+
+// ---------- optional: background without the original voices ----------
+export function VoiceRemoval({ compact = false }: { compact?: boolean }) {
+  const p = useStore(s => s.project)!;
+  const [f, setF] = useState<number | null>(null);
+  const [stage, setStage] = useState('');
+  const [err, setErr] = useState('');
+  const done = p.tracks.some(x => x.name === 'Background (no voices)' && p.clips.some(c => c.trackId === x.id));
+  const hasOrig = p.clips.some(c => p.tracks.find(x => x.id === c.trackId)?.kind === 'original');
+  if (!hasOrig && !done) return null;
+  const run = async () => {
+    setErr(''); setF(0);
+    store.set({ bgTask: 'Separating voices from the background' });
+    try {
+      const { removeOriginalVoices } = await import('../app/autoprep');
+      await removeOriginalVoices((s2, x) => { setStage(s2); setF(x); store.set({ bgTask: `${s2} ${Math.round(x * 100)}%` }); });
+      toast(t('Done: the original voices are removed. The original track is muted (unmute it in the mixer to compare).'), 'ok', 10000);
+    } catch (e) { if ((e as Error).name !== 'AbortError') setErr((e as Error).message); }
+    finally { setF(null); store.set({ bgTask: undefined }); }
+  };
+  return (
+    <section class={compact ? '' : 'card'} data-testid="voice-removal">
+      {!compact && <h3 style={{ margin: '0 0 6px' }}>🎚 {t('Background without the original voices')}</h3>}
+      {done ? <div class="row small"><span class="check">✓</span> {t('Ready: a “Background (no voices)” track replaces the original sound in your mix.')}</div>
+        : f !== null ? <div class="row" style={{ gap: '10px' }}><ProgressRing f={f} size={34} stroke={4} /><div><b>{t(stage || 'Preparing')}</b><div class="small muted">{t('Runs in the background; you can keep working.')}</div></div></div>
+        : <>
+          {!compact && <div class="muted small">{t('Removes the voices from the original sound and keeps music, steps and ambience, so only your voice-over is heard. The model downloads once (about 20–40 MB). Quality depends on the film; some voice residue or music loss is possible.')}</div>}
+          <div style={{ marginTop: compact ? 0 : '10px' }}><Btn kind={compact ? '' : 'primary'} data-testid="voice-removal-run" onClick={run}>{t('Remove the original voices')}</Btn></div>
+        </>}
+      {err && <div class="hint" style={{ borderLeftColor: 'var(--err)', marginTop: '8px' }}>{err}</div>}
     </section>
   );
 }

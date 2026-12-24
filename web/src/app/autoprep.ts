@@ -11,7 +11,7 @@ import { msToSamples } from '../core/time';
 import * as E from '../core/edit';
 import type { Analysis } from '../engine/wasm';
 import { originalReference } from './process';
-import { startAnalysis, AnalysisJob, startSceneScan, startAudioDecode } from './analysisClient';
+import { startAnalysis, AnalysisJob, startSceneScan, startAudioDecode, startSeparation } from './analysisClient';
 import { DEFAULT_POLICY, ProcessingPolicy } from './device';
 
 export let currentJob: AnalysisJob | null = null;
@@ -319,6 +319,35 @@ export async function assessAndPick(takeId: ID): Promise<{ score: number; issues
     if (b) { E.selectTake(d, c.id, b.id); best = b.id === takeId; }
   });
   return { score: q.score, issues: q.issues, best };
+}
+
+/** Make a background track without the original voices (Spleeter, background worker) and mute the
+ *  Original track, so the mix becomes background + your dub. The Original stays in the project. */
+export async function removeOriginalVoices(onProgress?: (stage: string, f: number) => void): Promise<string> {
+  const p = store.state.project; const db = getDb();
+  if (!p || !db) throw new Error('No project');
+  const orig = p.clips.find(c => byId(p.tracks, c.trackId)?.kind === 'original');
+  const pcm = orig && runtime.pcm.get(orig.mediaId);
+  if (!orig || !pcm) throw new Error('The original sound is not loaded (videos longer than 20 minutes are not supported yet).');
+  const L = pcm[0].subarray(orig.srcOffset, orig.srcOffset + orig.length), R = (pcm[1] ?? pcm[0]).subarray(orig.srcOffset, orig.srcOffset + orig.length);
+  const job = startSeparation(L, R, p.sampleRate, onProgress);
+  const [bl, br] = await tracked(audioJobs, job);
+  const r = p.sampleRate;
+  const bytes = encodeWav([bl, br], r, 'float32', { description: 'Background without original voices (Spleeter 2-stems)' });
+  const src = byId(p.media, orig.mediaId);
+  const asset: MediaAsset = { id: uid(), name: `${(src?.name ?? 'original').replace(/\.[^.]+$/, '')}_background.wav`, kind: 'audio', mime: 'audio/wav', size: bytes.length, sampleRate: r, channels: 2, frames: bl.length, durationSec: bl.length / r, source: 'process', parentId: orig.mediaId, createdAt: new Date().toISOString(), note: 'Spleeter 2-stems (Deezer, MIT) via sherpa-onnx ONNX export: voices removed' };
+  await db.putMedia(asset.id, new Blob([bytes as BlobPart], { type: 'audio/wav' })).catch(() => {});
+  runtime.setPcm(asset.id, [bl, br]); computePeaks(asset.id, [bl, br]);
+  edit('Remove original voices', d => {
+    E.addMedia(d, asset);
+    let t = d.tracks.find(x => x.name === 'Background (no voices)');
+    if (!t) { t = E.addTrack(d, 'Background (no voices)', 'music'); const i = d.tracks.indexOf(t); d.tracks.splice(i, 1); d.tracks.splice(1, 0, t); }
+    d.clips = d.clips.filter(c => c.trackId !== t!.id);
+    E.addClip(d, { trackId: t.id, mediaId: asset.id, name: asset.name, start: orig.start, srcOffset: 0, length: asset.frames, gainDb: 0, fadeIn: 0, fadeOut: 0, muted: false });
+    const o = d.tracks.find(x => x.kind === 'original'); if (o) E.updateTrack(d, o.id, { mute: true });
+  });
+  await saveNow();
+  return asset.id;
 }
 
 export { toast };

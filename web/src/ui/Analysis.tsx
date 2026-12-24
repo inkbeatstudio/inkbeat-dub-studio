@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { useStore, edit, store, seek, toast } from '../app/store';
 import { autoPrepare, AutoPrepOptions, DEFAULT_AUTOPREP, autoProcessSettings, AutoProcessSettings, pauseAuto, resumeAuto, cancelAuto, skipSceneScan } from '../app/autoprep';
 import { translateProgress } from './BackgroundTask';
+import { VoiceRemoval } from './Simple';
 import { MODEL_REGISTRY, transcribeCues, translateCues, regroupVoices, cancelMl, consentedModels } from '../app/ml';
 import { projectEnd, cueText, byId } from '../core/model';
 import { lengthBudget } from '../core/autoanalysis';
@@ -134,6 +135,7 @@ function MlActions() {
         <Btn data-testid="ml-asr" disabled={!!busy} title={has(asr) ? '' : t('Download the model in Models first')} onClick={() => run('Transcribe cues', () => transcribeCues(MODEL_REGISTRY.find(m => m.id === asr)!, lang, (s, f) => setBusy(`${s} ${Math.round(f * 100)}%`)))}>🗣 {t('Transcribe cues')}{has(asr) ? '' : ' 🔒'}</Btn>
         <Btn disabled={!!busy} onClick={() => run('Translate cues', () => translateCues(mt, (s, f) => setBusy(`${s} ${Math.round(f * 100)}%`)))}>🌐 {t('Translate cues')}{has(mt.id) ? '' : ' 🔒'}</Btn>
         <Btn disabled={!!busy} onClick={() => run('Regroup voices', () => regroupVoices(sp, 0, (s, f) => setBusy(`${s} ${Math.round(f * 100)}%`)))}>👥 {t('Regroup voices (embeddings)')}{has(sp.id) ? '' : ' 🔒'}</Btn>
+        <VoiceRemoval compact />
         {busy && <><Spinner size={14} /><span class="small mono">{busy}</span><Btn small kind="danger" onClick={cancelMl}>{t('Cancel')}</Btn></>}
       </div>
     </Panel>

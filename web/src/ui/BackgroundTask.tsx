@@ -22,10 +22,11 @@ let pausedFlag = false;
 export function TaskControls({ task }: { task: string }) {
   const [paused, setPaused] = useState(pausedFlag);
   if (/^(Importing|Reading video|Loading file|Decoding audio:|Processing take)/.test(task)) return null;
+  const separating = /^(Separating voices|Downloading the voice separation)/.test(task);
   const toggle = () => { if (paused) resumeAuto(); else pauseAuto(); pausedFlag = !paused; setPaused(!paused); };
   return (
     <div class="row">
-      <Btn small onClick={toggle}>{paused ? '▶ ' + t('Resume') : '❚❚ ' + t('Pause')}</Btn>
+      {!separating && <Btn small onClick={toggle}>{paused ? '▶ ' + t('Resume') : '❚❚ ' + t('Pause')}</Btn>}
       {/Scanning video/.test(task) && <Btn small data-testid="bgtask-skip-scenes" onClick={skipSceneScan}>⏭ {t('Skip scene scan')}</Btn>}
       <Btn small kind="danger" data-testid="bgtask-cancel" onClick={() => { pausedFlag = false; setPaused(false); cancelAuto(); }}>{t('Cancel')}</Btn>
     </div>
