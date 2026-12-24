@@ -32,3 +32,11 @@ export const TIER_PLAN: Record<Tier, { vad: 'silero' | 'energy'; asrModel: strin
   standard: { vad: 'silero', asrModel: 'whisper-base', speakerModel: false, translate: true, note: 'Silero VAD + Whisper base on demand' },
   pro: { vad: 'silero', asrModel: 'whisper-small', speakerModel: true, translate: true, note: 'Silero VAD + Whisper small + speaker embeddings + translation' },
 };
+
+/** How many speech-detection workers to run in parallel (each owns >= 60 s of audio).
+ *  One core is always left free for the UI and audio playback. */
+export function analysisWorkers(seconds: number, cores: number, tier: Tier): number {
+  const free = Math.max(1, cores - 1);
+  const cap = tier === 'lite' ? (cores >= 4 ? 2 : 1) : tier === 'standard' ? 4 : 6;
+  return Math.max(1, Math.min(free, cap, Math.floor(seconds / 60)));
+}

@@ -64,3 +64,10 @@ Electron bundles Chromium and Node.js; their licenses ship inside the installed 
 
 ## Capacitor 8.6.3 (@capacitor/core, @capacitor/android), @capacitor/filesystem 8.1.6, @capacitor/share 8.0.3 (Android app) — MIT
 https://github.com/ionic-team/capacitor/blob/main/LICENSE
+
+## mp4box.js 2.6.0 — BSD-3-Clause
+Copyright (c) 2012-2025 Telecom Paris / GPAC. https://github.com/gpac/mp4box.js/blob/main/LICENSE
+
+## Spleeter pretrained models — MIT (Deezer Research). ONNX export by sherpa-onnx (k2-fsa) — Apache-2.0
+Downloaded on demand only after the user clicks "Remove the original voices"; cached in the browser/app storage.
+Hennequin et al., Spleeter: a fast and efficient music source separation tool with pre-trained models, JOSS 5(50):2154, 2020.

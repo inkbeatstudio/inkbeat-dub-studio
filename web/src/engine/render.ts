@@ -30,6 +30,22 @@ export function renderProject(w: IbWasm, p: Project, pcm: PcmProvider, start: nu
   } finally { eng.destroy(); }
 }
 
+/** Render [start, end) block by block with ONE engine instance, so effect tails and automation run
+ *  continuously across blocks; memory stays at one block (long films never need the whole mix in RAM). */
+export function* renderBlocks(w: IbWasm, p: Project, pcm: PcmProvider, start: number, end: number, block = 48000 * 10, opt: GraphOptions = {}): Generator<{ channels: [Float32Array, Float32Array]; offset: number }> {
+  const eng = w.createEngine(p.sampleRate, 512);
+  try {
+    const ids = new Map<string, number>();
+    const g = buildGraph(p, opt);
+    for (const c of g.clips) { if (ids.has(c.mediaId)) continue; const data = pcm(c.mediaId); if (data) ids.set(c.mediaId, eng.loadBuffer(data)); }
+    applyGraph(eng, g, id => ids.get(id));
+    for (let o = 0; o < end - start; o += block) {
+      const n = Math.min(block, end - start - o);
+      yield { channels: eng.render(start + o, n), offset: o };
+    }
+  } finally { eng.destroy(); }
+}
+
 export interface VerifiedFile { bytes: Uint8Array; frames: number; channels: number; sampleRate: number; verified: boolean; checks: string[] }
 
 /** Encode and verify by decoding the produced bytes again (no fake success). */

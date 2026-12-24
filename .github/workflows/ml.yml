@@ -1,0 +1,40 @@
+# Online check of the optional ML models (Whisper ASR + OPUS-MT translation) in a real browser.
+# The development sandbox cannot reach huggingface.co; GitHub runners can.
+name: ML models
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'feature/**']
+    paths: ['web/src/core/spleeter.ts', 'web/src/engine/analysis.worker.ts', 'web/src/ui/Simple.tsx', 'web/src/app/ml.ts', 'web/src/engine/ml.worker.ts', 'web/src/core/mlcore.ts', 'tests/e2e/test_ml_online.py', '.github/workflows/ml.yml']
+permissions:
+  contents: read
+jobs:
+  online:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Build web app
+        run: (cd web && npm ci --ignore-scripts) && node scripts/build.mjs
+      - name: Install Playwright Chromium
+        run: pip install playwright && python -m playwright install --with-deps chromium
+      - name: Run online ML test
+        run: |
+          node scripts/serve.mjs 8765 > /dev/null 2>&1 &
+          sleep 2
+          set +e
+          python tests/e2e/test_ml_online.py --url=http://127.0.0.1:8765/
+          code=$?
+          # Summary as an annotation (readable through the API without downloading logs)
+          python - <<'PY'
+          import json
+          r = json.load(open('ml_online_report.json'))
+          short = {k: r.get(k) for k in ('ok', 'mean_recall', 'word_recall', 'translations_cyrillic', 'download_s', 'asr_s', 'mt_s', 'simple_ok', 'simple_s', 'separation_ok', 'separation_s', 'voice_drop_db', 'music_change_db')}
+          short['cues'] = [(c['original'], c['translation']) for c in r.get('cues', [])]
+          print('::notice title=ML online report::' + json.dumps(short, ensure_ascii=False).replace('%', '%25').replace('\n', ' '))
+          PY
+          exit $code

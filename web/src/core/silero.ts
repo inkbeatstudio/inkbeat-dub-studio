@@ -21,10 +21,13 @@ export class SileroVad {
     const session = await ort.InferenceSession.create(model instanceof Uint8Array ? model : new Uint8Array(model), { executionProviders: ['wasm'] });
     return new SileroVad(ort, session);
   }
-  /** Speech probability per 32 ms frame. `shouldStop` allows cooperative cancel/pause. */
-  async probabilities(x16k: Float32Array, onProgress?: (f: number) => void, shouldStop?: () => Promise<boolean> | boolean): Promise<Float32Array> {
+  /** Speech probability per 32 ms frame. `shouldStop` allows cooperative cancel/pause.
+   *  `warmFrames` leading frames only prime the recurrent state and are dropped from the output,
+   *  so audio split into chunks (one per worker) gives the same result as one long pass. */
+  async probabilities(x16k: Float32Array, onProgress?: (f: number) => void, shouldStop?: () => Promise<boolean> | boolean, warmFrames = 0): Promise<Float32Array> {
     const frames = Math.floor(x16k.length / SILERO_FRAME);
-    const out = new Float32Array(frames);
+    const all = new Float32Array(frames);
+    const out = all;
     let state = new this.ort.Tensor('float32', new Float32Array(2 * 128), [2, 1, 128]);
     const sr = new this.ort.Tensor('int64', BigInt64Array.from([BigInt(SILERO_RATE)]), [1]);
     let ctx = new Float32Array(CONTEXT);
@@ -38,7 +41,7 @@ export class SileroVad {
       state = res.stateN as unknown as typeof state;
       if (f % 64 === 0) { onProgress?.(f / frames); if (shouldStop && (await shouldStop())) break; }
     }
-    return out;
+    return warmFrames > 0 ? out.slice(Math.min(warmFrames, frames)) : out;
   }
 }
 
