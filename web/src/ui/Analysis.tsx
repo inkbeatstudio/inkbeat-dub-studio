@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { useStore, edit, store, seek, toast } from '../app/store';
 import { autoPrepare, AutoPrepOptions, DEFAULT_AUTOPREP, autoProcessSettings, AutoProcessSettings, pauseAuto, resumeAuto, cancelAuto, skipSceneScan } from '../app/autoprep';
 import { translateProgress } from './BackgroundTask';
+import { VoiceRemoval } from './Simple';
 import { MODEL_REGISTRY, transcribeCues, translateCues, regroupVoices, cancelMl, consentedModels } from '../app/ml';
 import { projectEnd, cueText, byId } from '../core/model';
 import { lengthBudget } from '../core/autoanalysis';
 import { formatClock } from '../core/time';
 import { useSize } from './hooks';
-import { Btn, Panel, Toggle, Select, Badge } from './widgets';
+import { Btn, Panel, Toggle, Select, Badge, Spinner } from './widgets';
 import { t } from './i18n';
 
 const VOICE_COLORS = ['#6c9bd6', '#d6a36c', '#62b88a', '#c27bd6', '#d6706c', '#6cd6c9'];
@@ -64,7 +65,7 @@ export function Analysis() {
           <div style={{ width: '190px' }}><Select label="voices" value={String(opts.speakers)} options={[['auto', t('Voices: auto')], ['off', t('Voices: off')], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5'], ['6', '6']]} onChange={v => setOpts({ ...opts, speakers: v === 'auto' || v === 'off' ? v : Number(v) })} /></div>
           <Btn kind="primary" data-testid="run-autoprep" disabled={!!bgTask || !!prog} title={bgTask ? t('Auto-prepare already running') : ''} onClick={run}>✦ {t('Auto-prepare project')}</Btn>
           {prog && <><Btn small onClick={() => { if (paused) resumeAuto(); else pauseAuto(); setPaused(!paused); }}>{paused ? '▶ ' + t('Resume') : '⏸ ' + t('Pause')}</Btn>{/Scanning video/.test(prog) && <Btn small onClick={skipSceneScan}>⏭ {t('Skip scene scan')}</Btn>}<Btn small kind="danger" onClick={cancelAuto}>{t('Cancel')}</Btn></>}
-          <span class="small mono">{translateProgress(prog)}</span>
+          {prog && <Spinner size={14} />}<span class="small mono">{translateProgress(prog)}</span>
         </div>
         <div class="row" style={{ marginTop: '6px' }}>
           <Toggle label={t('Auto-prepare after video import')} value={p.settings.autoAnalyze !== false} onChange={v => edit('Auto-analyze setting', d => { d.settings.autoAnalyze = v; })} />
@@ -127,14 +128,15 @@ function MlActions() {
   const has = (id: string) => consent.includes(id);
   return (
     <Panel title={t('ML assistance (optional models)')} extra={<Badge kind="partial" />}>
-      <div class="small muted">{t('Uses models you downloaded in Models; runs in a background worker. Results only fill empty fields and are tagged for review. Not verified with real models in the development environment.')}</div>
+      <div class="small muted">{t('Uses models you downloaded in Models; runs in a background worker. Results only fill empty fields and are tagged for review. Checked with real models (whisper-tiny, opus-mt-en-uk) in automated tests; recognition mistakes happen (e.g. “can” → “can’t” flips the meaning of the translation), so always review.')}</div>
       <div class="row" style={{ marginTop: '8px' }}>
         <div style={{ width: '160px' }}><Select label="asr" value={asr} options={asrModels.map(m => [m.id, m.id + (has(m.id) ? ' ✓' : '')] as [string, string])} onChange={setAsr} /></div>
         <div style={{ width: '130px' }}><Select label="lang" value={lang} options={[['', t('auto language')], ['en', 'English'], ['ja', '日本語'], ['uk', 'Українська'], ['ko', '한국어'], ['zh', '中文'], ['es', 'Español'], ['de', 'Deutsch'], ['fr', 'Français'], ['pl', 'Polski']]} onChange={setLang} /></div>
         <Btn data-testid="ml-asr" disabled={!!busy} title={has(asr) ? '' : t('Download the model in Models first')} onClick={() => run('Transcribe cues', () => transcribeCues(MODEL_REGISTRY.find(m => m.id === asr)!, lang, (s, f) => setBusy(`${s} ${Math.round(f * 100)}%`)))}>🗣 {t('Transcribe cues')}{has(asr) ? '' : ' 🔒'}</Btn>
         <Btn disabled={!!busy} onClick={() => run('Translate cues', () => translateCues(mt, (s, f) => setBusy(`${s} ${Math.round(f * 100)}%`)))}>🌐 {t('Translate cues')}{has(mt.id) ? '' : ' 🔒'}</Btn>
         <Btn disabled={!!busy} onClick={() => run('Regroup voices', () => regroupVoices(sp, 0, (s, f) => setBusy(`${s} ${Math.round(f * 100)}%`)))}>👥 {t('Regroup voices (embeddings)')}{has(sp.id) ? '' : ' 🔒'}</Btn>
-        {busy && <><span class="small mono">{busy}</span><Btn small kind="danger" onClick={cancelMl}>{t('Cancel')}</Btn></>}
+        <VoiceRemoval compact />
+        {busy && <><Spinner size={14} /><span class="small mono">{busy}</span><Btn small kind="danger" onClick={cancelMl}>{t('Cancel')}</Btn></>}
       </div>
     </Panel>
   );

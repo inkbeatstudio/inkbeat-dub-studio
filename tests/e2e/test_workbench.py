@@ -66,7 +66,7 @@ async def main():
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         t0 = time.time()
 
-        await page.goto(URL + "?lang=en")
+        await page.goto(URL + "?lang=en&ui=expert")
         await page.wait_for_selector("[data-testid=create-project]", timeout=15000)
         record("app boots (wasm engine + IndexedDB)", True, f"{time.time() - t0:.1f}s")
 
@@ -112,6 +112,10 @@ async def main():
         takes = await page.locator("[data-testid=takes] .take").count()
         sim = await page.locator("[data-testid=takes] .demo-label").count()
         record("record take from microphone (simulated fake device)", takes == 1 and sim == 1, f"takes={takes}, simulated label={sim}, countdown seen={seen_countdown}")
+        await page.wait_for_selector("[data-testid=take-score]", timeout=15000)
+        score = int(await page.inner_text("[data-testid=take-score]"))
+        qc_toast = " | ".join(t for t in await page.locator(".toast").all_inner_texts() if t.startswith("Take"))
+        record("automatic take quality check: score shown on the take and explained in a message", 0 <= score <= 100 and "/100" in qc_toast, f"score={score}; {qc_toast[:120]}")
         await page.screenshot(path=str(PREV / "01_dubbing_after_take.png"))
 
         # 4. import a WAV take for cue 2
@@ -209,6 +213,25 @@ async def main():
         record("export MP4 (video+audio, burned subtitles): ffprobe streams, duration, decodes cleanly, app-verified",
                kinds == ["audio", "video"] and abs(dur - 16) < 0.1 and app_ok == 1 and dec.returncode == 0 and not dec.stderr.strip(),
                f"streams={[(st.get('codec_type'), st.get('codec_name')) for st in pj.get('streams', [])]}, duration={dur:.3f}, ffmpeg-decode-errors={len(dec.stderr.strip())}")
+        # 10c. fast export (no burned subtitles): picture stream copied bit-for-bit, only sound encoded
+        await page.select_option("select[aria-label=burn]", "none")
+        async with page.expect_download(timeout=180000) as dl:
+            await page.click("[data-testid=export-video]")
+        d = await dl.value
+        fast_path = OUT / "export_fast.mp4"
+        await d.save_as(str(fast_path))
+        await page.wait_for_selector("[data-testid=video-report]", timeout=10000)
+        rep_txt = await page.inner_text("[data-testid=video-report]")
+        def vmd5(path):
+            r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0", "-c", "copy", "-f", "md5", "-"], capture_output=True, text=True)
+            return r.stdout.strip()
+        same_video = vmd5(fast_path) == vmd5(DIST_FIX / "demo_episode.mp4")
+        pj2 = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,codec_name:format=duration", "-of", "json", str(fast_path)], capture_output=True, text=True).stdout or "{}")
+        dur2 = float(pj2.get("format", {}).get("duration", 0))
+        dec2 = subprocess.run(["ffmpeg", "-v", "error", "-i", str(fast_path), "-f", "null", "-"], capture_output=True, text=True)
+        record("fast MP4 export: video bitstream identical to the source (md5), audio replaced, decodes cleanly, app-verified",
+               same_video and abs(dur2 - 16) < 0.15 and dec2.returncode == 0 and not dec2.stderr.strip() and "stream copy" in rep_txt and "VERIFIED" in rep_txt,
+               f"md5-identical={same_video}, duration={dur2:.3f}, report={rep_txt.splitlines()[0][:110]}")
         await page.screenshot(path=str(PREV / "04b_video_export.png"))
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "1.5", "-i", str(mp4_path), "-frames:v", "1", str(PREV / "04c_exported_frame_burned_subs.png")])
 
@@ -291,7 +314,7 @@ async def main():
         record("ASR without a downloaded model reports it honestly (no fake transcript)", "not downloaded" in gate, gate[:120])
 
         # 15b. automatic analysis runs in the background: UI not blocked, Cancel works
-        await page.goto(URL + "?lang=en")
+        await page.goto(URL + "?lang=en&ui=expert")
         await page.wait_for_selector("[data-testid=tab-projects]", timeout=15000)
         await page.click("[data-testid=tab-projects]")
         await page.wait_for_selector("[data-testid=create-project]", timeout=15000)
@@ -309,6 +332,29 @@ async def main():
         await page.wait_for_selector(".toast:has-text('Automatic analysis cancelled')", timeout=5000)
         record("background analysis: no blocking overlay, tabs usable, Cancel stops it", overlay == 0)
 
+        # 15c. keyboard shortcuts overlay + diagnostic report (no media/text inside) + cue thumbnails
+        await page.goto(URL + "?lang=en&ws=projects&debug=1")
+        await page.wait_for_function("window.__inkbeat && window.__inkbeat.store.state.projects.length > 0", timeout=15000)
+        await page.evaluate("(async () => { const k = window.__inkbeat; const pr = k.store.state.projects.find(x => x.name === 'E2E Episode'); await k.openProject(pr.id); })()")
+        await page.click("[data-testid=tab-studio]")
+        await page.wait_for_selector(".cueitem", timeout=15000)
+        thumbs = 0
+        for _ in range(40):
+            thumbs = await page.locator("img.cue-thumb").count()
+            if thumbs: break
+            await page.wait_for_timeout(250)
+        await page.keyboard.press("?")
+        await page.wait_for_selector("[data-testid=shortcuts]", timeout=3000)
+        async with page.expect_download() as dl:
+            await page.click("text=Save a diagnostic report")
+        rep_path = OUT / "diag.json"; await (await dl.value).save_as(str(rep_path))
+        diag = json.loads(rep_path.read_text())
+        await page.keyboard.press("Escape")
+        closed = await page.locator("[data-testid=shortcuts]").count() == 0
+        clean = "demo_episode" not in rep_path.read_text() and "We can still" not in rep_path.read_text()
+        record("shortcuts overlay (?), diagnostic report without media names/texts, keyframe thumbnails in the cue list",
+               closed and diag["app"]["version"] and "device" in diag and clean and thumbs > 0, f"thumbs={thumbs}, report keys={list(diag)[:6]}")
+
         # 16. update notification: shown only for a newer release, never installs by itself
         await page.wait_for_timeout(500)
         record("no update banner when the latest release is not newer", await page.locator("[data-testid=update-banner]").count() == 0)
@@ -320,6 +366,41 @@ async def main():
         await page.get_by_role("button", name="Пізніше").click()
         gone = await page.locator("[data-testid=update-banner]").count() == 0
         record("update banner: newer GitHub release -> notification with an explicit button; 'Later' hides it", "9.9.9" in btxt and "Як оновити" in btxt and gone, btxt.replace("\n", " ")[:120])
+
+        # 17. simple mode for first-time users (fresh profile): tour -> drop video -> auto project & analysis -> record -> export
+        ctx2 = await browser.new_context(viewport={"width": 1366, "height": 860})
+        await ctx2.grant_permissions(["microphone"], origin=URL.rstrip("/"))
+        await ctx2.route("https://api.github.com/**", gh_route)
+        sp = await ctx2.new_page()
+        sp.on("pageerror", lambda e: errors.append(f"simple: {e}"))
+        await sp.goto(URL + "?lang=uk")
+        await sp.wait_for_selector("[data-testid=tour]", timeout=15000)
+        tour_ok = await sp.locator("[data-testid=tour] h2").inner_text()
+        await sp.screenshot(path=str(PREV / "12_simple_tour.png"))
+        await sp.click("[data-testid=tour-next]"); await sp.click("[data-testid=tour-next]"); await sp.click("[data-testid=tour-start]")
+        no_tabs = await sp.locator("[data-testid=tab-projects]").count() == 0
+        await sp.screenshot(path=str(PREV / "13_simple_home.png"))
+        async with sp.expect_file_chooser() as fc:
+            await sp.click("[data-testid=choose-video]")
+        await (await fc.value).set_files(str(DIST_FIX / "demo_episode.mp4"))
+        await sp.wait_for_selector("[data-testid=steplist]", timeout=20000)
+        saw_progress = await sp.locator(".steplist-item.run, .steplist-item.done").count() > 0
+        await sp.wait_for_selector("[data-testid=result-card]", timeout=120000)
+        await sp.wait_for_timeout(600)
+        await sp.screenshot(path=str(PREV / "14_simple_ready.png"))
+        stats = await sp.inner_text("[data-testid=result-card] .result-stats")
+        await sp.click("[data-testid=go-record]")
+        await sp.wait_for_selector("[data-testid=rec-hint]", timeout=5000)
+        await sp.click("[data-testid=step-export]")
+        await sp.wait_for_selector("[data-testid=simple-export-video]", timeout=5000)
+        await sp.screenshot(path=str(PREV / "15_simple_export.png"))
+        await sp.click("[data-testid=ui-mode]")
+        tabs_back = await sp.locator("[data-testid=tab-projects]").count() == 1
+        await sp.reload(); await sp.wait_for_selector("[data-testid=tab-projects]", timeout=15000)
+        remembered = await sp.locator("[data-testid=tour]").count() == 0
+        record("simple mode: tour, auto-created project from a dropped video, step checklist, result, record hint, one-button export, expert switch remembered",
+               "відео" in tour_ok.lower() and no_tabs and saw_progress and stats.split()[0] == "4" and tabs_back and remembered, f"{tour_ok} | {stats.replace(chr(10), ' ')}")
+        await ctx2.close()
 
         real_errors = [e for e in errors if "favicon" not in e]
         record("no uncaught page errors / console errors", not real_errors, "; ".join(real_errors[:5]))

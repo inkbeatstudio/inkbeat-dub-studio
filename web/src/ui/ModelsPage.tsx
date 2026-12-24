@@ -4,7 +4,7 @@ import { detectDevice, DeviceProfile, TIER_PLAN, ProcessingPolicy, Tier } from '
 import { policy, setPolicy } from '../app/autoprep';
 import { MODEL_REGISTRY, consentedModels, downloadModel, deleteModel, ModelEntry } from '../app/ml';
 import { CAPABILITIES } from '../app/capabilities';
-import { Btn, Panel, Select, Toggle, Badge } from './widgets';
+import { Btn, Panel, Select, Toggle, Badge, Spinner, ProgressBar } from './widgets';
 import { t } from './i18n';
 
 export function ModelsPage() {
@@ -12,15 +12,16 @@ export function ModelsPage() {
   const [pol, setPol] = useState<ProcessingPolicy>(policy);
   const [consent, setConsent] = useState<string[]>([]);
   const [prog, setProg] = useState<Record<string, string>>({});
+  const [pf, setPf] = useState<Record<string, number>>({});
   const [ask, setAsk] = useState<ModelEntry | null>(null);
   useEffect(() => { detectDevice().then(setDev); consentedModels().then(setConsent); }, []);
   const tier: Tier = pol.tierOverride ?? dev?.tier ?? 'standard';
   const savePol = (p: ProcessingPolicy) => { setPol(p); setPolicy(p); setKv('policy', p); };
   const download = async (m: ModelEntry) => {
     setAsk(null);
-    try { await downloadModel(m, (s, f) => setProg(x => ({ ...x, [m.id]: `${t(s.split(' ')[0])} ${Math.round(f * 100)}%` }))); toast(`${m.id}: ${t('ready (cached in this browser)')}`, 'ok'); }
+    try { await downloadModel(m, (s, f) => { setProg(x => ({ ...x, [m.id]: `${t(s.split(' ')[0])} ${Math.round(f * 100)}%` })); setPf(x => ({ ...x, [m.id]: f })); }); toast(`${m.id}: ${t('ready (cached in this browser)')}`, 'ok'); }
     catch (e) { toast(`${m.id}: ${(e as Error).message}`, 'error', 10000); }
-    finally { setProg(x => ({ ...x, [m.id]: '' })); setConsent(await consentedModels()); }
+    finally { setProg(x => ({ ...x, [m.id]: '' })); setPf(x => { const y = { ...x }; delete y[m.id]; return y; }); setConsent(await consentedModels()); }
   };
   return (
     <div class="col">
@@ -50,7 +51,7 @@ export function ModelsPage() {
             return <tr>
               <td>{m.id}<div class="small muted">{m.hf} · {m.note}</div></td><td>{m.task}</td><td>≈{m.approxMb} MB</td>
               <td class="small">{m.tiers.join(' · ')}{m.tiers.includes(tier) ? ' ✓' : ''}</td><td class="small">{m.license}</td>
-              <td class="small">{prog[m.id] || (ok ? t('downloaded') : t('not downloaded'))}</td>
+              <td class="small">{prog[m.id] ? <div style={{ minWidth: '140px' }}><div class="row" style={{ gap: '6px' }}><Spinner size={12} />{prog[m.id]}</div><ProgressBar f={pf[m.id]} thin /></div> : ok ? <span class="check">✓</span> : null}{!prog[m.id] && ' ' + (ok ? t('downloaded') : t('not downloaded'))}</td>
               <td>{ok ? <Btn small kind="danger" onClick={async () => { await deleteModel(m); setConsent(await consentedModels()); }}>{t('Delete')}</Btn> : <Btn small onClick={() => setAsk(m)}>{t('Download')}</Btn>}</td>
             </tr>;
           })}

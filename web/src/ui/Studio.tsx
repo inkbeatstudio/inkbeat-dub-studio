@@ -8,6 +8,9 @@ import { Btn, Panel, Meter, Stars, TextIn, Select, Badge, Empty } from './widget
 import { pickFiles } from '../app/media';
 import { t } from './i18n';
 import { Timeline } from './Timeline';
+import { lengthCheck } from '../core/takeqc';
+import { issueText, scoreClass } from './takeIssues';
+import { thumbFor, ensureThumbs, onThumbs } from '../app/thumbs';
 
 export function currentCue(p: Project, pos: number): Cue | undefined {
   return p.cues.find(c => pos >= c.start && pos < c.end);
@@ -34,7 +37,7 @@ export function VideoPanel({ showCountdown = true }: { showCountdown?: boolean }
       {url ? <video ref={ref} src={url} playsInline preload="auto" aria-label={t('Video reference')} /> :
         <div class="novideo">{t('No video. Import a video file (MP4/WebM) by drag & drop or Import.')}<br /><small>{t('Recording works without video too.')}</small></div>}
       {text && <div class="subov" data-testid="subtitle-overlay">{text}</div>}
-      {count !== null && <div class="countdown" data-testid="countdown">{count}</div>}
+      {count !== null && <div class="countdown" data-testid="countdown" key={count}>{count}</div>}
       {rec.active && <div class="recdot">● REC</div>}
     </div>
   );
@@ -87,7 +90,9 @@ function TakeList({ cue }: { cue: Cue }) {
         return (
           <div class={`take ${cue.selectedTakeId === tk.id ? 'sel' : ''}`}>
             <Btn small pressed={cue.selectedTakeId === tk.id} title={t('Use this take (comp)')} onClick={() => edit('Select take', d => E.selectTake(d, cue.id, tk.id))}>T{tk.number}</Btn>
+            {tk.qc && <span class={`qc-score ${scoreClass(tk.qc.score)}`} title={tk.qc.issues.map(issueText).join(' · ') || t('fits the line, clean sound')} data-testid="take-score">{tk.qc.score}</span>}
             <div class="small">
+              {tk.qc && tk.qc.issues.length > 0 && <div class="qc-issues">{tk.qc.issues.slice(0, 2).map(i => <span class={`qc-issue sev${i.severity}`}>{issueText(i)}</span>)}</div>}
               <Stars value={tk.rating} onChange={v => edit('Rate take', d => E.setTakeProps(d, tk.id, { rating: v }))} />
               <span class="muted"> {media ? formatClock(media.frames, p.sampleRate) : '—'} · {tk.input === 'simulated' ? <span class="demo-label">SIMULATED INPUT</span> : t(tk.input)} {tk.status !== 'new' ? '· ' + t(tk.status) : ''}</span>
             </div>
@@ -102,6 +107,13 @@ function TakeList({ cue }: { cue: Cue }) {
       })}
     </div>
   );
+}
+
+/** Shown before recording: warns when the line is likely too long to say within the cue. */
+function LengthHint({ text, sec }: { text: string; sec: number }) {
+  const w = text ? lengthCheck(text, sec) : null;
+  if (!w) return null;
+  return <div class="len-hint" data-testid="length-hint" role="note">⏱ {t('This line probably does not fit')}: ~{w.needSec.toFixed(1)} {t('s')} {t('of speech for')} {sec.toFixed(1)} {t('s')} — {t('shorten it by about')} {w.shortenPct}% {t('(write the shorter version in “Adapted line”)')}</div>;
 }
 
 export function CueCard() {
@@ -128,6 +140,7 @@ export function CueCard() {
       </div>
       <div class="line" data-testid="cue-line" style={{ color: ch?.color }}>{cueText(cue) || <span class="muted">{t('(no text)')}</span>}</div>
       {cue.original && cueText(cue) !== cue.original && <div class="orig">{t('Original')}: {cue.original}</div>}
+      <LengthHint text={cueText(cue)} sec={(cue.end - cue.start) / p.sampleRate} />
       <div class="grid2" style={{ marginTop: '8px' }}>
         <TextIn value={cue.adapted} placeholder={t('Adapted line (lip-sync)')} onCommit={v => edit('Edit adapted', d => E.updateCue(d, cue.id, { adapted: v }))} />
         <TextIn value={cue.notes} placeholder={t('Director notes')} onCommit={v => edit('Edit notes', d => E.updateCue(d, cue.id, { notes: v }))} />
@@ -165,6 +178,10 @@ export function addCueAtPlayhead() {
 
 export function CueList() {
   const p = useStore(s => s.project)!;
+  const [, bump] = useState(0);
+  const bg = useStore(s => s.bgTask);
+  useEffect(() => onThumbs(() => bump(x => x + 1)), []);
+  useEffect(() => { if (!bg) ensureThumbs(); }, [p.cues.length, p.video?.mediaId, bg]);
   const sel = useStore(s => s.sel);
   const [filter, setFilter] = useState('');
   const playing = useTransport(s => (s.playing ? currentCue(store.state.project!, s.pos)?.id : undefined));
@@ -179,6 +196,7 @@ export function CueList() {
           return (
             <div class={`cueitem ${sel.cueId === c.id ? 'sel' : ''}`} style={playing === c.id ? { background: 'var(--elevated)' } : undefined} onClick={() => { store.set({ sel: { ...sel, cueId: c.id } }); seek(Math.max(0, c.start - msToSamples(p.settings.preRollMs, p.sampleRate))); }}>
               <span class="n">{String(c.number).padStart(3, '0')}</span>
+              {p.video && (() => { const u = thumbFor(p.video!.mediaId, Math.max(0, (c.start - p.video!.offset) / p.sampleRate)); return u ? <img class="cue-thumb" src={u} alt="" loading="lazy" /> : <span class="cue-thumb skeleton" aria-hidden="true" />; })()}
               <div style={{ minWidth: 0 }}>
                 <div class="small" style={{ color: ch?.color ?? 'var(--text2)' }}>{ch?.name ?? '—'} <span class="muted mono">{formatClock(c.start, p.sampleRate)}</span></div>
                 <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{cueText(c) || <span class="muted">…</span>}</div>
@@ -194,8 +212,7 @@ export function CueList() {
 }
 
 export function Studio() {
-  const layout = useStore(s => (s.embed ? 'embed' : 'app'));
-  void layout;
+  const simple = useStore(s => s.ui === 'simple');
   return (
     <div class="studio">
       <div class="col">
@@ -205,7 +222,7 @@ export function Studio() {
       </div>
       <div class="col">
         <CueList />
-        <SyncPanel />
+        {!simple && <SyncPanel />}
       </div>
       <div class="bottom"><Timeline compact /></div>
     </div>

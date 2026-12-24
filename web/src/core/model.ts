@@ -50,6 +50,8 @@ export type TakeStatus = 'new' | 'good' | 'approved' | 'rejected';
 export interface Take {
   id: ID; cueId: ID; mediaId: ID; clipId?: ID; number: number; createdAt: string;
   rating: number; status: TakeStatus; latencyMs: number; note: string; input: 'microphone' | 'simulated' | 'import' | 'recovered';
+  /** Automatic quality check (core/takeqc): 0..100 and plain-language issue codes. */
+  qc?: { score: number; issues: { code: string; severity: number; value?: number }[] };
 }
 
 export interface Character {

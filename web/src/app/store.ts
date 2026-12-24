@@ -14,7 +14,7 @@ import { firstOnset } from '../core/vad';
 import { FpsId } from '../core/time';
 import { t as tr } from '../ui/i18n';
 
-export type Workspace = 'projects' | 'analysis' | 'studio' | 'script' | 'timeline' | 'mixer' | 'subtitles' | 'characters' | 'actions' | 'media' | 'qc' | 'export' | 'models' | 'settings' | 'lab' | 'help';
+export type Workspace = 'home' | 'projects' | 'analysis' | 'studio' | 'script' | 'timeline' | 'mixer' | 'subtitles' | 'characters' | 'actions' | 'media' | 'qc' | 'export' | 'models' | 'settings' | 'lab' | 'help';
 export type Lang = 'uk' | 'en';
 export type Theme = 'dark' | 'light' | 'contrast';
 
@@ -34,6 +34,18 @@ export interface AppState {
   busy?: string; progress?: number;
   /** Non-blocking background task (automatic analysis): shown in a corner panel, UI stays usable. */
   bgTask?: string;
+  /** A file import is running (buttons that would start another one are disabled). */
+  importing?: boolean;
+  /** Simple mode (few steps, everything automatic) or the full studio with every tool. */
+  ui: 'simple' | 'expert';
+  /** Keyboard shortcuts overlay visible. */
+  shortcuts?: boolean;
+  /** First-run welcome tour visible. */
+  tour: boolean;
+  /** Structured progress of the automatic analysis, for the step checklist. */
+  steps: AnalysisStep[];
+  /** Summary of the last finished automatic analysis (shown on the Home step). */
+  lastAuto?: { cues: number; voices: number; scenes: number; regions: number; sec: number; projectId: string };
   storage?: { usage: number; quota: number; persisted: boolean } | null;
   unfinished: number;
   videoUrl?: string;
@@ -41,6 +53,9 @@ export interface AppState {
   peaksV: number;
   autoEdit: boolean;
 }
+
+export type StepId = 'import' | 'decode' | 'speech' | 'voices' | 'scenes' | 'cues';
+export interface AnalysisStep { id: StepId; state: 'wait' | 'run' | 'done' | 'skip' | 'error'; f?: number; note?: string }
 
 type L = () => void;
 class AppStore {
@@ -60,7 +75,24 @@ export const store = new AppStore({
   textScale: Number(params.get('scale')) || savedPrefs.textScale || 1,
   sel: {}, toasts: [], saveState: 'saved', zoom: 80, scroll: 0,
   mic: { open: false, label: '', simulated: false }, rec: { active: false }, unfinished: 0, embed: params.has('embed'), peaksV: 0, autoEdit: false,
+  ui: (params.get('ui') as 'simple' | 'expert') || (params.has('ws') || params.has('embed') ? 'expert' : savedPrefs.ui || 'simple'),
+  tour: !savedPrefs.toured && params.get('tour') !== '0' && !params.has('ws') && !params.has('embed') && !params.has('ui'),
+  steps: [],
 });
+if (store.state.ui === 'simple' && !params.has('ws')) store.state.workspace = 'home';
+
+export function setStep(id: StepId, state: AnalysisStep['state'], f?: number, note?: string) {
+  const steps = store.state.steps.map(x => x.id === id ? { ...x, state, f, note: note ?? x.note } : x);
+  store.set({ steps });
+}
+export function setUi(ui: 'simple' | 'expert') {
+  const ws = store.state.workspace;
+  const simpleWs: Workspace[] = ['home', 'studio', 'export'];
+  store.set({ ui, workspace: ui === 'simple' ? (simpleWs.includes(ws) ? ws : 'home') : (ws === 'home' ? (store.state.project ? 'studio' : 'projects') : ws) });
+  savePrefs();
+}
+export function finishTour() { store.set({ tour: false }); toured = true; savePrefs(); }
+let toured = !!savedPrefs.toured;
 
 export function useStore<T>(sel: (s: AppState) => T): T {
   const [, force] = useState(0);
@@ -78,8 +110,8 @@ let history: History | null = null;
 const videoUrls = new Map<string, string>();
 
 export function savePrefs() {
-  const { lang, theme, textScale } = store.state;
-  try { localStorage.setItem('inkbeat.prefs', JSON.stringify({ lang, theme, textScale })); } catch { /* private mode */ }
+  const { lang, theme, textScale, ui } = store.state;
+  try { localStorage.setItem('inkbeat.prefs', JSON.stringify({ lang, theme, textScale, ui, toured })); } catch { /* private mode */ }
 }
 
 let toastId = 0;
@@ -114,11 +146,13 @@ function setProject(p: Project, keepHistory = false) {
   db?.kvSet('lastProject', p.id).catch(() => {});
 }
 
-export async function newProject(name: string, fps: FpsId = '25') {
+export async function newProject(name: string, fps: FpsId = '25', template = 'film') {
   const p = createProject(name || 'Untitled', fps);
+  const { applyTemplate } = await import('../core/templates');
+  p.settings = applyTemplate(p.settings, template);
   setProject(p);
   await saveNow();
-  store.set({ workspace: 'studio', sel: {} });
+  store.set({ workspace: store.state.ui === 'simple' ? 'home' : 'studio', sel: {}, lastAuto: undefined, steps: [] });
   await refreshProjects();
 }
 
@@ -227,20 +261,41 @@ export async function saveNow() {
 }
 
 // ---- media import ----------------------------------------------------------
-async function storeMedia(asset: MediaAsset, blob: Blob) {
-  if (!db) throw new Error('Storage unavailable');
-  await db.putMedia(asset.id, blob);
+/** Files used in this session (also when they could not be copied into app storage). */
+const sessionBlobs = new Map<string, Blob>();
+export async function getMediaBlob(id: string): Promise<Blob | undefined> {
+  return sessionBlobs.get(id) ?? (db ? (await db.getMedia(id).catch(() => undefined)) ?? undefined : undefined);
+}
+/** Copy the file into app storage so the project reopens on its own. When the disk/quota is full the
+ *  import still works for this session; the user relinks the file next time instead of losing it. */
+async function storeMedia(asset: MediaAsset, blob: Blob): Promise<boolean> {
+  sessionBlobs.set(asset.id, blob);
+  if (!db) return false;
+  try { await db.putMedia(asset.id, blob); return true; }
+  catch (e) {
+    console.warn('media not stored', asset.name, e);
+    toast(`${asset.name}: ${tr('not enough space to keep a copy in the app — it works now; next time open the file again (Media → Relink).')}`, 'warn', 12000);
+    return false;
+  }
 }
 
+/** Import files; with no project open, a project named after the (first) video is created first,
+ *  so a new user only has to drop a video. Video/subtitle files are ordered so subtitles attach to it. */
 export async function importFiles(files: File[]) {
-  const p = store.state.project;
-  if (!p) { toast('Create or open a project first', 'warn'); return; }
+  if (!files.length) return;
+  if (!store.state.project) {
+    const main = files.find(isVideoFile) ?? files.find(f => !isSubtitleFile(f)) ?? files[0];
+    await newProject(main.name.replace(/\.[^.]+$/, '').slice(0, 80) || tr('Untitled'));
+  }
+  const p = store.state.project!;
+  files = [...files].sort((a, b) => Number(isSubtitleFile(a)) - Number(isSubtitleFile(b)));
   let importedVideo = false;
   for (const f of files) {
     try {
       if (isSubtitleFile(f)) { await importSubtitleText(await f.text(), f.name); continue; }
-      store.set({ busy: `Importing ${f.name}…` });
-      const im = await importMediaFile(f, p.sampleRate);
+      // Non-blocking: progress is shown in the step list / corner panel, the UI stays usable.
+      store.set({ bgTask: `Importing ${f.name}…`, steps: [{ id: 'import', state: 'run', note: f.name }], importing: true });
+      const im = await importMediaFile(f, p.sampleRate, 'import', stage => store.set({ bgTask: `${stage}: ${f.name}`, steps: [{ id: 'import', state: 'run', note: tr(stage) }] }));
       await storeMedia(im.asset, im.blob);
       if (im.pcm) { runtime.setPcm(im.asset.id, im.pcm); computePeaks(im.asset.id, im.pcm); }
       if (im.asset.kind === 'video') {
@@ -265,10 +320,13 @@ export async function importFiles(files: File[]) {
           E.addClip(d, { trackId: t.id, mediaId: im.asset.id, name: f.name, start: Math.round(runtime.position), srcOffset: 0, length: im.asset.frames, gainDb: 0, fadeIn: 0, fadeOut: 0, muted: false });
         });
       }
-      if (im.warning) toast(im.warning, 'warn', 9000); else toast(`Imported ${f.name}`, 'ok');
+      if (im.warning) toast(im.warning, 'warn', 9000); else if (store.state.ui !== 'simple') toast(`Imported ${f.name}`, 'ok');
+      setStep('import', 'done');
     } catch (e) {
-      toast(`${f.name}: ${(e as Error).message}`, 'error', 8000);
-    } finally { store.set({ busy: undefined }); }
+      console.error('import failed', f.name, e);
+      toast(`${f.name}: ${(e as Error).message || (e as Error).name || String(e)}`, 'error', 8000);
+      setStep('import', 'error', undefined, (e as Error).message);
+    } finally { store.set({ busy: undefined, bgTask: undefined, importing: false }); }
   }
   if (importedVideo && store.state.project?.settings.autoAnalyze !== false) await runAutoPrepare();
 }
@@ -283,9 +341,11 @@ export async function runAutoPrepare() {
   try {
     store.set({ bgTask: 'Auto-preparing project…' });
     const r = await autoPrepare(undefined, s => store.set({ bgTask: s || 'Auto-preparing project…' }));
-    toast(`${tr('Auto-prepare')}: ${r.speechRegions.length} ${tr('speech regions')}, ${r.cuesCreated ? r.cuesCreated + ' ' + tr('cues created') : r.cuesAligned + ' ' + tr('cues aligned')}, ${r.speakers.k} ${tr('voices')}, ${r.sceneCuts.length} ${tr('scene cuts')}`, 'ok', 9000);
+    store.set({ lastAuto: { cues: store.state.project?.cues.length ?? 0, voices: r.speakers.k, scenes: r.sceneCuts.length, regions: r.speechRegions.length, sec: r.ms / 1000, projectId: store.state.project?.id ?? '' } });
+    if (store.state.ui !== 'simple' || store.state.workspace !== 'home') toast(`${tr('Auto-prepare')}: ${r.speechRegions.length} ${tr('speech regions')}, ${r.cuesCreated ? r.cuesCreated + ' ' + tr('cues created') : r.cuesAligned + ' ' + tr('cues aligned')}, ${r.speakers.k} ${tr('voices')}, ${r.sceneCuts.length} ${tr('scene cuts')}`, 'ok', 9000);
     return r;
   } catch (e) {
+    store.set({ steps: store.state.steps.map(x => x.state === 'run' || x.state === 'wait' ? { ...x, state: 'skip' } : x) });
     if ((e as Error).name === 'AbortError') toast(tr('Automatic analysis cancelled. Run it again from Analysis any time.'), 'info', 7000);
     else toast('Auto-prepare failed: ' + (e as Error).message, 'error');
   }
@@ -325,8 +385,28 @@ export async function commitTake(cueId: ID, channels: Float32Array[], recordStar
   const ok = edit(`Take for cue ${cue?.number}`, d => { takeId = E.addTake(d, cueId, asset, recordStart, latencyMs, input).id; });
   await saveNow();
   if (ok && takeId && input !== 'recovered') {
-    try { const { autoProcessTake } = await import('./autoprep'); const log = await autoProcessTake(takeId); if (log.length) toast(`${tr('Auto-processed')}: ${log.join(', ')}`, 'info', 7000); }
+    store.set({ bgTask: 'Processing take' });
+    try { const { autoProcessTake } = await import('./autoprep'); const log = await autoProcessTake(takeId); if (log.length && store.state.ui !== 'simple') toast(`${tr('Auto-processed')}: ${log.join(', ')}`, 'info', 7000); }
     catch (e) { toast('Auto-process failed (take kept unprocessed): ' + (e as Error).message, 'warn'); }
+    try {
+      const { assessAndPick } = await import('./autoprep');
+      const { issueText } = await import('../ui/takeIssues');
+      const q = await assessAndPick(takeId);
+      if (q) {
+        const worst = [...q.issues].sort((a, b) => b.severity - a.severity)[0];
+        const tk = byId(store.state.project?.takes ?? [], takeId);
+        toast(`${tr('Take')} ${tk?.number ?? ''}: ${q.score}/100 · ${worst ? issueText(worst) : tr('fits the line, clean sound')}${q.best && (store.state.project?.takes.filter(x => x.cueId === cueId).length ?? 0) > 1 ? ' · ★ ' + tr('best take so far') : ''}`, q.score >= 80 ? 'ok' : q.score >= 55 ? 'info' : 'warn', 8000);
+      }
+    } catch (e) { console.warn('take QC failed', e); }
+    finally { store.set({ bgTask: undefined }); }
+    // Simple mode: move on to the next line that has no take yet (recording is never started by itself).
+    const q = store.state.project;
+    if (store.state.ui === 'simple' && q && cue) {
+      const done = new Set(q.takes.map(x => x.cueId));
+      const next = [...q.cues].sort((a, b) => a.start - b.start).find(c => c.start > cue.start && !done.has(c.id));
+      if (next) { store.set({ sel: { ...store.state.sel, cueId: next.id } }); seek(Math.max(0, next.start - Math.round(q.settings.preRollMs * q.sampleRate / 1000))); }
+      else if (q.cues.every(c => done.has(c.id))) toast(tr('All lines are recorded! Step 3 saves the finished video.'), 'ok', 9000);
+    }
   }
   return ok;
 }

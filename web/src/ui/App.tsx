@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'preact/hooks';
-import { store, useStore, undo, redo, historyInfo, togglePlay, runtime, saveNow, importFiles, stopTake, startTake, seek, Workspace } from '../app/store';
+import { store, useStore, undo, redo, historyInfo, togglePlay, runtime, saveNow, importFiles, stopTake, startTake, seek, Workspace, setUi } from '../app/store';
 import { samplesToTimecode, FPS, formatClock } from '../core/time';
 import { byId } from '../core/model';
 import * as E from '../core/edit';
 import { useTransport } from './hooks';
-import { Btn } from './widgets';
+import { Btn, Spinner } from './widgets';
 import { Studio, addCueAtPlayhead } from './Studio';
 import { Timeline, splitSelected, deleteSelected, rippleDeleteSelected } from './Timeline';
 import { Mixer } from './Mixer';
@@ -16,7 +16,9 @@ import { Actions } from './Actions';
 import { MediaLib } from './MediaLib';
 import { Analysis } from './Analysis';
 import { UpdateBanner } from './UpdateBanner';
-import { BackgroundTask } from './BackgroundTask';
+import { BackgroundTask, translateProgress } from './BackgroundTask';
+import { Stepper, Tour, SimpleHome, SimpleExport, RecordHint } from './Simple';
+import { Shortcuts } from './Shortcuts';
 import { initUpdates } from '../app/updates';
 import { t } from './i18n';
 import { pickFiles } from '../app/media';
@@ -90,6 +92,7 @@ export function App() {
     document.documentElement.lang = s.lang;
   }, [s.theme, s.textScale, s.lang]);
   useEffect(() => { if (!store.state.embed) initUpdates(); }, []);
+  useEffect(() => { import('../app/device').then(d => d.detectDevice()).then(d => { document.documentElement.dataset.tier = d.tier; }).catch(() => {}); }, []);
   useEffect(() => {
     const ws = new URLSearchParams(location.search).get('ws') as Workspace | null;
     if (ws) store.set({ workspace: ws });
@@ -119,9 +122,10 @@ export function App() {
     return () => { removeEventListener('keydown', onKey); removeEventListener('beforeunload', onBefore); };
   }, []);
 
-  if (!s.ready) return <div class="busy"><div>{t('Loading engine…')}</div></div>;
+  if (!s.ready) return <div class="boot"><div class="boot-logo">INKBEAT <b>DUB STUDIO</b></div><Spinner size={28} /><div class="muted small">{t('Loading engine…')}</div></div>;
   if (s.bootError) return <div class="empty"><h2>{t('Startup failed')}</h2><p class="mono">{s.bootError}</p><p>{t('Serve the app over http://127.0.0.1 (START_PREVIEW.bat), not file://.')}</p></div>;
-  const needProject = !['projects', 'models', 'settings', 'help', 'lab'].includes(s.workspace);
+  const simple = s.ui === 'simple';
+  const needProject = !['home', 'projects', 'models', 'settings', 'help', 'lab'].includes(s.workspace);
   const hi = historyInfo();
   return (
     <div class="app" data-layout={layout}
@@ -131,19 +135,27 @@ export function App() {
         <span class="brand">INKBEAT <b>DUB STUDIO</b></span>
         {s.project && <span class="projname" title={s.project.name}>{s.project.name}</span>}
         {s.project && <SaveBadge />}
-        <span class="hide-phone">
-          <Btn small icon disabled={!hi.canUndo} title={`${t('Undo')} ${hi.undoLabel ?? ''}`} onClick={undo}>↶</Btn>{' '}
-          <Btn small icon disabled={!hi.canRedo} title={`${t('Redo')} ${hi.redoLabel ?? ''}`} onClick={redo}>↷</Btn>{' '}
+        {simple ? <Stepper /> : <span class="hide-phone">
+          <Btn small icon disabled={!hi.canUndo} title={`${t('Undo')} ${hi.undoLabel ? t(hi.undoLabel.replace(/ .+\.(mp4|mov|wav|mkv|webm)$/i, '')) : ''}`} onClick={undo}>↶</Btn>{' '}
+          <Btn small icon disabled={!hi.canRedo} title={`${t('Redo')} ${hi.redoLabel ? t(hi.redoLabel.replace(/ .+\.(mp4|mov|wav|mkv|webm)$/i, '')) : ''}`} onClick={redo}>↷</Btn>{' '}
           {s.project && <Btn small onClick={async () => importFiles(await pickFiles('video/*,audio/*,.srt,.vtt,.ass,.ssa', true))} data-testid="import">⤒ {t('Import')}</Btn>}
+        </span>}
+        {(!simple || s.workspace === 'studio') && <Transport />}
+        <span class="mode-switch">
+          {simple && <Btn small icon title={t('How it works')} data-testid="open-tour" onClick={() => store.set({ tour: true })}>?</Btn>}
+          {!simple && <Btn small icon class="hide-phone" title={`${t('Keyboard shortcuts')} (?)`} data-testid="open-shortcuts" onClick={() => store.set({ shortcuts: true })}>⌨</Btn>}
+          <Btn small data-testid="ui-mode" title={simple ? t('Show every tool: timeline, mixer, effects, QC…') : t('Back to the simple three steps')} onClick={() => setUi(simple ? 'expert' : 'simple')}>{simple ? '⚙ ' + t('All tools') : '✦ ' + t('Simple mode')}</Btn>
         </span>
-        <Transport />
       </header>
-      <nav class="tabs" role="tablist" onWheel={e => { const el = e.currentTarget as HTMLElement; if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { el.scrollLeft += e.deltaY; e.preventDefault(); } }}>
+      {!simple ? <nav class="tabs" role="tablist" onWheel={e => { const el = e.currentTarget as HTMLElement; if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { el.scrollLeft += e.deltaY; e.preventDefault(); } }}>
         {TABS.filter(([k]) => !(s.embed && k === 'lab')).map(([k, label]) => <button role="tab" aria-selected={s.workspace === k} data-testid={`tab-${k}`} onClick={() => store.set({ workspace: k })}>{t(label)}</button>)}
-      </nav>
+      </nav> : <div class="tabs-slot" aria-hidden="true" />}
       <UpdateBanner />
-      <main class="ws">
-        {needProject && !s.project ? <div class="empty"><p>{t('No project open.')}</p><Btn kind="primary" onClick={() => store.set({ workspace: 'projects' })}>{t('Go to Projects')}</Btn></div> :
+      <main class="ws" key={s.workspace}>
+        {needProject && !s.project ? <div class="empty"><p>{t('No project open.')}</p><Btn kind="primary" onClick={() => store.set({ workspace: simple ? 'home' : 'projects' })}>{simple ? t('Add a video') : t('Go to Projects')}</Btn></div> :
+          s.workspace === 'home' ? <SimpleHome /> :
+          simple && s.workspace === 'export' ? <SimpleExport /> :
+          simple && s.workspace === 'studio' ? <><RecordHint /><Studio /></> :
           s.workspace === 'projects' ? <Projects /> :
           s.workspace === 'analysis' ? <Analysis /> :
           s.workspace === 'studio' ? <Studio /> :
@@ -160,10 +172,12 @@ export function App() {
           s.workspace === 'settings' ? <Settings /> :
           s.workspace === 'lab' ? <Lab /> : <Help />}
       </main>
-      <StatusBar />
+      {simple ? <div class="statusbar slim" /> : <StatusBar />}
       <div class="toasts" role="status">{s.toasts.map(x => <div class={`toast ${x.kind}`}>{x.text}</div>)}</div>
       <BackgroundTask />
-      {s.busy && <div class="busy"><div>{s.busy}</div></div>}
+      {s.busy && <div class="busy"><div class="busy-card"><Spinner size={22} /><span>{translateProgress(s.busy)}</span></div></div>}
+      <Tour />
+      <Shortcuts />
       {drop && <div class="drop-hint">{t('Drop video, audio or subtitle files to import')}</div>}
     </div>
   );

@@ -14,10 +14,10 @@ export type MlTask = 'asr' | 'translate' | 'speaker';
 export interface ModelEntry { id: string; task: MlTask; hf: string; approxMb: number; tiers: Tier[]; license: string; note: string; dtype: string }
 
 export const MODEL_REGISTRY: ModelEntry[] = [
-  { id: 'whisper-tiny', task: 'asr', hf: 'onnx-community/whisper-tiny', approxMb: 45, tiers: ['lite', 'standard', 'pro'], license: 'MIT (Whisper weights) — to verify', note: 'Fastest, lowest accuracy; multilingual', dtype: 'q8' },
+  { id: 'whisper-tiny', task: 'asr', hf: 'onnx-community/whisper-tiny', approxMb: 45, tiers: ['lite', 'standard', 'pro'], license: 'MIT (Whisper weights) — to verify', note: 'Fastest, lowest accuracy; multilingual. Checked in a real browser (CI): loads, transcribes', dtype: 'q8' },
   { id: 'whisper-base', task: 'asr', hf: 'onnx-community/whisper-base', approxMb: 80, tiers: ['standard', 'pro'], license: 'MIT (Whisper weights) — to verify', note: 'Balanced', dtype: 'q8' },
   { id: 'whisper-small', task: 'asr', hf: 'onnx-community/whisper-small', approxMb: 250, tiers: ['pro'], license: 'MIT (Whisper weights) — to verify', note: 'Best quality here; slow on weak devices', dtype: 'q8' },
-  { id: 'opus-mt-en-uk', task: 'translate', hf: 'Xenova/opus-mt-en-uk', approxMb: 110, tiers: ['standard', 'pro'], license: 'CC-BY-4.0 (OPUS-MT) — to verify', note: 'English → Ukrainian (model id to verify on the hub)', dtype: 'q8' },
+  { id: 'opus-mt-en-uk', task: 'translate', hf: 'Xenova/opus-mt-en-uk', approxMb: 110, tiers: ['standard', 'pro'], license: 'CC-BY-4.0 (OPUS-MT) — to verify', note: 'English → Ukrainian. Checked in a real browser (CI): loads, translates', dtype: 'q8' },
   { id: 'wavlm-sv', task: 'speaker', hf: 'Xenova/wavlm-base-plus-sv', approxMb: 100, tiers: ['pro'], license: 'MIT (WavLM) — to verify', note: 'Speaker embeddings (x-vector) for voice grouping', dtype: 'q8' },
 ];
 
@@ -70,10 +70,27 @@ export async function deleteModel(entry: ModelEntry) {
   try { for (const name of await caches.keys()) { const c = await caches.open(name); for (const req of await c.keys()) if (req.url.includes(entry.hf)) await c.delete(req); } } catch { /* no cache api */ }
 }
 
-function cueAudio(p: Project, cueId: string): Float32Array | null {
+/** Long films (sound kept in the video file): 16 kHz audio decoded by the analysis, or decoded now. */
+async function longFilmAudio(p: Project): Promise<{ x16: Float32Array; offset: number } | null> {
+  if (!p.video || p.video.audioMode !== 'element') return null;
+  const ap = await import('./autoprep');
+  if (ap.longAudio16k?.projectId === p.id && ap.longAudio16k.mediaId === p.video.mediaId) return ap.longAudio16k;
+  const { getMediaBlob } = await import('./store');
+  const { startAudioDecode } = await import('./analysisClient');
+  const blob = await getMediaBlob(p.video.mediaId); if (!blob) return null;
+  const x16 = await startAudioDecode(blob).promise; if (!x16) return null;
+  return { x16, offset: p.video.offset };
+}
+
+function cueAudio(p: Project, cueId: string, long?: { x16: Float32Array; offset: number } | null): Float32Array | null {
   const cue = byId(p.cues, cueId); if (!cue) return null;
   const oc = p.clips.find(c => byId(p.tracks, c.trackId)?.kind === 'original' && c.start < cue.end && c.start + c.length > cue.start);
-  const pcm = oc && runtime.pcm.get(oc.mediaId); if (!oc || !pcm) return null;
+  const pcm = oc && runtime.pcm.get(oc.mediaId);
+  if ((!oc || !pcm) && long) {
+    const k = 16000 / p.sampleRate, a = Math.max(0, Math.round((cue.start - long.offset) * k)), b = Math.round((cue.end - long.offset) * k);
+    return b > a ? long.x16.slice(a, Math.min(long.x16.length, b)) : null;
+  }
+  if (!oc || !pcm) return null;
   const a = Math.max(cue.start, oc.start), b = Math.min(cue.end, oc.start + oc.length);
   return resampleTo(mixToMono(pcm).slice(oc.srcOffset + a - oc.start, oc.srcOffset + b - oc.start), p.sampleRate, 16000);
 }
@@ -81,7 +98,8 @@ function cueAudio(p: Project, cueId: string): Float32Array | null {
 export async function transcribeCues(entry: ModelEntry, language: string, onProgress?: (s: string, f: number) => void): Promise<number> {
   await ensure(entry);
   const p = store.state.project!; const items: { id: string; pcm: Float32Array }[] = [];
-  for (const c of p.cues) if (!c.original.trim()) { const a = cueAudio(p, c.id); if (a && a.length > 1600) items.push({ id: c.id, pcm: a }); }
+  const long = p.clips.some(c => byId(p.tracks, c.trackId)?.kind === 'original') ? null : await longFilmAudio(p);
+  for (const c of p.cues) if (!c.original.trim()) { const a = cueAudio(p, c.id, long); if (a && a.length > 1600) items.push({ id: c.id, pcm: a }); }
   if (!items.length) { toast('No cues without original text (with Original audio) to transcribe', 'info'); return 0; }
   const r = await call({ type: 'asr', model: entry.hf, device: await preferredDevice(), dtype: entry.dtype, language, items }, items.map(i => i.pcm.buffer), onProgress);
   let n = 0;

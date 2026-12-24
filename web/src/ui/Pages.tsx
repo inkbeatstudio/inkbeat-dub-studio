@@ -7,10 +7,11 @@ import { renderProject } from '../engine/render';
 import { loudnessCorrection, retakeRows } from '../core/library';
 import { toCSV } from '../core/subtitles';
 import { FX } from '../engine/fxparams';
+import { TEMPLATES } from '../core/templates';
 import { exportAudio, exportSubtitles, exportCueSheet, exportReaper, exportArchive, exportActor, exportRange, ExportReport } from '../app/exporter';
 import { CAPABILITIES, MODEL_CANDIDATES } from '../app/capabilities';
 import { pickFiles } from '../app/media';
-import { Btn, Panel, Select, Toggle, NumIn, Empty, Badge, fmtBytes } from './widgets';
+import { Btn, Panel, Select, Toggle, NumIn, Empty, Badge, fmtBytes, AsyncBtn, ProgressBar, ProgressRing } from './widgets';
 import { t } from './i18n';
 import type { WavFormat } from '../core/wav';
 import { exportVideo, videoExportSupported, VideoExportResult } from '../app/videoexport';
@@ -23,6 +24,7 @@ export function Projects() {
   const unfinished = useStore(s => s.unfinished);
   const [name, setName] = useState('');
   const [fps, setFps] = useState<FpsId>('25');
+  const [tpl, setTpl] = useState('film');
   const [revs, setRevs] = useState<{ rev: number; savedAt: string; size: number }[]>([]);
   useEffect(() => { refreshProjects(); }, []);
   useEffect(() => { const db = getDb(); if (db && current) db.listRevisions(current.id).then(setRevs); }, [current?.id, current?.modifiedAt]);
@@ -31,9 +33,12 @@ export function Projects() {
       <div class="col">
         <Panel title={t('New project')}>
           <div class="row">
-            <input type="text" placeholder={t('Project name (e.g. Series S01E01)')} value={name} onInput={e => setName((e.target as HTMLInputElement).value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') newProject(name, fps); }} data-testid="new-name" style={{ maxWidth: '320px' }} />
+            <input type="text" placeholder={t('Project name (e.g. Series S01E01)')} value={name} onInput={e => setName((e.target as HTMLInputElement).value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') newProject(name, fps, tpl); }} data-testid="new-name" style={{ maxWidth: '320px' }} />
             <div style={{ width: '130px' }}><Select label="fps" value={fps} options={Object.values(FPS).map(f => [f.id, f.label + ' fps'] as [FpsId, string])} onChange={setFps} /></div>
-            <Btn kind="primary" data-testid="create-project" onClick={() => newProject(name || t('Untitled'), fps)}>{t('Create')}</Btn>
+            <div style={{ width: '190px' }}><Select label={t('Template')} value={tpl} options={TEMPLATES.map(x => [x.id, t(x.name)] as [string, string])} onChange={setTpl} /></div>
+            <Btn kind="primary" data-testid="create-project" onClick={() => newProject(name || t('Untitled'), fps, tpl)}>{t('Create')}</Btn>
+          </div>
+          <div class="small muted" style={{ marginTop: '4px' }}>{t(TEMPLATES.find(x => x.id === tpl)?.note ?? '')}
           </div>
           <div class="row" style={{ marginTop: '10px' }}>
             <Btn onClick={loadDemo} data-testid="load-demo">▶ {t('Open demo project')}</Btn><span class="demo-label">DEMO</span><span class="small muted">{t('generated test video, tones and subtitles')}</span>
@@ -155,9 +160,9 @@ export function ExportPage() {
             <div style={{ width: '200px' }}><Select label="range" value={range} options={[['project', t('Whole project')], ['cue', t('Selected cue')]]} onChange={setRange} /></div>
           </div>
           <div class="row" style={{ marginTop: '8px' }}>
-            <Btn kind="primary" data-testid="export-mix" onClick={() => run(true, false)}>⤓ {t('Full mix')}</Btn>
-            <Btn onClick={() => run(false, true)}>⤓ {t('Stems (per track)')}</Btn>
-            <Btn onClick={() => run(true, true)}>⤓ {t('Mix + stems (ZIP)')}</Btn>
+            <AsyncBtn kind="primary" data-testid="export-mix" onClick={() => run(true, false)}>⤓ {t('Full mix')}</AsyncBtn>
+            <AsyncBtn onClick={() => run(false, true)}>⤓ {t('Stems (per track)')}</AsyncBtn>
+            <AsyncBtn onClick={() => run(true, true)}>⤓ {t('Mix + stems (ZIP)')}</AsyncBtn>
           </div>
           <div class="small muted" style={{ marginTop: '6px' }}>{t('48 kHz, rendered offline by the same C++ engine used for playback. BWF bext TimeReference = start position.')}</div>
         </Panel>
@@ -207,18 +212,21 @@ function VideoExportPanel() {
   const p = useStore(s => s.project)!;
   const [burn, setBurn] = useState<'none' | 'cues' | 'subtitles'>('none');
   const [prog, setProg] = useState('');
+  const [vf, setVf] = useState<number | null>(null);
   const [res, setRes] = useState<VideoExportResult | null>(null);
   const [ctl, setCtl] = useState<AbortController | null>(null);
   const unsupported = videoExportSupported();
   const run = async () => {
     const ac = new AbortController(); setCtl(ac); setRes(null);
     try {
-      const r = await exportVideo({ burn, signal: ac.signal, onProgress: (f, l) => setProg(`${t(l)} — ${Math.round(f * 100)}%`) });
-      setRes(r); setProg('');
-      downloadBytes(r.bytes, `${p.name.replace(/[^\p{L}\p{N}_ -]/gu, '_')}_dub.mp4`, 'video/mp4');
+      setVf(0);
+      const fileName = `${p.name.replace(/[^\p{L}\p{N}_ -]/gu, '_')}_dub.mp4`;
+      const r = await exportVideo({ burn, signal: ac.signal, fileName, onProgress: (f, l) => { setProg(`${t(l)} — ${Math.round(f * 100)}%`); setVf(f); } });
+      setRes(r); setProg(''); setVf(null);
+      if (!r.savedAs) downloadBytes(r.bytes, fileName, 'video/mp4');
       toast(r.verified ? t('Video exported and verified') : t('Video exported, verification failed — see details'), r.verified ? 'ok' : 'warn');
     } catch (e) { setProg(''); toast((e as Error).message, (e as Error).name === 'AbortError' ? 'info' : 'error'); }
-    finally { setCtl(null); }
+    finally { setCtl(null); setVf(null); }
   };
   return (
     <Panel title={t('Video (MP4 with new mix)')} extra={<Badge kind={unsupported ? 'unavailable' : 'partial'} />}>
@@ -226,11 +234,12 @@ function VideoExportPanel() {
         <div class="row">
           <div style={{ width: '220px' }}><Select label="burn" value={burn} options={[['none', t('No burned-in subtitles')], ['cues', t('Burn in cue text')], ['subtitles', t('Burn in subtitle track')]]} onChange={setBurn} /></div>
           {!ctl ? <Btn kind="primary" data-testid="export-video" onClick={run}>⤓ MP4</Btn> : <Btn kind="danger" onClick={() => ctl.abort()}>{t('Cancel')}</Btn>}
-          <span class="small mono">{prog}</span>
+          {prog && <span class="row small mono" style={{ gap: '6px' }}><ProgressRing f={vf ?? 0} size={22} stroke={3} />{prog}</span>}
         </div>
-        <div class="small muted" style={{ marginTop: '6px' }}>{t('Re-encodes the video frame by frame in the browser (WebCodecs, H.264 or VP9) — slow for long videos. Audio: the engine mix (AAC or Opus, depending on the browser).')}</div>
+        {vf !== null && <div style={{ marginTop: '6px' }}><ProgressBar f={vf} /></div>}
+        <div class="small muted" style={{ marginTop: '6px' }}>{t('Without burned-in subtitles the picture is copied from your file unchanged (fast, no quality loss). With burned-in subtitles every frame is re-encoded (slow for long videos). Sound: the engine mix (AAC or Opus).')}</div>
         {res && <div style={{ marginTop: '8px' }} data-testid="video-report">
-          <div>{res.verified ? <span class="badge real">VERIFIED</span> : <span class="badge unavailable">NOT VERIFIED</span>} <span class="small mono">{res.videoCodec} + {res.audioCodec} · {res.frames} {t('frames')} · {(res.bytes.length / 1e6).toFixed(1)} MB · {(res.ms / 1000).toFixed(1)} s</span></div>
+          <div>{res.verified ? <span class="badge real">VERIFIED</span> : <span class="badge unavailable">NOT VERIFIED</span>} <span class="small mono">{res.mode === 'copy' ? t('stream copy') : t('re-encoded')} · {res.videoCodec} + {res.audioCodec} · {res.frames} {t('frames')} · {res.savedAs ? res.savedAs : `${(res.bytes.length / 1e6).toFixed(1)} MB`} · {(res.ms / 1000).toFixed(1)} s</span></div>
           <div class="small muted">{res.checks.join(' · ')}</div>
         </div>}
       </>}
