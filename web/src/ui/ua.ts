@@ -425,6 +425,7 @@ export const UA: Record<string, string> = {
   'shorten it by about': 'скоротіть приблизно на',
   '(write the shorter version in “Adapted line”)': '(коротший варіант впишіть в «Адаптовану репліку»)',
   'Take quality check': 'Перевірка якості дубля',
+  'Uses models you downloaded in Models; runs in a background worker. Results only fill empty fields and are tagged for review. Checked with real models (whisper-tiny, opus-mt-en-uk) in automated tests; recognition mistakes happen (e.g. “can” → “can’t” flips the meaning of the translation), so always review.': 'Використовує моделі, завантажені в «Моделях»; працює у фоні. Результати лише заповнюють порожні поля й позначаються для перевірки. Перевірено зі справжніми моделями (whisper-tiny, opus-mt-en-uk) в автотестах; помилки розпізнавання трапляються (напр. «can» → «can’t» змінює зміст перекладу на протилежний), тож завжди переглядайте.',
   'Take saved': 'Дубль збережено',
   'Create or open a project first': 'Спершу створіть або відкрийте проєкт',
   'Demo project loaded (generated test media, labeled DEMO)': 'Демо-проєкт завантажено (згенеровані тестові медіа, позначено DEMO)',
