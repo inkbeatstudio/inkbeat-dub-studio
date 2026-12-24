@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, 'feature/**']
-    paths: ['web/src/app/ml.ts', 'web/src/engine/ml.worker.ts', 'web/src/core/mlcore.ts', 'tests/e2e/test_ml_online.py', '.github/workflows/ml.yml']
+    paths: ['web/src/ui/Simple.tsx', 'web/src/app/ml.ts', 'web/src/engine/ml.worker.ts', 'web/src/core/mlcore.ts', 'tests/e2e/test_ml_online.py', '.github/workflows/ml.yml']
 permissions:
   contents: read
 jobs:
@@ -33,7 +33,7 @@ jobs:
           python - <<'PY'
           import json
           r = json.load(open('ml_online_report.json'))
-          short = {k: r.get(k) for k in ('ok', 'mean_recall', 'word_recall', 'translations_cyrillic', 'download_s', 'asr_s', 'mt_s')}
+          short = {k: r.get(k) for k in ('ok', 'mean_recall', 'word_recall', 'translations_cyrillic', 'download_s', 'asr_s', 'mt_s', 'simple_ok', 'simple_s')}
           short['cues'] = [(c['original'], c['translation']) for c in r.get('cues', [])]
           print('::notice title=ML online report::' + json.dumps(short, ensure_ascii=False).replace('%', '%25').replace('\n', ' '))
           PY

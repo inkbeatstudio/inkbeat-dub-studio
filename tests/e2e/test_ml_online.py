@@ -71,7 +71,22 @@ async def main():
         report["mean_recall"] = sum(rec) / len(rec)
         cyr = all(re.search("[А-Яа-яІіЇїЄєҐґ]", c["translation"] or "") for c in cues[:4])
         report["translations_cyrillic"] = cyr
-        report["ok"] = report["mean_recall"] >= 0.6 and cyr
+        # Simple mode, as a new user: one button downloads the models and fills the lines.
+        ctx2 = await b.new_context()
+        sp = await ctx2.new_page()
+        await sp.goto(URL + "?lang=uk&tour=0&debug=1")
+        async with sp.expect_file_chooser() as fc:
+            await sp.click("[data-testid=choose-video]")
+        await (await fc.value).set_files(str(ROOT / "dist" / "fixtures" / "demo_episode.mp4"))
+        await sp.wait_for_selector("[data-testid=text-assist-run]", timeout=180000)
+        t0 = time.time(); await sp.click("[data-testid=text-assist-run]")
+        await sp.wait_for_selector(".toast:has-text('Текст додано')", timeout=900000)
+        report["simple_s"] = round(time.time() - t0, 1)
+        sc = await sp.evaluate("window.__inkbeat.store.state.project.cues.map(c => [c.original, c.translation])")
+        report["simple_cues"] = sc
+        simple_ok = len(sc) >= 4 and all(o.strip() and re.search("[А-Яа-яІіЇїЄєҐґ]", tr or "") for o, tr in sc[:4])
+        report["simple_ok"] = simple_ok
+        report["ok"] = report["mean_recall"] >= 0.6 and cyr and simple_ok
         await b.close()
     (ROOT / "ml_online_report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
     print(json.dumps(report, ensure_ascii=False, indent=2))
