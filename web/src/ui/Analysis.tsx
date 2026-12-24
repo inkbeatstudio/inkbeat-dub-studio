@@ -127,7 +127,7 @@ function MlActions() {
   const has = (id: string) => consent.includes(id);
   return (
     <Panel title={t('ML assistance (optional models)')} extra={<Badge kind="partial" />}>
-      <div class="small muted">{t('Uses models you downloaded in Models; runs in a background worker. Results only fill empty fields and are tagged for review. Not verified with real models in the development environment.')}</div>
+      <div class="small muted">{t('Uses models you downloaded in Models; runs in a background worker. Results only fill empty fields and are tagged for review. Checked with real models (whisper-tiny, opus-mt-en-uk) in automated tests; recognition mistakes happen (e.g. “can” → “can’t” flips the meaning of the translation), so always review.')}</div>
       <div class="row" style={{ marginTop: '8px' }}>
         <div style={{ width: '160px' }}><Select label="asr" value={asr} options={asrModels.map(m => [m.id, m.id + (has(m.id) ? ' ✓' : '')] as [string, string])} onChange={setAsr} /></div>
         <div style={{ width: '130px' }}><Select label="lang" value={lang} options={[['', t('auto language')], ['en', 'English'], ['ja', '日本語'], ['uk', 'Українська'], ['ko', '한국어'], ['zh', '中文'], ['es', 'Español'], ['de', 'Deutsch'], ['fr', 'Français'], ['pl', 'Polski']]} onChange={setLang} /></div>

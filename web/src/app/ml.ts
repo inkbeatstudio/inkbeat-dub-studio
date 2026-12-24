@@ -14,10 +14,10 @@ export type MlTask = 'asr' | 'translate' | 'speaker';
 export interface ModelEntry { id: string; task: MlTask; hf: string; approxMb: number; tiers: Tier[]; license: string; note: string; dtype: string }
 
 export const MODEL_REGISTRY: ModelEntry[] = [
-  { id: 'whisper-tiny', task: 'asr', hf: 'onnx-community/whisper-tiny', approxMb: 45, tiers: ['lite', 'standard', 'pro'], license: 'MIT (Whisper weights) — to verify', note: 'Fastest, lowest accuracy; multilingual', dtype: 'q8' },
+  { id: 'whisper-tiny', task: 'asr', hf: 'onnx-community/whisper-tiny', approxMb: 45, tiers: ['lite', 'standard', 'pro'], license: 'MIT (Whisper weights) — to verify', note: 'Fastest, lowest accuracy; multilingual. Checked in a real browser (CI): loads, transcribes', dtype: 'q8' },
   { id: 'whisper-base', task: 'asr', hf: 'onnx-community/whisper-base', approxMb: 80, tiers: ['standard', 'pro'], license: 'MIT (Whisper weights) — to verify', note: 'Balanced', dtype: 'q8' },
   { id: 'whisper-small', task: 'asr', hf: 'onnx-community/whisper-small', approxMb: 250, tiers: ['pro'], license: 'MIT (Whisper weights) — to verify', note: 'Best quality here; slow on weak devices', dtype: 'q8' },
-  { id: 'opus-mt-en-uk', task: 'translate', hf: 'Xenova/opus-mt-en-uk', approxMb: 110, tiers: ['standard', 'pro'], license: 'CC-BY-4.0 (OPUS-MT) — to verify', note: 'English → Ukrainian (model id to verify on the hub)', dtype: 'q8' },
+  { id: 'opus-mt-en-uk', task: 'translate', hf: 'Xenova/opus-mt-en-uk', approxMb: 110, tiers: ['standard', 'pro'], license: 'CC-BY-4.0 (OPUS-MT) — to verify', note: 'English → Ukrainian. Checked in a real browser (CI): loads, translates', dtype: 'q8' },
   { id: 'wavlm-sv', task: 'speaker', hf: 'Xenova/wavlm-base-plus-sv', approxMb: 100, tiers: ['pro'], license: 'MIT (WavLM) — to verify', note: 'Speaker embeddings (x-vector) for voice grouping', dtype: 'q8' },
 ];
 
