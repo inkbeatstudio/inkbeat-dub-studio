@@ -19,6 +19,7 @@ import { UpdateBanner } from './UpdateBanner';
 import { BackgroundTask, translateProgress } from './BackgroundTask';
 import { Stepper, Tour, SimpleHome, SimpleExport, RecordHint } from './Simple';
 import { Shortcuts } from './Shortcuts';
+import { actionFor } from '../app/keymap';
 import { initUpdates } from '../app/updates';
 import { t } from './i18n';
 import { pickFiles } from '../app/media';
@@ -101,20 +102,22 @@ export function App() {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       const p = store.state.project;
       const k = e.key.toLowerCase();
-      if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
-      if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); redo(); return; }
-      if ((e.ctrlKey || e.metaKey) && k === 's') { e.preventDefault(); saveNow(); return; }
+      // physical keys (e.code): Ctrl+Z works with any keyboard layout
+      if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyZ' || k === 'z')) { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+      if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyY' || k === 'y')) { e.preventDefault(); redo(); return; }
+      if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyS' || k === 's')) { e.preventDefault(); saveNow(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.shiftKey && (k === 'delete' || k === 'backspace')) { rippleDeleteSelected(); return; }
-      if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
-      else if (k === 'escape') { if (store.state.rec.active) stopTake(); else runtime.stop(); }
-      else if (k === 'home') seek(0);
+      const act = actionFor(e);
+      if (e.shiftKey && act === 'delete') { rippleDeleteSelected(); return; }
+      if (act === 'play') { e.preventDefault(); togglePlay(); }
+      else if (act === 'stop') { if (store.state.rec.active) stopTake(); else runtime.stop(); }
+      else if (act === 'home') seek(0);
       else if (!p) return;
-      else if (k === 'r') { const c = byId(p.cues, store.state.sel.cueId) ?? p.cues[0]; if (c && !store.state.rec.active) startTake(c.id); }
-      else if (k === 's') splitSelected();
-      else if (k === 'delete' || k === 'backspace') deleteSelected();
-      else if (k === 'c') addCueAtPlayhead();
-      else if (k === 'n' || k === 'p') { const n = E.nextCue(p, store.state.sel.cueId, k === 'n' ? 1 : -1); if (n) { store.set({ sel: { ...store.state.sel, cueId: n.id } }); seek(Math.max(0, n.start - Math.round(p.settings.preRollMs * p.sampleRate / 1000))); } }
+      else if (act === 'record') { const c = byId(p.cues, store.state.sel.cueId) ?? p.cues[0]; if (c && !store.state.rec.active) startTake(c.id); }
+      else if (act === 'split') splitSelected();
+      else if (act === 'delete') deleteSelected();
+      else if (act === 'addCue') addCueAtPlayhead();
+      else if (act === 'next' || act === 'prev') { const n = E.nextCue(p, store.state.sel.cueId, act === 'next' ? 1 : -1); if (n) { store.set({ sel: { ...store.state.sel, cueId: n.id } }); seek(Math.max(0, n.start - Math.round(p.settings.preRollMs * p.sampleRate / 1000))); } }
     };
     addEventListener('keydown', onKey);
     const onBefore = (e: BeforeUnloadEvent) => { if (store.state.saveState === 'dirty' || store.state.rec.active) { saveNow(); e.preventDefault(); } };
