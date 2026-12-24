@@ -42,6 +42,7 @@ export function ModelsPage() {
           </div>
         </Panel>
       </div>
+      <ModelsFolder />
       <Panel title={t('Model manager')}>
         <div class="small muted">{t('Built in: Silero VAD v5 (2.3 MB, MIT upstream). Optional models download from the Hugging Face hub only after your consent, are cached in this browser and then work offline. Sizes are approximate; hub availability and licenses must be confirmed on first download.')}</div>
         <table class="t" style={{ marginTop: '8px' }} data-testid="model-table"><thead><tr><th>{t('Model')}</th><th>{t('Task')}</th><th>{t('Size')}</th><th>{t('Recommended for')}</th><th>{t('License (to verify)')}</th><th>{t('Status')}</th><th /></tr></thead><tbody>
@@ -68,5 +69,23 @@ export function ModelsPage() {
         </tbody></table>
       </Panel>
     </div>
+  );
+}
+
+/** Desktop app: where the optional models are stored (the install folder, chosen in the installer). */
+function ModelsFolder() {
+  const d = window.inkbeatDesktop;
+  const [info, setInfo] = useState<{ dir: string; nextToApp: boolean; bytes: number } | null>(null);
+  useEffect(() => { d?.modelsInfo?.().then(setInfo).catch(() => {}); }, []);
+  if (!d?.modelsInfo || !info) return null;
+  return (
+    <Panel title={t('Where models are stored')}>
+      <div class="row small" style={{ gap: '10px' }}>
+        <span class="mono" data-testid="models-dir">{info.dir}</span>
+        <span class="muted">{(info.bytes / 1e6).toFixed(0)} MB</span>
+        <Btn small onClick={() => d.openModels?.()}>📂 {t('Open folder')}</Btn>
+      </div>
+      <div class="small muted" style={{ marginTop: '4px' }}>{info.nextToApp ? t('Next to the program, in the folder you chose when installing. Updates keep these files.') : t('The program folder is not writable (for example Program Files), so models are kept in your user folder instead.')}</div>
+    </Panel>
   );
 }

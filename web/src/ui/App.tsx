@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { store, useStore, undo, redo, historyInfo, togglePlay, runtime, saveNow, importFiles, stopTake, startTake, seek, Workspace, setUi } from '../app/store';
+import { store, useStore, undo, redo, historyInfo, togglePlay, runtime, saveNow, importFiles, stopTake, startTake, seek, Workspace, setUi, closeToast } from '../app/store';
 import { samplesToTimecode, FPS, formatClock } from '../core/time';
 import { byId } from '../core/model';
 import * as E from '../core/edit';
@@ -176,7 +176,7 @@ export function App() {
           s.workspace === 'lab' ? <Lab /> : <Help />}
       </main>
       {simple ? <div class="statusbar slim" /> : <StatusBar />}
-      <div class="toasts" role="status">{s.toasts.map(x => <div class={`toast ${x.kind}`}>{x.text}</div>)}</div>
+      <div class="toasts" role="status">{s.toasts.map(x => <div class={`toast ${x.kind}`}><span>{x.text}</span><button class="toast-x" aria-label={t('Close')} title={t('Close')} onClick={() => closeToast(x.id)}>✕</button></div>)}</div>
       <BackgroundTask />
       {s.busy && <div class="busy"><div class="busy-card"><Spinner size={22} /><span>{translateProgress(s.busy)}</span></div></div>}
       <Tour />

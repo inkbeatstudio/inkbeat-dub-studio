@@ -42,6 +42,8 @@ async function cachedModel(urls: string[], onProgress?: (f: number) => void): Pr
   const cache = typeof caches !== 'undefined' ? await caches.open('inkbeat-models').catch(() => null) : null;
   let lastErr = '';
   for (const url of urls) {
+    // app:// = desktop app: the file is already stored in <install folder>/models; no second copy.
+    if (url.startsWith('app:')) { try { const r = await fetch(url); if (r.ok) { const b = new Uint8Array(await r.arrayBuffer()); onProgress?.(1); return b; } lastErr = `${url}: HTTP ${r.status}`; } catch (e) { lastErr = String(e); } continue; }
     const hit = await cache?.match(url);
     if (hit) { onProgress?.(1); return new Uint8Array(await hit.arrayBuffer()); }
     try {
