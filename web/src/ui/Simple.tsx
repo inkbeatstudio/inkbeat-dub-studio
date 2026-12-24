@@ -204,9 +204,10 @@ export function SimpleExport() {
   const video = async () => {
     const ac = new AbortController(); setCtl(ac); setDone(null); setF(0);
     try {
-      const r = await exportVideo({ burn: 'none', signal: ac.signal, onProgress: (x, l) => { setF(x); setLabel(l); } });
-      downloadBytes(r.bytes, `${safe}_dub.mp4`, 'video/mp4');
-      setDone(r.verified ? t('The video is saved.') : t('The video is saved, but the automatic check found a problem — open it to make sure.'));
+      const r = await exportVideo({ burn: 'none', signal: ac.signal, fileName: `${safe}_dub.mp4`, onProgress: (x, l) => { setF(x); setLabel(l); } });
+      if (!r.savedAs) downloadBytes(r.bytes, `${safe}_dub.mp4`, 'video/mp4');
+      const how = r.mode === 'copy' ? ` ${t('The picture was copied without quality loss')} (${(r.ms / 1000).toFixed(0)} ${t('s')}).` : '';
+      setDone((r.verified ? t('The video is saved.') : t('The video is saved, but the automatic check found a problem — open it to make sure.')) + (r.savedAs ? ` → ${r.savedAs}.` : '') + how);
     } catch (e) { if ((e as Error).name !== 'AbortError') toast((e as Error).message, 'error'); }
     finally { setCtl(null); setF(null); }
   };

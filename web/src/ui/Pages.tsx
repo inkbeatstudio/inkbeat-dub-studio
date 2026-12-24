@@ -215,9 +215,10 @@ function VideoExportPanel() {
     const ac = new AbortController(); setCtl(ac); setRes(null);
     try {
       setVf(0);
-      const r = await exportVideo({ burn, signal: ac.signal, onProgress: (f, l) => { setProg(`${t(l)} — ${Math.round(f * 100)}%`); setVf(f); } });
+      const fileName = `${p.name.replace(/[^\p{L}\p{N}_ -]/gu, '_')}_dub.mp4`;
+      const r = await exportVideo({ burn, signal: ac.signal, fileName, onProgress: (f, l) => { setProg(`${t(l)} — ${Math.round(f * 100)}%`); setVf(f); } });
       setRes(r); setProg(''); setVf(null);
-      downloadBytes(r.bytes, `${p.name.replace(/[^\p{L}\p{N}_ -]/gu, '_')}_dub.mp4`, 'video/mp4');
+      if (!r.savedAs) downloadBytes(r.bytes, fileName, 'video/mp4');
       toast(r.verified ? t('Video exported and verified') : t('Video exported, verification failed — see details'), r.verified ? 'ok' : 'warn');
     } catch (e) { setProg(''); toast((e as Error).message, (e as Error).name === 'AbortError' ? 'info' : 'error'); }
     finally { setCtl(null); setVf(null); }
@@ -231,9 +232,9 @@ function VideoExportPanel() {
           {prog && <span class="row small mono" style={{ gap: '6px' }}><ProgressRing f={vf ?? 0} size={22} stroke={3} />{prog}</span>}
         </div>
         {vf !== null && <div style={{ marginTop: '6px' }}><ProgressBar f={vf} /></div>}
-        <div class="small muted" style={{ marginTop: '6px' }}>{t('Re-encodes the video frame by frame in the browser (WebCodecs, H.264 or VP9) — slow for long videos. Audio: the engine mix (AAC or Opus, depending on the browser).')}</div>
+        <div class="small muted" style={{ marginTop: '6px' }}>{t('Without burned-in subtitles the picture is copied from your file unchanged (fast, no quality loss). With burned-in subtitles every frame is re-encoded (slow for long videos). Sound: the engine mix (AAC or Opus).')}</div>
         {res && <div style={{ marginTop: '8px' }} data-testid="video-report">
-          <div>{res.verified ? <span class="badge real">VERIFIED</span> : <span class="badge unavailable">NOT VERIFIED</span>} <span class="small mono">{res.videoCodec} + {res.audioCodec} · {res.frames} {t('frames')} · {(res.bytes.length / 1e6).toFixed(1)} MB · {(res.ms / 1000).toFixed(1)} s</span></div>
+          <div>{res.verified ? <span class="badge real">VERIFIED</span> : <span class="badge unavailable">NOT VERIFIED</span>} <span class="small mono">{res.mode === 'copy' ? t('stream copy') : t('re-encoded')} · {res.videoCodec} + {res.audioCodec} · {res.frames} {t('frames')} · {res.savedAs ? res.savedAs : `${(res.bytes.length / 1e6).toFixed(1)} MB`} · {(res.ms / 1000).toFixed(1)} s</span></div>
           <div class="small muted">{res.checks.join(' · ')}</div>
         </div>}
       </>}

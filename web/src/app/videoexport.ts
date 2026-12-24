@@ -1,14 +1,19 @@
-// Video export: re-encodes the reference video frame by frame (seek + draw to
-// canvas, optional burned-in subtitles) with WebCodecs and muxes it with the
-// mix rendered by the shared C++ engine. Output verified with inspectMp4().
-import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
-import { store, runtime, getVideoUrl } from './store';
+// Video export.
+//  Fast path (no burned-in subtitles, MP4/MOV source with H.264/HEVC/VP9/AV1): the original video
+//  stream is copied sample by sample (no re-encoding, no quality loss) and only the new mix is
+//  encoded; big outputs stream straight to a file on disk. Minutes instead of hours for a film.
+//  Slow path (burned-in subtitles, other containers): frame-by-frame re-encode with WebCodecs.
+//  Every output is verified by parsing it again.
+import { Muxer, ArrayBufferTarget, FileSystemWritableFileStreamTarget } from 'mp4-muxer';
+import { store, runtime, getVideoUrl, getMediaBlob } from './store';
+import { demux, isMp4, readSamples } from '../core/demux';
+import { renderBlocks } from '../engine/render';
 import { byId, cueText } from '../core/model';
 import { FPS, fpsValue } from '../core/time';
 import { renderProject } from '../engine/render';
 import { inspectMp4, Mp4Info } from '../core/mp4inspect';
 
-export interface VideoExportResult { bytes: Uint8Array; info: Mp4Info; videoCodec: string; audioCodec: string; frames: number; ms: number; checks: string[]; verified: boolean }
+export interface VideoExportResult { mode: 'copy' | 'reencode'; savedAs?: string; bytes: Uint8Array; info: Mp4Info; videoCodec: string; audioCodec: string; frames: number; ms: number; checks: string[]; verified: boolean }
 
 export function videoExportSupported(): string | null {
   if (typeof VideoEncoder === 'undefined' || typeof AudioEncoder === 'undefined') return 'WebCodecs (VideoEncoder/AudioEncoder) is not available in this browser — use Chrome or Edge.';
@@ -41,8 +46,97 @@ function seekTo(v: HTMLVideoElement, t: number): Promise<void> {
   });
 }
 
-export async function exportVideo(opts: { burn: 'none' | 'cues' | 'subtitles'; onProgress?: (f: number, label: string) => void; signal?: AbortSignal }): Promise<VideoExportResult> {
+type ExportOpts = { burn: 'none' | 'cues' | 'subtitles'; onProgress?: (f: number, label: string) => void; signal?: AbortSignal; fileName?: string; forceReencode?: boolean };
+
+const MUX_CODEC = (c: string): 'avc' | 'hevc' | 'vp9' | 'av1' | null =>
+  /^avc[13]/.test(c) ? 'avc' : /^(hvc1|hev1)/.test(c) ? 'hevc' : /^vp09/.test(c) ? 'vp9' : /^av01/.test(c) ? 'av1' : null;
+
+/** Outputs above this size are written to disk while muxing instead of being built in memory. */
+const DISK_THRESHOLD = 700 << 20;
+
+export async function exportVideo(opts: ExportOpts): Promise<VideoExportResult> {
   const unsupported = videoExportSupported(); if (unsupported) throw new Error(unsupported);
+  if (opts.burn === 'none' && !opts.forceReencode) {
+    const r = await exportCopy(opts).catch(e => { if ((e as Error).name === 'AbortError') throw e; console.warn('fast export not possible, re-encoding:', e); return null; });
+    if (r) return r;
+  }
+  return exportReencode(opts);
+}
+
+async function exportCopy(opts: ExportOpts): Promise<VideoExportResult | null> {
+  const p = store.state.project; const w = runtime.wasm;
+  if (!p || !w || !p.video) throw new Error('Project has no video reference');
+  const blob = await getMediaBlob(p.video.mediaId);
+  if (!blob || !(await isMp4(blob))) return null;
+  // Ask where to save first (the browser only allows the file picker right after the click).
+  const pick = (window as unknown as { showSaveFilePicker?: (o: unknown) => Promise<FileSystemFileHandle> }).showSaveFilePicker;
+  let handle: FileSystemFileHandle | undefined;
+  if (blob.size > DISK_THRESHOLD) {
+    if (!pick) throw new Error('This video is too large to build in memory here; use the desktop app or Chrome/Edge (they can write straight to disk).');
+    handle = await pick({ suggestedName: opts.fileName ?? 'dub.mp4', types: [{ description: 'MP4 video', accept: { 'video/mp4': ['.mp4'] } }] });
+  }
+  const t0 = performance.now();
+  opts.onProgress?.(0, 'Reading video');
+  const d = await demux(blob);
+  const vt = d.video; if (!vt) return null;
+  const mc = MUX_CODEC(vt.codec); if (!mc || !vt.width || !vt.height) return null;
+  const ac = await pickAudioCodec(p.sampleRate);
+  const durSec = vt.duration || d.duration;
+  const stream = handle ? await (handle as unknown as { createWritable(): Promise<FileSystemWritableFileStream> }).createWritable() : null;
+  const target = stream ? new FileSystemWritableFileStreamTarget(stream, { chunkSize: 16 << 20 }) : new ArrayBufferTarget();
+  const muxer = new Muxer({ target, video: { codec: mc, width: vt.width, height: vt.height }, audio: { codec: ac.mux, numberOfChannels: 2, sampleRate: p.sampleRate }, fastStart: stream ? false : 'in-memory', firstTimestampBehavior: 'offset' });
+  let encError: Error | null = null;
+  const aenc = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: e => (encError = e as Error) });
+  aenc.configure(ac.cfg);
+  const start = p.video.offset, len = Math.round(durSec * p.sampleRate);
+  const audio = renderBlocks(w, p, id => runtime.pcm.get(id), start, start + len);
+  let audioUpTo = 0;   // seconds of audio already sent to the encoder
+  const pushAudioUntil = async (tSec: number) => {
+    while (audioUpTo < Math.min(tSec, durSec)) {
+      const nb = audio.next(); if (nb.done) { audioUpTo = durSec; break; }
+      const { channels: [l, r], offset } = nb.value; const n = l.length;
+      for (let o = 0; o < n; o += 4800) {
+        const k = Math.min(4800, n - o);
+        const data = new Float32Array(k * 2); data.set(l.subarray(o, o + k), 0); data.set(r.subarray(o, o + k), k);
+        const ad = new AudioData({ format: 'f32-planar', sampleRate: p.sampleRate, numberOfFrames: k, numberOfChannels: 2, timestamp: Math.round(((offset + o) / p.sampleRate) * 1e6), data });
+        aenc.encode(ad); ad.close();
+      }
+      audioUpTo = (offset + n) / p.sampleRate;
+      while (aenc.encodeQueueSize > 16) await new Promise(res => setTimeout(res, 2));
+    }
+  };
+  const meta = { decoderConfig: { codec: vt.codec, codedWidth: vt.width, codedHeight: vt.height, description: vt.description } } as EncodedVideoChunkMetadata;
+  const t0v = vt.samples.length ? Math.min(...vt.samples.slice(0, 16).map(s => s.time)) : 0;
+  let i = 0;
+  for await (const { s, data } of readSamples(blob, vt.samples)) {
+    if (opts.signal?.aborted) { await stream?.abort().catch(() => {}); throw new DOMException('Export cancelled', 'AbortError'); }
+    if (encError) throw encError;
+    await pushAudioUntil(s.time - t0v + 10);   // keep audio ~10 s ahead: tracks stay interleaved
+    muxer.addVideoChunkRaw(data, s.key ? 'key' : 'delta', Math.round((s.time - t0v) * 1e6), Math.round(s.dur * 1e6), i === 0 ? meta : undefined, Math.max(0, Math.round((s.time - s.dts) * 1e6)));
+    if (++i % 200 === 0) opts.onProgress?.(i / vt.samples.length, 'Copying video, encoding sound');
+  }
+  await pushAudioUntil(durSec + 1);
+  await aenc.flush(); aenc.close();
+  if (encError) throw encError;
+  muxer.finalize();
+  opts.onProgress?.(1, 'Checking the file');
+  let bytes = new Uint8Array(0), checkBlob: Blob;
+  if (stream) { await stream.close(); checkBlob = await handle!.getFile(); }
+  else { bytes = new Uint8Array((target as ArrayBufferTarget).buffer); checkBlob = new Blob([bytes as BlobPart]); }
+  // Verification: parse the produced file again and compare tracks and durations.
+  const back = await demux(checkBlob);
+  const bv = back.video, ba = back.audio;
+  const checks = [
+    bv ? `video track ${bv.codec} ${bv.width}×${bv.height}, ${bv.samples.length} frames copied (of ${vt.samples.length}), ${bv.duration.toFixed(3)} s` : 'NO video track',
+    ba ? `audio track ${ba.codec} ${ba.sampleRate} Hz ${ba.channels} ch, ${ba.duration.toFixed(3)} s` : 'NO audio track',
+    `source video ${durSec.toFixed(3)} s; stream copied without re-encoding`,
+  ];
+  const verified = !!bv && !!ba && bv.samples.length === vt.samples.length && Math.abs(bv.duration - durSec) < 0.1 && Math.abs(ba.duration - durSec) < 0.1;
+  const info = stream ? { tracks: [], fastStart: false } as unknown as Mp4Info : inspectMp4(bytes);
+  return { mode: 'copy', savedAs: handle?.name, bytes, info, videoCodec: vt.codec + ' (copied)', audioCodec: ac.cfg.codec, frames: vt.samples.length, ms: performance.now() - t0, checks, verified };
+}
+
+async function exportReencode(opts: ExportOpts): Promise<VideoExportResult> {
   const p = store.state.project; const w = runtime.wasm;
   if (!p || !w || !p.video) throw new Error('Project has no video reference');
   const media = byId(p.media, p.video.mediaId); const url = getVideoUrl(p.video.mediaId);
@@ -117,5 +211,5 @@ export async function exportVideo(opts: { burn: 'none' | 'cues' | 'subtitles'; o
     `expected ${durSec.toFixed(3)} s (${frames} frames @ ${fps.toFixed(3)} fps)`,
   ];
   const verified = !!vt && !!at && Math.abs(vt.durationSec - durSec) <= 1.5 / fps && Math.abs(at.durationSec - durSec) <= 0.05 && info.fastStart;
-  return { bytes, info, videoCodec: vc.cfg.codec, audioCodec: ac.cfg.codec, frames, ms: performance.now() - t0, checks, verified };
+  return { mode: 'reencode', bytes, info, videoCodec: vc.cfg.codec, audioCodec: ac.cfg.codec, frames, ms: performance.now() - t0, checks, verified };
 }

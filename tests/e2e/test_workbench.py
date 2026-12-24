@@ -209,6 +209,25 @@ async def main():
         record("export MP4 (video+audio, burned subtitles): ffprobe streams, duration, decodes cleanly, app-verified",
                kinds == ["audio", "video"] and abs(dur - 16) < 0.1 and app_ok == 1 and dec.returncode == 0 and not dec.stderr.strip(),
                f"streams={[(st.get('codec_type'), st.get('codec_name')) for st in pj.get('streams', [])]}, duration={dur:.3f}, ffmpeg-decode-errors={len(dec.stderr.strip())}")
+        # 10c. fast export (no burned subtitles): picture stream copied bit-for-bit, only sound encoded
+        await page.select_option("select[aria-label=burn]", "none")
+        async with page.expect_download(timeout=180000) as dl:
+            await page.click("[data-testid=export-video]")
+        d = await dl.value
+        fast_path = OUT / "export_fast.mp4"
+        await d.save_as(str(fast_path))
+        await page.wait_for_selector("[data-testid=video-report]", timeout=10000)
+        rep_txt = await page.inner_text("[data-testid=video-report]")
+        def vmd5(path):
+            r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0", "-c", "copy", "-f", "md5", "-"], capture_output=True, text=True)
+            return r.stdout.strip()
+        same_video = vmd5(fast_path) == vmd5(DIST_FIX / "demo_episode.mp4")
+        pj2 = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,codec_name:format=duration", "-of", "json", str(fast_path)], capture_output=True, text=True).stdout or "{}")
+        dur2 = float(pj2.get("format", {}).get("duration", 0))
+        dec2 = subprocess.run(["ffmpeg", "-v", "error", "-i", str(fast_path), "-f", "null", "-"], capture_output=True, text=True)
+        record("fast MP4 export: video bitstream identical to the source (md5), audio replaced, decodes cleanly, app-verified",
+               same_video and abs(dur2 - 16) < 0.15 and dec2.returncode == 0 and not dec2.stderr.strip() and "stream copy" in rep_txt and "VERIFIED" in rep_txt,
+               f"md5-identical={same_video}, duration={dur2:.3f}, report={rep_txt.splitlines()[0][:110]}")
         await page.screenshot(path=str(PREV / "04b_video_export.png"))
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "1.5", "-i", str(mp4_path), "-frames:v", "1", str(PREV / "04c_exported_frame_burned_subs.png")])
 

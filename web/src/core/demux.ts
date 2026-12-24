@@ -3,7 +3,7 @@
 // so a 2-hour, several-GB film costs a few MB of RAM to open. Works in workers.
 import { createFile, DataStream, MP4BoxBuffer } from 'mp4box';
 
-export interface DemuxSample { time: number; dur: number; offset: number; size: number; key: boolean }
+export interface DemuxSample { time: number; dts: number; dur: number; offset: number; size: number; key: boolean }
 export interface DemuxTrack { id: number; codec: string; timescale: number; duration: number; samples: DemuxSample[]; description?: Uint8Array; width?: number; height?: number; sampleRate?: number; channels?: number }
 export interface Demuxed { duration: number; video?: DemuxTrack; audio?: DemuxTrack }
 
@@ -47,7 +47,7 @@ export async function demux(blob: Blob): Promise<Demuxed> {
   const info = ready as { duration: number; timescale: number; videoTracks: { id: number; codec: string; timescale: number; duration: number; video?: { width: number; height: number } }[]; audioTracks: { id: number; codec: string; timescale: number; duration: number; audio?: { sample_rate: number; channel_count: number } }[] };
   const track = (t: { id: number; codec: string; timescale: number; duration: number }): DemuxTrack => {
     const trak = mp4.getTrackById(t.id) as unknown as { mdia: { minf: { stbl: { stsd: { entries: Record<string, unknown>[] } } } } };
-    const samples = mp4.getTrackSamplesInfo(t.id).map(s => ({ time: s.cts / s.timescale, dur: s.duration / s.timescale, offset: s.offset, size: s.size, key: s.is_sync }));
+    const samples = mp4.getTrackSamplesInfo(t.id).map(s => ({ time: s.cts / s.timescale, dts: s.dts / s.timescale, dur: s.duration / s.timescale, offset: s.offset, size: s.size, key: s.is_sync }));
     return { id: t.id, codec: t.codec, timescale: t.timescale, duration: t.duration / t.timescale, samples, description: description(trak.mdia.minf.stbl.stsd.entries[0]) };
   };
   const v = info.videoTracks[0], a = info.audioTracks[0];
