@@ -1,7 +1,7 @@
 // Automatic project preparation and automatic take processing.
 // Everything here is heuristic (no ML): results are suggestions marked in the
 // project (origin 'vad', notes, "Speaker N" characters) and fully editable.
-import { store, runtime, edit, getVideoUrl, saveNow, getDb, computePeaks, toast, getMediaBlob } from './store';
+import { store, runtime, edit, getVideoUrl, saveNow, getDb, computePeaks, toast, getMediaBlob, setStep, AnalysisStep } from './store';
 import { byId, Project, uid, MediaAsset, ID, ProjectSettings } from '../core/model';
 import { mixToMono, firstOnset, VadRegion } from '../core/vad';
 import { alignCuesToSpeech, detectSceneCuts } from '../core/autoanalysis';
@@ -122,6 +122,14 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
   const r = p.sampleRate;
   const orig = originalPcm(p);
   const vblob = p.video ? await getMediaBlob(p.video.mediaId) : undefined;
+  const vm = p.video && byId(p.media, p.video.mediaId);
+  const steps: AnalysisStep[] = [{ id: 'import', state: 'done' }];
+  if (!orig && vblob) steps.push({ id: 'decode', state: 'wait' });
+  steps.push({ id: 'speech', state: 'wait' });
+  if (opts.speakers !== 'off') steps.push({ id: 'voices', state: 'wait' });
+  if (opts.scenes && vm) steps.push({ id: 'scenes', state: 'wait' });
+  steps.push({ id: 'cues', state: 'wait' });
+  store.set({ steps });
   type Cluster = { k: number; silhouette: number; labels: number[] };
   let found = null as Cluster | null;
   // Speech/voices (background worker) and scene cuts (video decoder) are independent: run them at the same time.
@@ -137,15 +145,23 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
     if (!src && vblob && p.video) {
       prog.audio = 'Decoding audio'; show();
       try {
-        const x16 = await tracked(audioJobs, startAudioDecode(vblob, (stage, f) => { prog.audio = `${stage} ${pct(f)}`; show(); }));
+        setStep('decode', 'run', 0);
+        const x16 = await tracked(audioJobs, startAudioDecode(vblob, (stage, f) => { prog.audio = `${stage} ${pct(f)}`; show(); setStep('decode', 'run', f); }));
+        setStep('decode', x16?.length ? 'done' : 'error');
         if (x16?.length) { src = { mono: x16, rate: 16000, offset: p.video.offset }; rep.log.push(`Audio decoded from the video file (${(x16.length / 16000 / 60).toFixed(1)} min, streaming)`); }
       } catch (e) { if ((e as Error).name === 'AbortError') throw e; rep.log.push(`Audio decode failed: ${(e as Error).message}`); }
     }
-    if (!src) { rep.log.push('No Original track audio — speech/voice analysis skipped'); prog.audio = undefined; show(); return; }
+    if (!src) { rep.log.push('No Original track audio — speech/voice analysis skipped'); prog.audio = undefined; show(); setStep('speech', 'skip', undefined, 'no audio'); setStep('voices', 'skip'); return; }
+    setStep('speech', 'run', 0);
     prog.audio = 'Analysing original audio'; show();
     await new Promise(res => setTimeout(res, 0));
     rep.original = w.analyze([src.mono], src.rate);
-    currentJob = startAnalysis(src.mono, src.rate, { engine: policy.engine, speakers: opts.speakers }, (stage, f) => { prog.audio = `${stage} ${pct(f)}`; show(); });
+    currentJob = startAnalysis(src.mono, src.rate, { engine: policy.engine, speakers: opts.speakers }, (stage, f) => {
+      prog.audio = `${stage} ${pct(f)}`; show();
+      if (stage === 'Resampling') setStep('speech', 'run', 0.05 * f);
+      else if (stage.startsWith('Speech detection')) setStep('speech', 'run', 0.05 + 0.95 * f);
+      else if (stage === 'Voice features') { setStep('speech', 'done'); setStep('voices', 'run', f); }
+    });
     try {
       const res = await currentJob.promise;
       const k = r / src.rate;   // analysis rate -> project samples
@@ -154,7 +170,8 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
       if (res.engineNote) rep.log.push(res.engineNote);
       rep.engine = res.engine;
       if (opts.speakers !== 'off') found = { k: res.k, silhouette: res.silhouette, labels: res.labels };
-    } catch (e) { sceneSignal.cancelled = true; throw e; }
+      setStep('speech', 'done', 1, `${rep.speechRegions.length}`); setStep('voices', 'done', 1, `${res.k}`);
+    } catch (e) { sceneSignal.cancelled = true; setStep('speech', 'error'); throw e; }
     finally { currentJob = null; prog.audio = undefined; show(); }
   })();
 
@@ -164,21 +181,22 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
   const videoTask = (async () => {
     if (!(opts.scenes && vmedia && vurl)) return;
     prog.video = 'Scanning video for scene cuts'; show();
+    setStep('scenes', 'run', 0);
     try {
       // Fast path: keyframes only, decoded with WebCodecs in a worker. Null -> this file/browser
       // needs the playback scan (WebM/MKV, no WebCodecs, unsupported codec).
       let fast: number[] | null = null;
       if (vblob) {
         const t1 = performance.now();
-        try { fast = await tracked(videoJobs, startSceneScan(vblob, (_s, f) => { prog.video = `Scanning video ${pct(f)}`; show(); })); }
+        try { fast = await tracked(videoJobs, startSceneScan(vblob, (_s, f) => { prog.video = `Scanning video ${pct(f)}`; show(); setStep('scenes', 'run', f); })); }
         catch (e) { if ((e as Error).name === 'AbortError') { rep.log.push('Scene scan stopped'); return; } rep.log.push(`Keyframe scan failed (${(e as Error).message}); playback scan used`); }
         if (fast) rep.log.push(`${fast.length} scene cuts (keyframe scan, ${((performance.now() - t1) / 1000).toFixed(1)} s)`);
       }
       if (fast) { sceneTimes = fast; return; }
-      sceneTimes = await scanSceneCuts(vurl, vmedia.durationSec, (f, eta) => { prog.video = `Scanning video ${pct(f)}${fmtEta(eta)}`; show(); }, sceneSignal);
+      sceneTimes = await scanSceneCuts(vurl, vmedia.durationSec, (f, eta) => { prog.video = `Scanning video ${pct(f)}${fmtEta(eta)}`; show(); setStep('scenes', 'run', f); }, sceneSignal);
       rep.log.push(sceneSignal.cancelled ? 'Scene scan stopped' : `${sceneTimes.length} scene cuts (playback scan)`);
     } catch (e) { rep.log.push(`Scene scan skipped: ${(e as Error).message}`); }
-    finally { prog.video = undefined; show(); }
+    finally { prog.video = undefined; show(); setStep('scenes', sceneSignal.cancelled && !sceneTimes.length ? 'skip' : 'done', 1, `${sceneTimes.length}`); }
   })();
   sceneScan = sceneSignal;
   try { await Promise.all([audioTask, videoTask]); }
@@ -225,6 +243,7 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
   });
   await saveNow();
   rep.ms = performance.now() - t0;
+  setStep('cues', 'done', 1, `${rep.cuesCreated || rep.cuesAligned}`);
   console.info(`[autoprep] ${(rep.ms / 1000).toFixed(1)} s: ${rep.log.join(" | ")}`);
   return rep;
 }
