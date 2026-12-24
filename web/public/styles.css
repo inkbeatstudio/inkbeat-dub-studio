@@ -333,3 +333,11 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 .recdot::before { content: ""; }
 .drop-hint { animation: fade var(--t-med) ease; }
 .app[data-layout="phone"] .tabs-slot { order: 4; }
+
+/* take quality */
+.qc-score { display: inline-grid; place-items: center; min-width: 34px; height: 26px; border-radius: 99px; font: 700 .85em var(--mono); color: #fff; animation: pop 400ms var(--ease); }
+.qc-score.good { background: var(--ok); } .qc-score.mid { background: var(--warn); color: #000; } .qc-score.bad { background: var(--err); }
+.qc-issues { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 2px; }
+.qc-issue { font-size: .85em; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--border); }
+.qc-issue.sev3 { border-color: var(--err); color: var(--err); } .qc-issue.sev2 { border-color: var(--warn); color: var(--warn); }
+.len-hint { margin-top: 6px; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 12%, transparent); border-left: 3px solid var(--warn); font-size: .9em; animation: ws-in var(--t-med) var(--ease); }

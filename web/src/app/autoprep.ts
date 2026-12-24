@@ -5,6 +5,7 @@ import { store, runtime, edit, getVideoUrl, saveNow, getDb, computePeaks, toast,
 import { byId, Project, uid, MediaAsset, ID, ProjectSettings } from '../core/model';
 import { mixToMono, firstOnset, VadRegion } from '../core/vad';
 import { alignCuesToSpeech, detectSceneCuts } from '../core/autoanalysis';
+import { assessTake, bestTake, TakeIssue } from '../core/takeqc';
 import { encodeWav } from '../core/wav';
 import { msToSamples } from '../core/time';
 import * as E from '../core/edit';
@@ -295,6 +296,29 @@ export async function autoProcessTake(takeId: ID): Promise<string[]> {
   if (cfg.duck) log.push('original ducked');
   await saveNow();
   return log;
+}
+
+/** Score a take (fit, level, clipping, noise, cut start/end) and make the best take of its cue the
+ *  selected one, unless the user already approved another take. Returns the score and issues. */
+export async function assessAndPick(takeId: ID): Promise<{ score: number; issues: TakeIssue[]; best: boolean } | null> {
+  const p = store.state.project; const w = runtime.wasm;
+  const tk = p && byId(p.takes, takeId); const clip = tk && byId(p.clips, tk.clipId); const cue = tk && byId(p.cues, tk.cueId);
+  const pcm = clip && runtime.pcm.get(clip.mediaId);
+  if (!p || !w || !tk || !clip || !cue || !pcm) return null;
+  const mono = mixToMono(pcm).subarray(clip.srcOffset, clip.srcOffset + clip.length);
+  const clipped = w.analyze([mono], p.sampleRate).clippedSamples;
+  const q = assessTake(mono, p.sampleRate, cue.start - clip.start, cue.end - cue.start, clipped);
+  let best = false;
+  edit('Take quality check', d => {
+    const t = byId(d.takes, takeId); if (!t) return;
+    t.qc = { score: q.score, issues: q.issues };
+    const c = byId(d.cues, cue.id); if (!c) return;
+    const sel = byId(d.takes, c.selectedTakeId);
+    if (sel?.status === 'approved' && sel.id !== takeId) return;
+    const b = bestTake(d.takes.filter(x => x.cueId === c.id && x.status !== 'rejected'));
+    if (b) { E.selectTake(d, c.id, b.id); best = b.id === takeId; }
+  });
+  return { score: q.score, issues: q.issues, best };
 }
 
 export { toast };
