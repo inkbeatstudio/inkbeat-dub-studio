@@ -93,13 +93,19 @@ async function exportCopy(opts: ExportOpts): Promise<VideoExportResult | null> {
   const audio = renderBlocks(w, p, id => runtime.pcm.get(id), start, start + len);
   // Long films keep their original sound in the video file (not in the engine): stream-decode it and
   // mix it in, block by block, exactly as it plays from the video during editing.
-  const origStream = p.video.audioMode === 'element' && d.audio ? audioStream(blob, d.audio, w, p.sampleRate) : null;
+  let src: { blob: Blob; track: typeof d.audio } = { blob, track: d.audio };
+  if (p.video.audioMode === 'element' && p.video.altAudioId) {   // background without voices replaces the film's sound
+    const ab = await getMediaBlob(p.video.altAudioId);
+    if (ab) { const ad = await demux(ab); if (ad.audio) src = { blob: ab, track: ad.audio }; }
+  }
+  const origGain = p.video.volume ?? 1;
+  const origStream = p.video.audioMode === 'element' && src.track ? audioStream(src.blob, src.track, w, p.sampleRate) : null;
   let audioUpTo = 0;   // seconds of audio already sent to the encoder
   const pushAudioUntil = async (tSec: number) => {
     while (audioUpTo < Math.min(tSec, durSec)) {
       const nb = audio.next(); if (nb.done) { audioUpTo = durSec; break; }
       const { channels: [l, r], offset } = nb.value; const n = l.length;
-      if (origStream) { const [ol, or] = await origStream.read(n); for (let i = 0; i < n; i++) { l[i] += ol[i]; r[i] += or[i]; } }
+      if (origStream) { const [ol, or] = await origStream.read(n); for (let i = 0; i < n; i++) { l[i] += ol[i] * origGain; r[i] += or[i] * origGain; } }
       for (let o = 0; o < n; o += 4800) {
         const k = Math.min(4800, n - o);
         const data = new Float32Array(k * 2); data.set(l.subarray(o, o + k), 0); data.set(r.subarray(o, o + k), k);
@@ -136,7 +142,7 @@ async function exportCopy(opts: ExportOpts): Promise<VideoExportResult | null> {
     bv ? `video track ${bv.codec} ${bv.width}×${bv.height}, ${bv.samples.length} frames copied (of ${vt.samples.length}), ${bv.duration.toFixed(3)} s` : 'NO video track',
     ba ? `audio track ${ba.codec} ${ba.sampleRate} Hz ${ba.channels} ch, ${ba.duration.toFixed(3)} s` : 'NO audio track',
     `source video ${durSec.toFixed(3)} s; stream copied without re-encoding`,
-    ...(origStream ? ['original sound streamed from the video file and mixed in'] : []),
+    ...(origStream ? [src.blob === blob ? 'original sound streamed from the video file and mixed in' : 'background without voices streamed and mixed in'] : []),
   ];
   const verified = !!bv && !!ba && bv.samples.length === vt.samples.length && Math.abs(bv.duration - durSec) < 0.1 && Math.abs(ba.duration - durSec) < 0.1;
   const info = stream ? { tracks: [], fastStart: false } as unknown as Mp4Info : inspectMp4(bytes);

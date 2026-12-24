@@ -268,7 +268,7 @@ export async function getMediaBlob(id: string): Promise<Blob | undefined> {
 }
 /** Copy the file into app storage so the project reopens on its own. When the disk/quota is full the
  *  import still works for this session; the user relinks the file next time instead of losing it. */
-async function storeMedia(asset: MediaAsset, blob: Blob): Promise<boolean> {
+export async function storeMedia(asset: MediaAsset, blob: Blob): Promise<boolean> {
   sessionBlobs.set(asset.id, blob);
   if (!db) return false;
   try { await db.putMedia(asset.id, blob); return true; }

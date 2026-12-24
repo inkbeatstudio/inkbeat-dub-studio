@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { separateBackground, stft, istftAdd, HOP } from '../src/core/spleeter';
+import { separateBackground, stft, istftAdd, HOP, SpleeterStream } from '../src/core/spleeter';
 
 class Tensor { constructor(public type: string, public data: Float32Array, public dims: number[]) {} }
 const ort = { Tensor, InferenceSession: { create: async () => { throw new Error('unused'); } } } as any;
@@ -21,5 +21,16 @@ describe('Spleeter pipeline (mock models)', () => {
     const gone = await separateBackground(ort, { vocals: session(m => m), accompaniment: session(m => new Float32Array(m.length)) }, L, R);
     let e = 0; for (let i = 8192; i < n - 8192; i++) e = Math.max(e, Math.abs(gone[1][i]));
     expect(e).toBeLessThan(1e-3);
+  });
+  it('streaming in odd block sizes gives continuous output of the right length', async () => {
+    const n = 44100 * 20 + 123, L = new Float32Array(n).map((_, i) => Math.sin(i * 0.013) * 0.3);
+    const parts: Float32Array[] = [];
+    const st = new SpleeterStream(ort, { vocals: session(m => new Float32Array(m.length)), accompaniment: session(m => m) }, l => parts.push(l));
+    for (let i = 0; i < n; i += 9999) await st.push(L.subarray(i, i + 9999), L.subarray(i, i + 9999));
+    await st.finish();
+    const out = new Float32Array(parts.reduce((a, p) => a + p.length, 0)); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
+    expect(out.length).toBe(n);
+    let md = 0; for (let i = 8192; i < n - 8192; i++) md = Math.max(md, Math.abs(out[i] - L[i]));
+    expect(md).toBeLessThan(1e-3);
   });
 });

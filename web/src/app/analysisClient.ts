@@ -157,3 +157,7 @@ export function startSeparation(L: Float32Array, R: Float32Array, rate: number, 
 /** Keyframe thumbnails (JPEG blobs) for the given times in seconds. */
 export const startThumbs = (blob: Blob, times: number[]) =>
   single<{ time: number; jpeg: Blob }[]>({ type: 'thumbs', blob, times }, 'thumbs', m => m.items as { time: number; jpeg: Blob }[]);
+
+/** Background without voices of a long film, processed in parts; returns a compressed audio file (M4A). */
+export const startSeparationLong = (blob: Blob, onProgress?: (stage: string, f: number) => void) =>
+  single<{ blob: Blob; codec: string; seconds: number }>({ type: 'separateLong', blob, wasmUrl: new URL('ib_engine.wasm', location.href).href, ortPath: new URL('ort/', location.href).href, models: SEPARATION_MODELS }, 'separatedFile', m => ({ blob: m.blob as Blob, codec: m.codec as string, seconds: m.seconds as number }), onProgress);
