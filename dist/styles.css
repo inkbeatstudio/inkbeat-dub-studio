@@ -341,3 +341,6 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 .qc-issue { font-size: .85em; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--border); }
 .qc-issue.sev3 { border-color: var(--err); color: var(--err); } .qc-issue.sev2 { border-color: var(--warn); color: var(--warn); }
 .len-hint { margin-top: 6px; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 12%, transparent); border-left: 3px solid var(--warn); font-size: .9em; animation: ws-in var(--t-med) var(--ease); }
+
+.cue-thumb { width: 64px; height: 36px; border-radius: 4px; object-fit: cover; flex: none; background: var(--elevated); animation: fade var(--t-med) ease; }
+.cueitem:has(.cue-thumb) { grid-template-columns: 40px 64px 1fr auto; }

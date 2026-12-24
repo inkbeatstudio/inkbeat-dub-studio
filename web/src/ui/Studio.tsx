@@ -10,6 +10,7 @@ import { t } from './i18n';
 import { Timeline } from './Timeline';
 import { lengthCheck } from '../core/takeqc';
 import { issueText, scoreClass } from './takeIssues';
+import { thumbFor, ensureThumbs, onThumbs } from '../app/thumbs';
 
 export function currentCue(p: Project, pos: number): Cue | undefined {
   return p.cues.find(c => pos >= c.start && pos < c.end);
@@ -177,6 +178,10 @@ export function addCueAtPlayhead() {
 
 export function CueList() {
   const p = useStore(s => s.project)!;
+  const [, bump] = useState(0);
+  const bg = useStore(s => s.bgTask);
+  useEffect(() => onThumbs(() => bump(x => x + 1)), []);
+  useEffect(() => { if (!bg) ensureThumbs(); }, [p.cues.length, p.video?.mediaId, bg]);
   const sel = useStore(s => s.sel);
   const [filter, setFilter] = useState('');
   const playing = useTransport(s => (s.playing ? currentCue(store.state.project!, s.pos)?.id : undefined));
@@ -191,6 +196,7 @@ export function CueList() {
           return (
             <div class={`cueitem ${sel.cueId === c.id ? 'sel' : ''}`} style={playing === c.id ? { background: 'var(--elevated)' } : undefined} onClick={() => { store.set({ sel: { ...sel, cueId: c.id } }); seek(Math.max(0, c.start - msToSamples(p.settings.preRollMs, p.sampleRate))); }}>
               <span class="n">{String(c.number).padStart(3, '0')}</span>
+              {p.video && (() => { const u = thumbFor(p.video!.mediaId, Math.max(0, (c.start - p.video!.offset) / p.sampleRate)); return u ? <img class="cue-thumb" src={u} alt="" loading="lazy" /> : <span class="cue-thumb skeleton" aria-hidden="true" />; })()}
               <div style={{ minWidth: 0 }}>
                 <div class="small" style={{ color: ch?.color ?? 'var(--text2)' }}>{ch?.name ?? '—'} <span class="muted mono">{formatClock(c.start, p.sampleRate)}</span></div>
                 <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{cueText(c) || <span class="muted">…</span>}</div>

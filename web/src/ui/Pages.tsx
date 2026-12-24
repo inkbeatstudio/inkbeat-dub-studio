@@ -7,6 +7,7 @@ import { renderProject } from '../engine/render';
 import { loudnessCorrection, retakeRows } from '../core/library';
 import { toCSV } from '../core/subtitles';
 import { FX } from '../engine/fxparams';
+import { TEMPLATES } from '../core/templates';
 import { exportAudio, exportSubtitles, exportCueSheet, exportReaper, exportArchive, exportActor, exportRange, ExportReport } from '../app/exporter';
 import { CAPABILITIES, MODEL_CANDIDATES } from '../app/capabilities';
 import { pickFiles } from '../app/media';
@@ -23,6 +24,7 @@ export function Projects() {
   const unfinished = useStore(s => s.unfinished);
   const [name, setName] = useState('');
   const [fps, setFps] = useState<FpsId>('25');
+  const [tpl, setTpl] = useState('film');
   const [revs, setRevs] = useState<{ rev: number; savedAt: string; size: number }[]>([]);
   useEffect(() => { refreshProjects(); }, []);
   useEffect(() => { const db = getDb(); if (db && current) db.listRevisions(current.id).then(setRevs); }, [current?.id, current?.modifiedAt]);
@@ -31,9 +33,12 @@ export function Projects() {
       <div class="col">
         <Panel title={t('New project')}>
           <div class="row">
-            <input type="text" placeholder={t('Project name (e.g. Series S01E01)')} value={name} onInput={e => setName((e.target as HTMLInputElement).value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') newProject(name, fps); }} data-testid="new-name" style={{ maxWidth: '320px' }} />
+            <input type="text" placeholder={t('Project name (e.g. Series S01E01)')} value={name} onInput={e => setName((e.target as HTMLInputElement).value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') newProject(name, fps, tpl); }} data-testid="new-name" style={{ maxWidth: '320px' }} />
             <div style={{ width: '130px' }}><Select label="fps" value={fps} options={Object.values(FPS).map(f => [f.id, f.label + ' fps'] as [FpsId, string])} onChange={setFps} /></div>
-            <Btn kind="primary" data-testid="create-project" onClick={() => newProject(name || t('Untitled'), fps)}>{t('Create')}</Btn>
+            <div style={{ width: '190px' }}><Select label={t('Template')} value={tpl} options={TEMPLATES.map(x => [x.id, t(x.name)] as [string, string])} onChange={setTpl} /></div>
+            <Btn kind="primary" data-testid="create-project" onClick={() => newProject(name || t('Untitled'), fps, tpl)}>{t('Create')}</Btn>
+          </div>
+          <div class="small muted" style={{ marginTop: '4px' }}>{t(TEMPLATES.find(x => x.id === tpl)?.note ?? '')}
           </div>
           <div class="row" style={{ marginTop: '10px' }}>
             <Btn onClick={loadDemo} data-testid="load-demo">▶ {t('Open demo project')}</Btn><span class="demo-label">DEMO</span><span class="small muted">{t('generated test video, tones and subtitles')}</span>

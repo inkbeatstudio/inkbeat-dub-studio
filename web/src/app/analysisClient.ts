@@ -153,3 +153,7 @@ export function startSeparation(L: Float32Array, R: Float32Array, rate: number, 
   }).finally(() => t.kill());
   return { promise, pause: () => t.post({ type: 'pause' }), resume: () => t.post({ type: 'resume' }), cancel: () => { t.post({ type: 'cancel' }); setTimeout(() => rej(new DOMException('Analysis cancelled', 'AbortError')), 1500); } };
 }
+
+/** Keyframe thumbnails (JPEG blobs) for the given times in seconds. */
+export const startThumbs = (blob: Blob, times: number[]) =>
+  single<{ time: number; jpeg: Blob }[]>({ type: 'thumbs', blob, times }, 'thumbs', m => m.items as { time: number; jpeg: Blob }[]);

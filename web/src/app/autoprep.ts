@@ -248,6 +248,7 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
   rep.ms = performance.now() - t0;
   setStep('cues', 'done', 1, `${rep.cuesCreated || rep.cuesAligned}`);
   console.info(`[autoprep] ${(rep.ms / 1000).toFixed(1)} s: ${rep.log.join(" | ")}`);
+  import('./diagnostics').then(d => d.noteTiming('auto-prepare', rep.ms, rep.log.join(' | ').replace(/\(([^)]*\.(mp4|mov|wav))\)/gi, ''))).catch(() => {});
   return rep;
 }
 

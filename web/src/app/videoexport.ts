@@ -140,6 +140,7 @@ async function exportCopy(opts: ExportOpts): Promise<VideoExportResult | null> {
   ];
   const verified = !!bv && !!ba && bv.samples.length === vt.samples.length && Math.abs(bv.duration - durSec) < 0.1 && Math.abs(ba.duration - durSec) < 0.1;
   const info = stream ? { tracks: [], fastStart: false } as unknown as Mp4Info : inspectMp4(bytes);
+  import('./diagnostics').then(m => m.noteTiming('video export (copy)', performance.now() - t0, `${vt.samples.length} frames, ${durSec.toFixed(0)} s, verified=${verified}`)).catch(() => {});
   return { mode: 'copy', savedAs: handle?.name, bytes, info, videoCodec: vt.codec + ' (copied)', audioCodec: ac.cfg.codec, frames: vt.samples.length, ms: performance.now() - t0, checks, verified };
 }
 

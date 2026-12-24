@@ -38,6 +38,8 @@ export interface AppState {
   importing?: boolean;
   /** Simple mode (few steps, everything automatic) or the full studio with every tool. */
   ui: 'simple' | 'expert';
+  /** Keyboard shortcuts overlay visible. */
+  shortcuts?: boolean;
   /** First-run welcome tour visible. */
   tour: boolean;
   /** Structured progress of the automatic analysis, for the step checklist. */
@@ -144,8 +146,10 @@ function setProject(p: Project, keepHistory = false) {
   db?.kvSet('lastProject', p.id).catch(() => {});
 }
 
-export async function newProject(name: string, fps: FpsId = '25') {
+export async function newProject(name: string, fps: FpsId = '25', template = 'film') {
   const p = createProject(name || 'Untitled', fps);
+  const { applyTemplate } = await import('../core/templates');
+  p.settings = applyTemplate(p.settings, template);
   setProject(p);
   await saveNow();
   store.set({ workspace: store.state.ui === 'simple' ? 'home' : 'studio', sel: {}, lastAuto: undefined, steps: [] });
