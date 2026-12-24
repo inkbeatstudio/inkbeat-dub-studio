@@ -65,6 +65,10 @@ export interface Marker { id: ID; pos: number; name: string; color: string }
 export interface VideoRef {
   mediaId: ID; offset: number; // samples: timeline position where video t=0 sits
   audioMode: 'engine' | 'element';
+  /** 'element' mode (long films): level of the film's own sound, 0..1 (default 1). */
+  volume?: number;
+  /** 'element' mode: compressed audio file (media id) played instead of the film's sound, e.g. the background without voices. */
+  altAudioId?: ID;
 }
 
 export interface ProjectSettings {

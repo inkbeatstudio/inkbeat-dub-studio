@@ -108,6 +108,38 @@ async def main():
         sep_ok = min(drops) >= 8 and abs(report["music_change_db"]) <= 4 and sep["originalMuted"]
         report["separation_ok"] = sep_ok
         report["ok"] = report["mean_recall"] >= 0.6 and cyr and simple_ok and sep_ok
+        # Long film (21 min, sound stays in the file): voice removal in parts + export with the background.
+        import os, subprocess, base64
+        long_film = os.environ.get("LONG_FILM")
+        if long_film:
+            ctx3 = await b.new_context(accept_downloads=True)
+            lp = await ctx3.new_page()
+            lp.on("console", lambda m: print("long:", m.text[:200]) if m.type == "error" else None)
+            await lp.goto(URL + "?lang=uk&tour=0&debug=1")
+            async with lp.expect_file_chooser() as fc:
+                await lp.click("[data-testid=choose-video]")
+            await (await fc.value).set_files(long_film)
+            await lp.wait_for_selector("[data-testid=voice-removal-run]", timeout=900000)
+            t0 = time.time(); await lp.click("[data-testid=voice-removal-run]")
+            await lp.wait_for_selector(".toast:has-text('голоси оригіналу прибрано')", timeout=3600000)
+            report["long_separation_s"] = round(time.time() - t0, 1)
+            await lp.click("[data-testid=step-export]")
+            t0 = time.time()
+            async with lp.expect_download(timeout=1800000) as dl:
+                await lp.click("[data-testid=simple-export-video]")
+            outp = str(ROOT / "long_out.mp4"); await (await dl.value).save_as(outp)
+            report["long_export_s"] = round(time.time() - t0, 1)
+            def mean_db(path, start, dur):
+                r = subprocess.run(["ffmpeg", "-hide_banner", "-ss", str(start), "-t", str(dur), "-i", path, "-vn", "-af", "volumedetect", "-f", "null", "-"], capture_output=True, text=True)
+                m = re.search(r"mean_volume: (-?[\d.]+) dB", r.stderr); return float(m.group(1)) if m else None
+            win = {"speech60": (60.5, 2.0), "speech600": (600.5, 2.0), "speech1200": (1200.5, 1.8), "music300": (305, 20)}
+            report["long_levels"] = {k: {"original": mean_db(long_film, *v), "export": mean_db(outp, *v)} for k, v in win.items()}
+            drops = [report["long_levels"][k]["original"] - report["long_levels"][k]["export"] for k in ("speech60", "speech600", "speech1200")]
+            report["long_voice_drop_db"] = drops
+            report["long_music_change_db"] = report["long_levels"]["music300"]["original"] - report["long_levels"]["music300"]["export"]
+            report["long_ok"] = min(drops) >= 8 and abs(report["long_music_change_db"]) <= 4
+            report["ok"] = report["ok"] and report["long_ok"]
+            await ctx3.close()
         await b.close()
     (ROOT / "ml_online_report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
     print(json.dumps(report, ensure_ascii=False, indent=2))

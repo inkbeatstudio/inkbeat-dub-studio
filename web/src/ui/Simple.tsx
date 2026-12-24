@@ -1,7 +1,7 @@
 // Simple mode: three steps (Video → Voice-over → Finished video), everything else automatic.
 // A first-time user only has to drop a video; projects, analysis, cues and voices are created for them.
 import { useEffect, useState } from 'preact/hooks';
-import { store, useStore, importFiles, openProject, finishTour, setUi, AnalysisStep, Workspace, toast, runAutoPrepare } from '../app/store';
+import { store, useStore, importFiles, openProject, finishTour, setUi, AnalysisStep, Workspace, toast, runAutoPrepare, edit } from '../app/store';
 import { pickFiles, downloadBytes } from '../app/media';
 import { exportVideo, videoExportSupported } from '../app/videoexport';
 import { exportAudio, exportRange, exportSubtitles } from '../app/exporter';
@@ -221,11 +221,14 @@ export function VoiceRemoval({ compact = false }: { compact?: boolean }) {
   const [f, setF] = useState<number | null>(null);
   const [stage, setStage] = useState('');
   const [err, setErr] = useState('');
-  const done = p.tracks.some(x => x.name === 'Background (no voices)' && p.clips.some(c => c.trackId === x.id));
-  const hasOrig = p.clips.some(c => p.tracks.find(x => x.id === c.trackId)?.kind === 'original');
+  const long = p.video?.audioMode === 'element';
+  const done = long ? !!p.video?.altAudioId : p.tracks.some(x => x.name === 'Background (no voices)' && p.clips.some(c => c.trackId === x.id));
+  const hasOrig = long || p.clips.some(c => p.tracks.find(x => x.id === c.trackId)?.kind === 'original');
   if (!hasOrig && !done) return null;
+  const [t0, setT0] = useState(0);
+  const eta = f !== null && f > 0.03 && t0 ? ((performance.now() - t0) / 1000) * (1 - f) / f : null;
   const run = async () => {
-    setErr(''); setF(0);
+    setErr(''); setF(0); setT0(performance.now());
     store.set({ bgTask: 'Separating voices from the background' });
     try {
       const { removeOriginalVoices } = await import('../app/autoprep');
@@ -237,8 +240,9 @@ export function VoiceRemoval({ compact = false }: { compact?: boolean }) {
   return (
     <section class={compact ? '' : 'card'} data-testid="voice-removal">
       {!compact && <h3 style={{ margin: '0 0 6px' }}>🎚 {t('Background without the original voices')}</h3>}
-      {done ? <div class="row small"><span class="check">✓</span> {t('Ready: a “Background (no voices)” track replaces the original sound in your mix.')}</div>
-        : f !== null ? <div class="row" style={{ gap: '10px' }}><ProgressRing f={f} size={34} stroke={4} /><div><b>{t(stage || 'Preparing')}</b><div class="small muted">{t('Runs in the background; you can keep working.')}</div></div></div>
+      {done ? <div class="row small"><span class="check">✓</span> {long ? t('Ready: the background without voices plays instead of the film’s sound (in the editor and in the saved video).') : t('Ready: a “Background (no voices)” track replaces the original sound in your mix.')}
+          {long && <Btn small onClick={() => edit('Restore the film sound', d => { if (d.video) d.video.altAudioId = undefined; })}>{t('Use the original sound again')}</Btn>}</div>
+        : f !== null ? <div class="row" style={{ gap: '10px' }}><ProgressRing f={f} size={34} stroke={4} /><div><b>{t(stage || 'Preparing')}</b> <span class="mono small">{Math.round(f * 100)}%{eta !== null ? ` · ~${eta < 90 ? Math.round(eta) + ' ' + t('s') : Math.round(eta / 60) + ' ' + t('min')}` : ''}</span><div class="small muted">{t('Runs in the background; you can keep working.')}</div></div></div>
         : <>
           {!compact && <div class="muted small">{t('Removes the voices from the original sound and keeps music, steps and ambience, so only your voice-over is heard. The model downloads once (about 20–40 MB). Quality depends on the film; some voice residue or music loss is possible.')}</div>}
           <div style={{ marginTop: compact ? 0 : '10px' }}><Btn kind={compact ? '' : 'primary'} data-testid="voice-removal-run" onClick={run}>{t('Remove the original voices')}</Btn></div>
