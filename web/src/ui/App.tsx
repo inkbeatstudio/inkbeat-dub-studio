@@ -16,7 +16,7 @@ import { Actions } from './Actions';
 import { MediaLib } from './MediaLib';
 import { Analysis } from './Analysis';
 import { UpdateBanner } from './UpdateBanner';
-import { BackgroundTask } from './BackgroundTask';
+import { BackgroundTask, translateProgress } from './BackgroundTask';
 import { Stepper, Tour, SimpleHome, SimpleExport, RecordHint } from './Simple';
 import { initUpdates } from '../app/updates';
 import { t } from './i18n';
@@ -173,7 +173,7 @@ export function App() {
       {simple ? <div class="statusbar slim" /> : <StatusBar />}
       <div class="toasts" role="status">{s.toasts.map(x => <div class={`toast ${x.kind}`}>{x.text}</div>)}</div>
       <BackgroundTask />
-      {s.busy && <div class="busy"><div class="busy-card"><Spinner size={22} /><span>{s.busy}</span></div></div>}
+      {s.busy && <div class="busy"><div class="busy-card"><Spinner size={22} /><span>{translateProgress(s.busy)}</span></div></div>}
       <Tour />
       {drop && <div class="drop-hint">{t('Drop video, audio or subtitle files to import')}</div>}
     </div>

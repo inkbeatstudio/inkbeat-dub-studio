@@ -381,8 +381,18 @@ export async function commitTake(cueId: ID, channels: Float32Array[], recordStar
   const ok = edit(`Take for cue ${cue?.number}`, d => { takeId = E.addTake(d, cueId, asset, recordStart, latencyMs, input).id; });
   await saveNow();
   if (ok && takeId && input !== 'recovered') {
+    store.set({ bgTask: 'Processing take' });
     try { const { autoProcessTake } = await import('./autoprep'); const log = await autoProcessTake(takeId); if (log.length) toast(`${tr('Auto-processed')}: ${log.join(', ')}`, 'info', 7000); }
     catch (e) { toast('Auto-process failed (take kept unprocessed): ' + (e as Error).message, 'warn'); }
+    finally { store.set({ bgTask: undefined }); }
+    // Simple mode: move on to the next line that has no take yet (recording is never started by itself).
+    const q = store.state.project;
+    if (store.state.ui === 'simple' && q && cue) {
+      const done = new Set(q.takes.map(x => x.cueId));
+      const next = [...q.cues].sort((a, b) => a.start - b.start).find(c => c.start > cue.start && !done.has(c.id));
+      if (next) { store.set({ sel: { ...store.state.sel, cueId: next.id } }); seek(Math.max(0, next.start - Math.round(q.settings.preRollMs * q.sampleRate / 1000))); }
+      else if (q.cues.every(c => done.has(c.id))) toast(tr('All lines are recorded! Step 3 saves the finished video.'), 'ok', 9000);
+    }
   }
   return ok;
 }

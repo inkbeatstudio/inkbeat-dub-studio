@@ -326,3 +326,10 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
   .spinner { animation: spin 1.6s linear infinite !important; animation-iteration-count: infinite !important; animation-duration: 1.6s !important; }
 }
 [data-tier="lite"] .dropzone-icon, [data-tier="lite"] .tour-icon, [data-tier="lite"] .boot-logo, [data-tier="lite"] .pbar-fill::after, [data-tier="lite"] .skeleton { animation: none; }
+
+.countdown { animation: count-pop 900ms var(--ease); }
+@keyframes count-pop { 0% { transform: scale(1.8); opacity: 0; } 25% { transform: scale(1); opacity: 1; } 100% { opacity: .85; } }
+.recdot { animation: pulse 1s infinite; }
+.recdot::before { content: ""; }
+.drop-hint { animation: fade var(--t-med) ease; }
+.app[data-layout="phone"] .tabs-slot { order: 4; }

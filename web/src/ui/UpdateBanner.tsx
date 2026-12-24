@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { getUpdateStatus, onUpdateStatus, startUpdate, dismissUpdate, UpdateStatus } from '../app/updates';
 import { saveNow, toast } from '../app/store';
-import { Btn } from './widgets';
+import { Btn, Spinner, ProgressBar } from './widgets';
 import { t } from './i18n';
 
 export function UpdateBanner() {
@@ -17,7 +17,7 @@ export function UpdateBanner() {
   return (
     <div class="update-banner" role="status" data-testid="update-banner">
       <span>⬆ <b>{t('New version available')}: {s.latest}</b> <span class="muted">({t('you have')} {s.current})</span></span>
-      {s.state === 'downloading' && <span class="small mono">{t('Downloading')} {Math.round(s.progress ?? 0)}%</span>}
+      {s.state === 'downloading' && <span class="row small mono" style={{ gap: '6px', minWidth: '180px' }}><Spinner size={12} />{t('Downloading')} {Math.round(s.progress ?? 0)}%<span style={{ flex: 1 }}><ProgressBar f={(s.progress ?? 0) / 100} thin /></span></span>}
       <span class="spacer" />
       {s.notes && <Btn small onClick={() => setNotes(!notes)}>{t('What’s new')}</Btn>}
       {s.state === 'available' && <Btn small kind="primary" data-testid="update-now" onClick={click}>{s.platform === 'web' ? t('How to update') : s.manual ? t('Download update') : t('Update')}</Btn>}
