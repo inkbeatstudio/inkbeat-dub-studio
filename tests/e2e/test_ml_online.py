@@ -1,0 +1,80 @@
+"""Online check of the optional ML models (needs internet access to huggingface.co).
+Runs in GitHub Actions (workflow "ML models"); the development sandbox blocks the model hub.
+
+Flow, exactly as a user does it: import the demo video -> automatic analysis creates 4 cues without
+text -> Models: download whisper-tiny and opus-mt-en-uk (consent dialog) -> Analysis: Transcribe cues
+-> Translate cues. Pass criteria: average word recall of the transcripts vs the known spoken lines
+>= 0.6, every cue gets a translation containing Cyrillic letters. Writes ml_online_report.json.
+"""
+import asyncio, json, re, sys, time
+from pathlib import Path
+from playwright.async_api import async_playwright
+
+ROOT = Path(__file__).resolve().parents[2]
+URL = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--url=")), "http://127.0.0.1:8765/")
+TRUTH = ["We can still change everything.", "Wait, I am coming with you.", "Now everything depends on us.", "Then let us begin."]
+words = lambda s: re.findall(r"[a-z']+", s.lower())
+
+def recall(ref: str, hyp: str) -> float:
+    r, h = words(ref), set(words(hyp))
+    return sum(w in h for w in r) / max(1, len(r))
+
+async def download(page, model_id: str, timeout_s: int = 900):
+    row = page.locator("[data-testid=model-table] tr", has_text=model_id).first
+    await row.get_by_role("button", name="Download").click()
+    await page.get_by_role("button", name="I agree, download").click()
+    t0 = time.time()
+    while time.time() - t0 < timeout_s:
+        txt = await row.inner_text()
+        if "downloaded" in txt and "not downloaded" not in txt: return round(time.time() - t0, 1)
+        err = await page.locator(".toast.error").all_inner_texts()
+        if err: raise RuntimeError(f"{model_id}: {err[-1]}")
+        await asyncio.sleep(2)
+    raise TimeoutError(f"{model_id} download timed out")
+
+async def wait_toast(page, prefix: str, timeout_s: int = 900) -> str:
+    t0 = time.time()
+    while time.time() - t0 < timeout_s:
+        for txt in await page.locator(".toast").all_inner_texts():
+            if txt.startswith(prefix): return txt
+            if txt.startswith("Error") or "failed" in txt.lower(): raise RuntimeError(txt)
+        await asyncio.sleep(1)
+    raise TimeoutError(prefix)
+
+async def main():
+    report = {"ok": False}
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+        page = await b.new_page()
+        page.on("console", lambda m: print("console:", m.type, m.text[:200]) if m.type == "error" else None)
+        await page.goto(URL + "?lang=en&ui=expert&debug=1")
+        await page.click("[data-testid=tab-projects]")
+        await page.fill("[data-testid=new-name]", "ML online")
+        await page.click("[data-testid=create-project]")
+        async with page.expect_file_chooser() as fc:
+            await page.click("[data-testid=import]")
+        await (await fc.value).set_files(str(ROOT / "dist" / "fixtures" / "demo_episode.mp4"))
+        await page.wait_for_function("window.__inkbeat.store.state.project?.cues.length >= 4 && !window.__inkbeat.store.state.bgTask", timeout=120000)
+        await page.click("[data-testid=tab-models]")
+        report["download_s"] = {"whisper-tiny": await download(page, "whisper-tiny"), "opus-mt-en-uk": await download(page, "opus-mt-en-uk")}
+        await page.click("[data-testid=tab-analysis]")
+        await page.select_option("select[aria-label=asr]", "whisper-tiny")
+        await page.select_option("select[aria-label=lang]", "en")
+        t0 = time.time(); await page.click("[data-testid=ml-asr]")
+        report["asr_toast"] = await wait_toast(page, "Transcribe cues"); report["asr_s"] = round(time.time() - t0, 1)
+        t0 = time.time(); await page.get_by_role("button", name=re.compile("Translate cues")).click()
+        report["mt_toast"] = await wait_toast(page, "Translate cues"); report["mt_s"] = round(time.time() - t0, 1)
+        cues = await page.evaluate("window.__inkbeat.store.state.project.cues.slice().sort((a,b)=>a.start-b.start).map(c => ({ original: c.original, translation: c.translation }))")
+        report["cues"] = cues
+        rec = [recall(TRUTH[i], c["original"]) for i, c in enumerate(cues[:4])]
+        report["word_recall"] = rec
+        report["mean_recall"] = sum(rec) / len(rec)
+        cyr = all(re.search("[А-Яа-яІіЇїЄєҐґ]", c["translation"] or "") for c in cues[:4])
+        report["translations_cyrillic"] = cyr
+        report["ok"] = report["mean_recall"] >= 0.6 and cyr
+        await b.close()
+    (ROOT / "ml_online_report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    sys.exit(0 if report["ok"] else 1)
+
+asyncio.run(main())
