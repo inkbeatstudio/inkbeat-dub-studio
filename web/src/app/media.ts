@@ -74,7 +74,7 @@ export async function importMediaFile(file: File, rate: number, source: MediaAss
     } else {
       // Long films are never loaded whole: the video element plays them, analysis streams the file.
       checksum = await mediaFingerprint(file);
-      warning = `Long video (${Math.round(meta.duration / 60)} min): the original sound plays from the video itself; analysis reads the file in parts.`;
+      warning = `Long video (${Math.round(meta.duration / 60)} min): the file is read in parts; the original sound plays from the video and is included in the exported video. Removing the original voices works for videos up to 20 min for now.`;
     }
     const frames = pcm?.[0]?.length ?? 0;
     return { asset: { ...base0, checksum, kind: 'video', sampleRate: rate, channels: pcm?.length ?? 0, frames, durationSec: meta.duration, width: meta.width, height: meta.height }, blob: file, pcm, videoUrl: url, warning };

@@ -15,6 +15,8 @@ import { startAnalysis, AnalysisJob, startSceneScan, startAudioDecode, startSepa
 import { DEFAULT_POLICY, ProcessingPolicy } from './device';
 
 export let currentJob: AnalysisJob | null = null;
+/** 16 kHz mono of a long film's sound, decoded once during analysis; reused for speech recognition. */
+export let longAudio16k: { projectId: string; mediaId: string; x16: Float32Array; offset: number } | null = null;
 /** Running scene scan; set .cancelled = true to stop it (Analysis → Cancel / Skip). */
 export let sceneScan: SceneSignal | null = null;
 export interface SceneSignal { cancelled: boolean; paused?: boolean }
@@ -149,7 +151,7 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
         setStep('decode', 'run', 0);
         const x16 = await tracked(audioJobs, startAudioDecode(vblob, (stage, f) => { prog.audio = `${stage} ${pct(f)}`; show(); setStep('decode', 'run', f); }));
         setStep('decode', x16?.length ? 'done' : 'error');
-        if (x16?.length) { src = { mono: x16, rate: 16000, offset: p.video.offset }; rep.log.push(`Audio decoded from the video file (${(x16.length / 16000 / 60).toFixed(1)} min, streaming)`); }
+        if (x16?.length) { src = { mono: x16, rate: 16000, offset: p.video.offset }; longAudio16k = { projectId: p.id, mediaId: p.video.mediaId, x16, offset: p.video.offset }; rep.log.push(`Audio decoded from the video file (${(x16.length / 16000 / 60).toFixed(1)} min, streaming)`); }
       } catch (e) { if ((e as Error).name === 'AbortError') throw e; rep.log.push(`Audio decode failed: ${(e as Error).message}`); }
     }
     if (!src) { rep.log.push('No Original track audio — speech/voice analysis skipped'); prog.audio = undefined; show(); setStep('speech', 'skip', undefined, 'no audio'); setStep('voices', 'skip'); return; }

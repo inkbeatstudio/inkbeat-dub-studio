@@ -7,6 +7,7 @@
 import { Muxer, ArrayBufferTarget, FileSystemWritableFileStreamTarget } from 'mp4-muxer';
 import { store, runtime, getVideoUrl, getMediaBlob } from './store';
 import { demux, isMp4, readSamples } from '../core/demux';
+import { audioStream } from '../core/mediadecode';
 import { renderBlocks } from '../engine/render';
 import { byId, cueText } from '../core/model';
 import { FPS, fpsValue } from '../core/time';
@@ -90,11 +91,15 @@ async function exportCopy(opts: ExportOpts): Promise<VideoExportResult | null> {
   aenc.configure(ac.cfg);
   const start = p.video.offset, len = Math.round(durSec * p.sampleRate);
   const audio = renderBlocks(w, p, id => runtime.pcm.get(id), start, start + len);
+  // Long films keep their original sound in the video file (not in the engine): stream-decode it and
+  // mix it in, block by block, exactly as it plays from the video during editing.
+  const origStream = p.video.audioMode === 'element' && d.audio ? audioStream(blob, d.audio, w, p.sampleRate) : null;
   let audioUpTo = 0;   // seconds of audio already sent to the encoder
   const pushAudioUntil = async (tSec: number) => {
     while (audioUpTo < Math.min(tSec, durSec)) {
       const nb = audio.next(); if (nb.done) { audioUpTo = durSec; break; }
       const { channels: [l, r], offset } = nb.value; const n = l.length;
+      if (origStream) { const [ol, or] = await origStream.read(n); for (let i = 0; i < n; i++) { l[i] += ol[i]; r[i] += or[i]; } }
       for (let o = 0; o < n; o += 4800) {
         const k = Math.min(4800, n - o);
         const data = new Float32Array(k * 2); data.set(l.subarray(o, o + k), 0); data.set(r.subarray(o, o + k), k);
@@ -116,6 +121,7 @@ async function exportCopy(opts: ExportOpts): Promise<VideoExportResult | null> {
     if (++i % 200 === 0) opts.onProgress?.(i / vt.samples.length, 'Copying video, encoding sound');
   }
   await pushAudioUntil(durSec + 1);
+  origStream?.close();
   await aenc.flush(); aenc.close();
   if (encError) throw encError;
   muxer.finalize();
@@ -130,6 +136,7 @@ async function exportCopy(opts: ExportOpts): Promise<VideoExportResult | null> {
     bv ? `video track ${bv.codec} ${bv.width}×${bv.height}, ${bv.samples.length} frames copied (of ${vt.samples.length}), ${bv.duration.toFixed(3)} s` : 'NO video track',
     ba ? `audio track ${ba.codec} ${ba.sampleRate} Hz ${ba.channels} ch, ${ba.duration.toFixed(3)} s` : 'NO audio track',
     `source video ${durSec.toFixed(3)} s; stream copied without re-encoding`,
+    ...(origStream ? ['original sound streamed from the video file and mixed in'] : []),
   ];
   const verified = !!bv && !!ba && bv.samples.length === vt.samples.length && Math.abs(bv.duration - durSec) < 0.1 && Math.abs(ba.duration - durSec) < 0.1;
   const info = stream ? { tracks: [], fastStart: false } as unknown as Mp4Info : inspectMp4(bytes);
