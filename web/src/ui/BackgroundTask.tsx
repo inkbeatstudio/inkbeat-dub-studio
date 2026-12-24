@@ -39,11 +39,14 @@ export function BackgroundTask() {
   const task = useStore(s => s.bgTask);
   const onHome = useStore(s => s.ui === 'simple' && s.workspace === 'home');
   const steps = useStore(s => s.steps);
+  const [mini, setMini] = useState(false);
   if (!task || onHome) return null;
   const run = steps.find(x => x.state === 'run' && x.f !== undefined);
+  // Closing only hides the panel; the work goes on, a small pill brings it back.
+  if (mini) return <button class="bgtask-pill" data-testid="bgtask-pill" title={translateProgress(task)} onClick={() => setMini(false)}><Spinner size={12} /> {run ? `${Math.round(overallOf(steps) * 100)}%` : t('Working…')}</button>;
   return (
     <div class="bgtask" role="status" data-testid="bgtask">
-      <div class="bgtask-text"><Spinner size={14} /> {pausedFlag ? t('Paused') + ' · ' : ''}{translateProgress(task)}</div>
+      <div class="bgtask-text"><Spinner size={14} /> {pausedFlag ? t('Paused') + ' · ' : ''}{translateProgress(task)}<button class="toast-x" aria-label={t('Hide')} title={t('Hide (the work continues)')} data-testid="bgtask-hide" onClick={() => setMini(true)}>✕</button></div>
       <ProgressBar f={run ? overallOf(steps) : undefined} thin />
       <TaskControls task={task} />
     </div>

@@ -127,10 +127,12 @@ function TakeList({ cue }: { cue: Cue }) {
 }
 
 /** Shown before recording: warns when the line is likely too long to say within the cue. */
+const hiddenHints = new Set<string>();
 function LengthHint({ text, sec }: { text: string; sec: number }) {
+  const [, bump] = useState(0);
   const w = text ? lengthCheck(text, sec) : null;
-  if (!w) return null;
-  return <div class="len-hint" data-testid="length-hint" role="note">⏱ {t('This line probably does not fit')}: ~{w.needSec.toFixed(1)} {t('s')} {t('of speech for')} {sec.toFixed(1)} {t('s')} — {t('shorten it by about')} {w.shortenPct}% {t('(write the shorter version in “Adapted line”)')}</div>;
+  if (!w || hiddenHints.has(text)) return null;
+  return <div class="len-hint" data-testid="length-hint" role="note"><button class="toast-x" aria-label={t('Close')} onClick={() => { hiddenHints.add(text); bump(x => x + 1); }}>✕</button>⏱ {t('This line probably does not fit')}: ~{w.needSec.toFixed(1)} {t('s')} {t('of speech for')} {sec.toFixed(1)} {t('s')} — {t('shorten it by about')} {w.shortenPct}% {t('(write the shorter version in “Adapted line”)')}</div>;
 }
 
 export function CueCard() {

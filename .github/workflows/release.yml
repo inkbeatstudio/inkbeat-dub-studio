@@ -62,6 +62,19 @@ jobs:
         working-directory: desktop
         shell: bash
         run: npm ci && npm run check && npx electron-builder --win nsis --x64 --publish never
+      - name: Installer test (chosen folder, update keeps downloaded models)
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem desktop/release/*.exe | Select-Object -First 1).FullName
+          $dir = 'C:\InkbeatTest'
+          Start-Process $exe -ArgumentList '/S', "/D=$dir" -Wait
+          if (!(Test-Path "$dir\INKBEAT DUB STUDIO.exe")) { throw "not installed into $dir" }
+          New-Item -ItemType Directory -Force "$dir\models\hf" | Out-Null; Set-Content "$dir\models\hf\keep.txt" 'x'
+          Start-Process $exe -ArgumentList '--updated', '/S', "/D=$dir" -Wait
+          Start-Sleep -Seconds 3
+          if (!(Test-Path "$dir\INKBEAT DUB STUDIO.exe")) { throw 'app missing after update' }
+          if (!(Test-Path "$dir\models\hf\keep.txt")) { throw 'models were removed by the update' }
+          Write-Host "::notice title=Installer test::installed into $dir; downloaded models kept across an update"
       - name: Upload to release
         if: env.RELEASE == 'true'
         shell: bash

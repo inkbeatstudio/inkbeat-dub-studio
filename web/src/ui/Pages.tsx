@@ -8,6 +8,7 @@ import { loudnessCorrection, retakeRows } from '../core/library';
 import { toCSV } from '../core/subtitles';
 import { FX } from '../engine/fxparams';
 import { TEMPLATES } from '../core/templates';
+import { autoAtLaunchAllowed, setAutoAtLaunch, getUpdateStatus } from '../app/updates';
 import { exportAudio, exportSubtitles, exportCueSheet, exportReaper, exportArchive, exportActor, exportRange, ExportReport } from '../app/exporter';
 import { CAPABILITIES, MODEL_CANDIDATES } from '../app/capabilities';
 import { pickFiles } from '../app/media';
@@ -300,6 +301,7 @@ export function Settings() {
   return (
     <div class="grid2">
       <div class="col">
+        <UpdatesPanel />
         <Panel title={t('Interface')}>
           <div class="grid3">
             <Select label="lang" value={lang} options={[['uk', 'Українська'], ['en', 'English']]} onChange={v => { store.set({ lang: v as Lang }); savePrefs(); }} />
@@ -368,3 +370,16 @@ export function Help() {
 }
 
 export { Toggle };
+
+/** Update behaviour: install automatically at launch (default) — while running only a notification. */
+function UpdatesPanel() {
+  const [on, setOn] = useState(autoAtLaunchAllowed());
+  const st = getUpdateStatus();
+  return (
+    <Panel title={t('Updates')}>
+      <Toggle label={t('Install updates automatically when the program starts')} value={on} onChange={v => { setAutoAtLaunch(v); setOn(v); }} />
+      <div class="small muted" style={{ marginTop: '4px' }}>{t('While the program is open, a new version only shows a message — it installs when you click, never during recording or processing.')}</div>
+      <div class="small mono" style={{ marginTop: '6px' }}>{t('Version')} {st.current}{st.latest ? ` · ${t('latest')} ${st.latest}` : ''}</div>
+    </Panel>
+  );
+}

@@ -27,6 +27,9 @@ function getWorker(): Worker {
   if (!worker) {
     worker = new Worker('ml-worker.js', { type: 'module' });
     worker.onmessage = ev => { for (const l of listeners) l(ev.data); };
+    // Desktop app: model files go through the app so they are stored in <install folder>/models.
+    const host = (window as unknown as { inkbeatDesktop?: { modelHost?: string } }).inkbeatDesktop?.modelHost;
+    if (host) worker.postMessage({ type: 'config', remoteHost: host });
     // A missing ml-worker.js (not committed to git; built by BUILD_WEB.bat) must fail loudly, not hang.
     worker.onerror = () => { for (const l of [...listeners]) l({ type: 'error', message: 'ML worker not available (dist/ml-worker.js missing) — run BUILD_WEB.bat (needs Node.js) to build it' }); worker = null; };
   }

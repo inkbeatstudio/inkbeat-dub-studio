@@ -327,15 +327,23 @@ async def main():
         await page.wait_for_selector("[data-testid=bgtask]", timeout=20000)
         overlay = await page.locator(".busy").count()
         await page.click("[data-testid=tab-analysis]")          # UI stays usable during analysis
+        await page.click("[data-testid=bgtask-hide]")                 # close the panel: work continues as a pill
+        await page.wait_for_selector("[data-testid=bgtask-pill]", timeout=3000)
+        await page.click("[data-testid=bgtask-pill]")
         await page.click("[data-testid=bgtask-cancel]")
         await page.wait_for_selector("[data-testid=bgtask]", state="detached", timeout=10000)
-        await page.wait_for_selector(".toast:has-text('Automatic analysis cancelled')", timeout=5000)
-        record("background analysis: no blocking overlay, tabs usable, Cancel stops it", overlay == 0)
+        toast = page.locator(".toast", has_text="Automatic analysis cancelled")
+        await toast.wait_for(timeout=5000)
+        await toast.locator(".toast-x").click()                     # every message can be closed
+        await toast.wait_for(state="detached", timeout=3000)
+        record("background analysis: no blocking overlay, tabs usable, panel can be hidden, Cancel stops it, messages closable", overlay == 0)
 
         # 15c. keyboard shortcuts overlay + diagnostic report (no media/text inside) + cue thumbnails
         await page.goto(URL + "?lang=en&ws=projects&debug=1")
         await page.wait_for_function("window.__inkbeat && window.__inkbeat.store.state.projects.length > 0", timeout=15000)
+        await page.wait_for_function("window.__inkbeat.store.state.projects.some(x => x.name === 'E2E Episode')", timeout=15000)
         await page.evaluate("(async () => { const k = window.__inkbeat; const pr = k.store.state.projects.find(x => x.name === 'E2E Episode'); await k.openProject(pr.id); })()")
+        await page.wait_for_function("(() => { const p = window.__inkbeat.store.state.project; return p && p.name === 'E2E Episode' && p.cues.length > 0 && !window.__inkbeat.store.state.busy; })()", timeout=20000)
         await page.click("[data-testid=tab-studio]")
         await page.wait_for_selector(".cueitem", timeout=15000)
         thumbs = 0
@@ -371,9 +379,10 @@ async def main():
         await page.wait_for_selector("[data-testid=update-banner]", timeout=10000)
         btxt = await page.inner_text("[data-testid=update-banner]")
         await page.screenshot(path=str(PREV / "11_update_banner.png"))
+        has_close = await page.locator("[data-testid=update-close]").count() == 1
         await page.get_by_role("button", name="Пізніше").click()
         gone = await page.locator("[data-testid=update-banner]").count() == 0
-        record("update banner: newer GitHub release -> notification with an explicit button; 'Later' hides it", "9.9.9" in btxt and "Як оновити" in btxt and gone, btxt.replace("\n", " ")[:120])
+        record("update banner: newer GitHub release -> notification with an explicit button and a close button; 'Later' hides it", "9.9.9" in btxt and "Як оновити" in btxt and gone and has_close, btxt.replace("\n", " ")[:120])
 
         # 17. simple mode for first-time users (fresh profile): tour -> drop video -> auto project & analysis -> record -> export
         ctx2 = await browser.new_context(viewport={"width": 1366, "height": 860})
@@ -409,6 +418,24 @@ async def main():
         record("simple mode: tour, auto-created project from a dropped video, step checklist, result, record hint, one-button export, expert switch remembered",
                "відео" in tour_ok.lower() and no_tabs and saw_progress and stats.split()[0] == "4" and tabs_back and remembered, f"{tour_ok} | {stats.replace(chr(10), ' ')}")
         await ctx2.close()
+
+        # 18. desktop app at launch: an available update installs by itself (bridge simulated), can be postponed
+        ctx4 = await browser.new_context()
+        await ctx4.add_init_script("""
+          window.__upd = { installed: false };
+          window.inkbeatDesktop = { version: '0.8.0', manualUpdate: false,
+            onUpdate(cb) { window.__updCb = cb; },
+            async check() { setTimeout(() => window.__updCb({ type: 'available', version: '9.9.9', notes: 'x' }), 300); },
+            async download() { let p = 0; const t = setInterval(() => { p += 25; window.__updCb({ type: 'progress', percent: p }); if (p >= 100) { clearInterval(t); window.__updCb({ type: 'downloaded' }); } }, 150); },
+            async install() { window.__upd.installed = true; } };
+        """)
+        dp = await ctx4.new_page()
+        await dp.goto(URL + "?lang=uk&tour=0")
+        await dp.wait_for_selector("[data-testid=auto-update]", timeout=10000)
+        await dp.screenshot(path=str(PREV / "18_auto_update_at_launch.png"))
+        await dp.wait_for_function("window.__upd.installed === true", timeout=10000)
+        record("desktop: update found at launch downloads and installs by itself (full-screen progress)", True)
+        await ctx4.close()
 
         real_errors = [e for e in errors if "favicon" not in e]
         record("no uncaught page errors / console errors", not real_errors, "; ".join(real_errors[:5]))

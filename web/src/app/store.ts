@@ -114,6 +114,7 @@ export function savePrefs() {
   try { localStorage.setItem('inkbeat.prefs', JSON.stringify({ lang, theme, textScale, ui, toured })); } catch { /* private mode */ }
 }
 
+export function closeToast(id: number) { store.set({ toasts: store.state.toasts.filter(x => x.id !== id) }); }
 let toastId = 0;
 export function toast(text: string, kind: Toast['kind'] = 'info', ms = 4500) {
   const t = { id: ++toastId, kind, text: tr(text) };

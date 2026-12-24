@@ -12,14 +12,17 @@ export const REPO = 'inkbeatstudio/inkbeat-dub-studio';
 
 export type Platform = 'desktop' | 'android' | 'web';
 export type UpdateState = 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'none' | 'error';
-export interface UpdateStatus { manual?: boolean; platform: Platform; current: string; latest?: string; notes?: string; url?: string; apkUrl?: string; state: UpdateState; progress?: number; error?: string; dismissed?: boolean }
+export interface UpdateStatus { auto?: boolean; manual?: boolean; platform: Platform; current: string; latest?: string; notes?: string; url?: string; apkUrl?: string; state: UpdateState; progress?: number; error?: string; dismissed?: boolean }
 
 export interface DesktopBridge {
   version: string;
   /** macOS (unsigned app): "Update" opens the download page instead of installing in place. */
   manualUpdate?: boolean;
   onUpdate(cb: (e: { type: string; version?: string; notes?: string; percent?: number; message?: string; fallbackUrl?: string }) => void): void;
-  check(): Promise<void>; download(): Promise<void>; install(): Promise<void>;
+  check(): Promise<void>; download(): Promise<void>; install(silent?: boolean): Promise<void>;
+  modelsInfo?(): Promise<{ dir: string; nextToApp: boolean; bytes: number } | null>;
+  openModels?(): Promise<void>;
+  modelHost?: string;
 }
 declare global { interface Window { inkbeatDesktop?: DesktopBridge; Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string } } }
 
@@ -84,10 +87,20 @@ export function initUpdates() {
     const b = window.inkbeatDesktop!;
     b.onUpdate(e => {
       if (e.type === 'checking') set({ state: 'checking' });
-      else if (e.type === 'available') set({ state: 'available', latest: e.version, notes: e.notes });
+      else if (e.type === 'available') {
+        set({ state: 'available', latest: e.version, notes: e.notes });
+        // At launch nothing is being worked on yet: install right away (can be postponed or turned off).
+        if (!status.manual && autoAtLaunchAllowed() && performance.now() < LAUNCH_WINDOW_MS && !busyReason()) {
+          set({ auto: true, state: 'downloading', progress: 0 });
+          b.download().catch(err => set({ auto: false, state: 'available', error: String(err) }));
+        }
+      }
       else if (e.type === 'none') set({ state: 'none' });
       else if (e.type === 'progress') set({ state: 'downloading', progress: e.percent });
-      else if (e.type === 'downloaded') set({ state: 'ready', progress: 100 });
+      else if (e.type === 'downloaded') {
+        set({ state: 'ready', progress: 100 });
+        if (status.auto && !busyReason()) setTimeout(() => { if (status.auto) { runtime.stop(); b.install(true); } }, 800);
+      }
       else if (e.type === 'error') {
         // A failed download after the user clicked: keep the banner and offer the download page instead.
         if (e.fallbackUrl) set({ state: 'available', manual: true, url: e.fallbackUrl, error: e.message });
@@ -103,6 +116,13 @@ export function initUpdates() {
 }
 
 export function dismissUpdate() { set({ dismissed: true }); }
+/** Stop the automatic launch-time update (it stays available in the banner). */
+export function postponeAutoUpdate() { set({ auto: false, dismissed: false }); }
+
+/** First 90 s after start count as "at launch". */
+const LAUNCH_WINDOW_MS = 90_000;
+export function autoAtLaunchAllowed(): boolean { try { return localStorage.getItem('inkbeat.autoUpdate') !== '0'; } catch { return true; } }
+export function setAutoAtLaunch(on: boolean) { try { localStorage.setItem('inkbeat.autoUpdate', on ? '1' : '0'); } catch { /* private mode */ } }
 
 /** User clicked "Update". Returns a message if refused (busy). */
 export async function startUpdate(save: () => Promise<void>): Promise<string | null> {
