@@ -3,7 +3,7 @@ import { useStore, edit, toast, getDb, runtime, computePeaks, store } from '../a
 import { mediaUsage, unusedProcessed, removeMedia, matchMissing } from '../core/library';
 import { byId } from '../core/model';
 import { formatClock } from '../core/time';
-import { pickFiles, sha256Hex, decodeToPcm } from '../app/media';
+import { pickFiles, mediaFingerprint, decodeToPcm } from '../app/media';
 import { Btn, Panel, Empty, fmtBytes } from './widgets';
 import { t } from './i18n';
 
@@ -26,7 +26,7 @@ export function MediaLib() {
   const relink = async () => {
     const files = await pickFiles('audio/*,video/*,.wav', true);
     if (!files.length) return;
-    const meta = await Promise.all(files.map(async f => ({ name: f.name, size: f.size, checksum: await sha256Hex(await f.arrayBuffer()) })));
+    const meta = await Promise.all(files.map(async f => ({ name: f.name, size: f.size, checksum: await mediaFingerprint(f) })));
     const m = matchMissing(missing, meta);
     let n = 0;
     for (const [id, i] of m) {

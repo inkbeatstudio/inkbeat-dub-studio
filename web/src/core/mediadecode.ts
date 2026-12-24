@@ -1,0 +1,158 @@
+// Fast media analysis with WebCodecs (hardware decoders where available), usable in workers:
+//  - scene cuts from keyframes only (each keyframe decodes on its own), refined inside a GOP
+//    only where a change was found;
+//  - streaming audio decode to 16 kHz mono for speech analysis, with bounded memory.
+import { DemuxTrack, DemuxSample, readSamples } from './demux';
+import type { IbWasm } from '../engine/wasm';
+
+export const hasWebCodecs = () => typeof VideoDecoder !== 'undefined' && typeof AudioDecoder !== 'undefined' && typeof EncodedVideoChunk !== 'undefined';
+export interface Stop { cancelled: boolean; paused?: boolean }
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+async function gate(stop?: Stop) { while (stop?.paused && !stop.cancelled) await sleep(150); return !!stop?.cancelled; }
+
+// ---------- video ----------
+const SIG_W = 8, SIG_H = 4;
+type Canvas2D = OffscreenCanvasRenderingContext2D;
+function signer() {
+  const c = new OffscreenCanvas(SIG_W, SIG_H);
+  const g = c.getContext('2d', { willReadFrequently: true }) as Canvas2D;
+  return (frame: VideoFrame) => {
+    g.drawImage(frame, 0, 0, SIG_W, SIG_H);
+    const d = g.getImageData(0, 0, SIG_W, SIG_H).data;
+    const s = new Float32Array(SIG_W * SIG_H * 3);
+    for (let k = 0, j = 0; k < d.length; k += 4) { s[j++] = d[k] / 255; s[j++] = d[k + 1] / 255; s[j++] = d[k + 2] / 255; }
+    return s;
+  };
+}
+
+export async function videoConfig(t: DemuxTrack): Promise<VideoDecoderConfig | null> {
+  const cfg: VideoDecoderConfig = { codec: t.codec, codedWidth: t.width, codedHeight: t.height, description: t.description, hardwareAcceleration: 'prefer-hardware', optimizeForLatency: true };
+  try {
+    if ((await VideoDecoder.isConfigSupported(cfg)).supported) return cfg;
+    const sw = { ...cfg, hardwareAcceleration: 'no-preference' as const };
+    if ((await VideoDecoder.isConfigSupported(sw)).supported) return sw;
+  } catch { /* unsupported codec string */ }
+  return null;
+}
+
+/** Decode the given samples (decode order) and return frame signatures in presentation order. */
+async function decodeSignatures(blob: Blob, t: DemuxTrack, cfg: VideoDecoderConfig, samples: DemuxSample[], onDone?: (n: number) => void, stop?: Stop): Promise<{ sigs: Float32Array[]; times: number[] }> {
+  const sign = signer();
+  const got: { t: number; s: Float32Array }[] = [];
+  let error: Error | null = null;
+  const dec = new VideoDecoder({ output: f => { got.push({ t: f.timestamp / 1e6, s: sign(f) }); f.close(); onDone?.(got.length); }, error: e => { error = e as Error; } });
+  dec.configure(cfg);
+  for await (const { s, data } of readSamples(blob, samples)) {
+    if (await gate(stop)) break;
+    while (dec.decodeQueueSize > 6) await sleep(2);
+    if (error) throw error;
+    dec.decode(new EncodedVideoChunk({ type: s.key ? 'key' : 'delta', timestamp: Math.round(s.time * 1e6), duration: Math.round(s.dur * 1e6), data }));
+  }
+  if (!stop?.cancelled) await dec.flush();
+  dec.close();
+  if (error) throw error;
+  got.sort((a, b) => a.t - b.t);
+  return { sigs: got.map(g => g.s), times: got.map(g => g.t) };
+}
+
+export const sigDiff = (a: Float32Array, b: Float32Array) => { let d = 0; for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]); return d / a.length; };
+
+/** Scene cuts (seconds). `detect` turns a signature sequence into cut times (same detector as the
+ *  playback scan). Candidate changes between two keyframes are refined by decoding that GOP. */
+export async function keyframeSceneCuts(blob: Blob, t: DemuxTrack, detect: (sigs: Float32Array[], times: number[]) => number[], onProgress?: (f: number) => void, stop?: Stop): Promise<number[] | null> {
+  const cfg = await videoConfig(t);
+  if (!cfg) return null;
+  const keys = t.samples.filter(s => s.key);
+  if (keys.length < 2) return [];
+  const pass1 = await decodeSignatures(blob, t, cfg, keys, n => onProgress?.(0.7 * n / keys.length), stop);
+  if (stop?.cancelled) return [];
+  const coarse = detect(pass1.sigs, pass1.times);
+  const keyTimes = pass1.times;
+  const medianGap = [...keyTimes.slice(1).map((x, i) => x - keyTimes[i])].sort((a, b) => a - b)[Math.floor((keyTimes.length - 1) / 2)] || 1;
+  const cuts: number[] = [];
+  for (const [ci, c] of coarse.entries()) {
+    if (await gate(stop)) break;
+    const k = keyTimes.findIndex(x => x >= c - 1e-3);
+    if (k <= 0) { cuts.push(c); continue; }
+    const gap = keyTimes[k] - keyTimes[k - 1];
+    // Encoders put an extra keyframe at a scene change: a short, irregular GOP ending at the change.
+    if (gap < 0.8 * medianGap) { cuts.push(keyTimes[k]); continue; }
+    // Otherwise decode that GOP (from the earlier keyframe to the later one) and find the exact frame.
+    const i0 = t.samples.indexOf(keys[k - 1]), i1 = t.samples.indexOf(keys[k]);
+    const g = await decodeSignatures(blob, t, cfg, t.samples.slice(i0, i1 + 1), undefined, stop);
+    let best = -1, at = keyTimes[k];
+    for (let i = 1; i < g.sigs.length; i++) { const d = sigDiff(g.sigs[i - 1], g.sigs[i]); if (d > best) { best = d; at = g.times[i]; } }
+    cuts.push(at);
+    onProgress?.(0.7 + 0.3 * (ci + 1) / coarse.length);
+  }
+  onProgress?.(1);
+  return cuts;
+}
+
+// ---------- audio ----------
+/** Streaming resampler on top of the C++ sinc kernel: memory stays at a few seconds of audio. */
+export class StreamResampler {
+  private pend = new Float32Array(0); private inBase = 0; private g = 0; private parts: Float32Array[] = []; private total = 0;
+  private queue: Float32Array[] = []; private queued = 0;
+  private readonly ratio: number;
+  constructor(private w: IbWasm, private from: number, private to = 16000) { this.ratio = from / to; }
+  /** Cheap: chunks are only collected; one concatenation per ~10 s of audio. */
+  push(x: Float32Array) {
+    this.queue.push(x); this.queued += x.length;
+    if (this.queued > this.from * 10) this.run(false);
+  }
+  private gather() {
+    if (!this.queue.length) return;
+    const n = new Float32Array(this.pend.length + this.queued); n.set(this.pend);
+    let o = this.pend.length; for (const q of this.queue) { n.set(q, o); o += q.length; }
+    this.pend = n; this.queue = []; this.queued = 0;
+  }
+  private run(final: boolean) {
+    this.gather();
+    const avail = this.inBase + this.pend.length;
+    const gEnd = final ? Math.floor(avail / this.ratio + 1e-9) : Math.floor((avail - 40) / this.ratio);
+    if (gEnd <= this.g) return;
+    const y = this.w.resampleWindow(this.pend, this.from, this.to, this.g * this.ratio - this.inBase, gEnd - this.g);
+    this.parts.push(y); this.total += y.length; this.g += y.length;
+    const keepFrom = Math.max(0, Math.floor(this.g * this.ratio) - 64 - this.inBase);
+    this.pend = this.pend.slice(keepFrom); this.inBase += keepFrom;
+  }
+  finish(): Float32Array {
+    this.run(true);
+    const out = new Float32Array(this.total); let o = 0;
+    for (const p of this.parts) { out.set(p, o); o += p.length; }
+    return out;
+  }
+}
+
+/** Decode the audio track to 16 kHz mono (for speech analysis), streaming. */
+export async function decodeAudio16k(blob: Blob, t: DemuxTrack, w: IbWasm, onProgress?: (f: number) => void, stop?: Stop): Promise<Float32Array | null> {
+  const cfg: AudioDecoderConfig = { codec: t.codec, sampleRate: t.sampleRate ?? 48000, numberOfChannels: t.channels ?? 2, description: t.description };
+  try { if (!(await AudioDecoder.isConfigSupported(cfg)).supported) return null; } catch { return null; }
+  const rs = new StreamResampler(w, cfg.sampleRate);
+  let error: Error | null = null, done = 0, wake: (() => void) | null = null;
+  const dec = new AudioDecoder({
+    output: a => {
+      if (wake) { const f = wake; wake = null; f(); }
+      const n = a.numberOfFrames, ch = a.numberOfChannels, mono = new Float32Array(n), tmp = new Float32Array(n);
+      for (let c = 0; c < ch; c++) { a.copyTo(tmp, { planeIndex: c, format: 'f32-planar' }); for (let i = 0; i < n; i++) mono[i] += tmp[i] / ch; }
+      a.close(); rs.push(mono);
+    },
+    error: e => { error = e as Error; },
+  });
+  dec.configure(cfg);
+  const total = t.samples.length;
+  for await (const { s, data } of readSamples(blob, t.samples)) {
+    if (await gate(stop)) break;
+    // Back-pressure without timers: wait for the decoder to produce output.
+    while (dec.decodeQueueSize > 256 && !error) await new Promise<void>(r => { wake = r; setTimeout(r, 50); });
+    if (error) throw error;
+    dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: Math.round(s.time * 1e6), duration: Math.round(s.dur * 1e6), data }));
+    if (++done % 500 === 0) onProgress?.(done / total);
+  }
+  if (!stop?.cancelled) await dec.flush();
+  dec.close();
+  if (error) throw error;
+  onProgress?.(1);
+  return rs.finish();
+}
