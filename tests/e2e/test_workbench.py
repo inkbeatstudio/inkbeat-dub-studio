@@ -112,6 +112,10 @@ async def main():
         takes = await page.locator("[data-testid=takes] .take").count()
         sim = await page.locator("[data-testid=takes] .demo-label").count()
         record("record take from microphone (simulated fake device)", takes == 1 and sim == 1, f"takes={takes}, simulated label={sim}, countdown seen={seen_countdown}")
+        await page.wait_for_selector("[data-testid=take-score]", timeout=15000)
+        score = int(await page.inner_text("[data-testid=take-score]"))
+        qc_toast = " | ".join(t for t in await page.locator(".toast").all_inner_texts() if t.startswith("Take"))
+        record("automatic take quality check: score shown on the take and explained in a message", 0 <= score <= 100 and "/100" in qc_toast, f"score={score}; {qc_toast[:120]}")
         await page.screenshot(path=str(PREV / "01_dubbing_after_take.png"))
 
         # 4. import a WAV take for cue 2

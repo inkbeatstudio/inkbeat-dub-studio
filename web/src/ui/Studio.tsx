@@ -8,6 +8,8 @@ import { Btn, Panel, Meter, Stars, TextIn, Select, Badge, Empty } from './widget
 import { pickFiles } from '../app/media';
 import { t } from './i18n';
 import { Timeline } from './Timeline';
+import { lengthCheck } from '../core/takeqc';
+import { issueText, scoreClass } from './takeIssues';
 
 export function currentCue(p: Project, pos: number): Cue | undefined {
   return p.cues.find(c => pos >= c.start && pos < c.end);
@@ -87,7 +89,9 @@ function TakeList({ cue }: { cue: Cue }) {
         return (
           <div class={`take ${cue.selectedTakeId === tk.id ? 'sel' : ''}`}>
             <Btn small pressed={cue.selectedTakeId === tk.id} title={t('Use this take (comp)')} onClick={() => edit('Select take', d => E.selectTake(d, cue.id, tk.id))}>T{tk.number}</Btn>
+            {tk.qc && <span class={`qc-score ${scoreClass(tk.qc.score)}`} title={tk.qc.issues.map(issueText).join(' · ') || t('fits the line, clean sound')} data-testid="take-score">{tk.qc.score}</span>}
             <div class="small">
+              {tk.qc && tk.qc.issues.length > 0 && <div class="qc-issues">{tk.qc.issues.slice(0, 2).map(i => <span class={`qc-issue sev${i.severity}`}>{issueText(i)}</span>)}</div>}
               <Stars value={tk.rating} onChange={v => edit('Rate take', d => E.setTakeProps(d, tk.id, { rating: v }))} />
               <span class="muted"> {media ? formatClock(media.frames, p.sampleRate) : '—'} · {tk.input === 'simulated' ? <span class="demo-label">SIMULATED INPUT</span> : t(tk.input)} {tk.status !== 'new' ? '· ' + t(tk.status) : ''}</span>
             </div>
@@ -102,6 +106,13 @@ function TakeList({ cue }: { cue: Cue }) {
       })}
     </div>
   );
+}
+
+/** Shown before recording: warns when the line is likely too long to say within the cue. */
+function LengthHint({ text, sec }: { text: string; sec: number }) {
+  const w = text ? lengthCheck(text, sec) : null;
+  if (!w) return null;
+  return <div class="len-hint" data-testid="length-hint" role="note">⏱ {t('This line probably does not fit')}: ~{w.needSec.toFixed(1)} {t('s')} {t('of speech for')} {sec.toFixed(1)} {t('s')} — {t('shorten it by about')} {w.shortenPct}% {t('(write the shorter version in “Adapted line”)')}</div>;
 }
 
 export function CueCard() {
@@ -128,6 +139,7 @@ export function CueCard() {
       </div>
       <div class="line" data-testid="cue-line" style={{ color: ch?.color }}>{cueText(cue) || <span class="muted">{t('(no text)')}</span>}</div>
       {cue.original && cueText(cue) !== cue.original && <div class="orig">{t('Original')}: {cue.original}</div>}
+      <LengthHint text={cueText(cue)} sec={(cue.end - cue.start) / p.sampleRate} />
       <div class="grid2" style={{ marginTop: '8px' }}>
         <TextIn value={cue.adapted} placeholder={t('Adapted line (lip-sync)')} onCommit={v => edit('Edit adapted', d => E.updateCue(d, cue.id, { adapted: v }))} />
         <TextIn value={cue.notes} placeholder={t('Director notes')} onCommit={v => edit('Edit notes', d => E.updateCue(d, cue.id, { notes: v }))} />
