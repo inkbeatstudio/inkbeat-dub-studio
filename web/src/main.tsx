@@ -1,6 +1,8 @@
 import { render } from 'preact';
 import { App } from './ui/App';
-import { boot } from './app/store';
+import { boot, store } from './app/store';
+// Read-only state access for automated tests and benchmarks (?debug=1 only).
+if (new URLSearchParams(location.search).has('debug')) (window as unknown as { __inkbeat: unknown }).__inkbeat = { store };
 
 render(<App />, document.getElementById('app')!);
 boot();

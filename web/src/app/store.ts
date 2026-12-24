@@ -227,9 +227,22 @@ export async function saveNow() {
 }
 
 // ---- media import ----------------------------------------------------------
-async function storeMedia(asset: MediaAsset, blob: Blob) {
-  if (!db) throw new Error('Storage unavailable');
-  await db.putMedia(asset.id, blob);
+/** Files used in this session (also when they could not be copied into app storage). */
+const sessionBlobs = new Map<string, Blob>();
+export async function getMediaBlob(id: string): Promise<Blob | undefined> {
+  return sessionBlobs.get(id) ?? (db ? (await db.getMedia(id).catch(() => undefined)) ?? undefined : undefined);
+}
+/** Copy the file into app storage so the project reopens on its own. When the disk/quota is full the
+ *  import still works for this session; the user relinks the file next time instead of losing it. */
+async function storeMedia(asset: MediaAsset, blob: Blob): Promise<boolean> {
+  sessionBlobs.set(asset.id, blob);
+  if (!db) return false;
+  try { await db.putMedia(asset.id, blob); return true; }
+  catch (e) {
+    console.warn('media not stored', asset.name, e);
+    toast(`${asset.name}: ${tr('not enough space to keep a copy in the app — it works now; next time open the file again (Media → Relink).')}`, 'warn', 12000);
+    return false;
+  }
 }
 
 export async function importFiles(files: File[]) {
@@ -240,7 +253,7 @@ export async function importFiles(files: File[]) {
     try {
       if (isSubtitleFile(f)) { await importSubtitleText(await f.text(), f.name); continue; }
       store.set({ busy: `Importing ${f.name}…` });
-      const im = await importMediaFile(f, p.sampleRate);
+      const im = await importMediaFile(f, p.sampleRate, 'import', stage => store.set({ busy: `${tr(stage)}: ${f.name}…` }));
       await storeMedia(im.asset, im.blob);
       if (im.pcm) { runtime.setPcm(im.asset.id, im.pcm); computePeaks(im.asset.id, im.pcm); }
       if (im.asset.kind === 'video') {
@@ -267,7 +280,8 @@ export async function importFiles(files: File[]) {
       }
       if (im.warning) toast(im.warning, 'warn', 9000); else toast(`Imported ${f.name}`, 'ok');
     } catch (e) {
-      toast(`${f.name}: ${(e as Error).message}`, 'error', 8000);
+      console.error('import failed', f.name, e);
+      toast(`${f.name}: ${(e as Error).message || (e as Error).name || String(e)}`, 'error', 8000);
     } finally { store.set({ busy: undefined }); }
   }
   if (importedVideo && store.state.project?.settings.autoAnalyze !== false) await runAutoPrepare();

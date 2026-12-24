@@ -1,7 +1,7 @@
 // Automatic project preparation and automatic take processing.
 // Everything here is heuristic (no ML): results are suggestions marked in the
 // project (origin 'vad', notes, "Speaker N" characters) and fully editable.
-import { store, runtime, edit, getVideoUrl, saveNow, getDb, computePeaks, toast } from './store';
+import { store, runtime, edit, getVideoUrl, saveNow, getDb, computePeaks, toast, getMediaBlob } from './store';
 import { byId, Project, uid, MediaAsset, ID, ProjectSettings } from '../core/model';
 import { mixToMono, firstOnset, VadRegion } from '../core/vad';
 import { alignCuesToSpeech, detectSceneCuts } from '../core/autoanalysis';
@@ -10,17 +10,20 @@ import { msToSamples } from '../core/time';
 import * as E from '../core/edit';
 import type { Analysis } from '../engine/wasm';
 import { originalReference } from './process';
-import { startAnalysis, AnalysisJob } from './analysisClient';
+import { startAnalysis, AnalysisJob, startSceneScan, startAudioDecode } from './analysisClient';
 import { DEFAULT_POLICY, ProcessingPolicy } from './device';
 
 export let currentJob: AnalysisJob | null = null;
 /** Running scene scan; set .cancelled = true to stop it (Analysis → Cancel / Skip). */
 export let sceneScan: SceneSignal | null = null;
 export interface SceneSignal { cancelled: boolean; paused?: boolean }
-export function pauseAuto() { currentJob?.pause(); if (sceneScan) sceneScan.paused = true; }
-export function resumeAuto() { currentJob?.resume(); if (sceneScan) sceneScan.paused = false; }
-export function skipSceneScan() { if (sceneScan) sceneScan.cancelled = true; }
-export function cancelAuto() { cancelRequested = true; currentJob?.cancel(); if (sceneScan) sceneScan.cancelled = true; }
+interface Ctl { pause(): void; resume(): void; cancel(): void }
+const audioJobs = new Set<Ctl>(), videoJobs = new Set<Ctl>();
+export function pauseAuto() { currentJob?.pause(); if (sceneScan) sceneScan.paused = true; [...audioJobs, ...videoJobs].forEach(j => j.pause()); }
+export function resumeAuto() { currentJob?.resume(); if (sceneScan) sceneScan.paused = false; [...audioJobs, ...videoJobs].forEach(j => j.resume()); }
+export function skipSceneScan() { if (sceneScan) sceneScan.cancelled = true; videoJobs.forEach(j => j.cancel()); }
+export function cancelAuto() { cancelRequested = true; currentJob?.cancel(); if (sceneScan) sceneScan.cancelled = true; [...audioJobs, ...videoJobs].forEach(j => j.cancel()); }
+async function tracked<T>(set: Set<Ctl>, job: Ctl & { promise: Promise<T> }): Promise<T> { set.add(job); try { return await job.promise; } finally { set.delete(job); } }
 let cancelRequested = false;
 export let policy: ProcessingPolicy = { ...DEFAULT_POLICY };
 export function setPolicy(p: ProcessingPolicy) { policy = p; }
@@ -118,6 +121,7 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
   const rep: AutoPrepReport = { ms: 0, speechRegions: [], cuesCreated: 0, cuesAligned: 0, speakers: { k: 0, silhouette: 0, assigned: 0 }, sceneCuts: [], log: [], regionSpeaker: [] };
   const r = p.sampleRate;
   const orig = originalPcm(p);
+  const vblob = p.video ? await getMediaBlob(p.video.mediaId) : undefined;
   type Cluster = { k: number; silhouette: number; labels: number[] };
   let found = null as Cluster | null;
   // Speech/voices (background worker) and scene cuts (video decoder) are independent: run them at the same time.
@@ -125,17 +129,28 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
   const show = () => onProgress?.([prog.audio, prog.video].filter(Boolean).join(' · '));
   const sceneSignal: SceneSignal = { cancelled: false };
   cancelRequested = false;
+  const pct = (f: number) => `${Math.round(f * 100)}%`;
   const audioTask = (async () => {
-    if (!orig) { rep.log.push('No Original track audio — speech/voice analysis skipped'); return; }
+    // Source of speech analysis: the engine's PCM (videos up to 20 min, audio files), otherwise a
+    // streaming WebCodecs decode of the video's audio track to 16 kHz (long films, low memory).
+    let src: { mono: Float32Array; rate: number; offset: number } | null = orig ? { mono: orig.mono, rate: r, offset: orig.offset } : null;
+    if (!src && vblob && p.video) {
+      prog.audio = 'Decoding audio'; show();
+      try {
+        const x16 = await tracked(audioJobs, startAudioDecode(vblob, (stage, f) => { prog.audio = `${stage} ${pct(f)}`; show(); }));
+        if (x16?.length) { src = { mono: x16, rate: 16000, offset: p.video.offset }; rep.log.push(`Audio decoded from the video file (${(x16.length / 16000 / 60).toFixed(1)} min, streaming)`); }
+      } catch (e) { if ((e as Error).name === 'AbortError') throw e; rep.log.push(`Audio decode failed: ${(e as Error).message}`); }
+    }
+    if (!src) { rep.log.push('No Original track audio — speech/voice analysis skipped'); prog.audio = undefined; show(); return; }
     prog.audio = 'Analysing original audio'; show();
-    await new Promise(r => setTimeout(r, 0));
-    rep.original = w.analyze([orig.mono], r);
-    // Speech + voices run in a background worker (Silero VAD v5 via onnxruntime-web, single thread).
-    currentJob = startAnalysis(orig.mono, r, { engine: policy.engine, speakers: opts.speakers }, (stage, f) => { prog.audio = `${stage} ${Math.round(f * 100)}%`; show(); });
+    await new Promise(res => setTimeout(res, 0));
+    rep.original = w.analyze([src.mono], src.rate);
+    currentJob = startAnalysis(src.mono, src.rate, { engine: policy.engine, speakers: opts.speakers }, (stage, f) => { prog.audio = `${stage} ${pct(f)}`; show(); });
     try {
       const res = await currentJob.promise;
-      rep.speechRegions = res.regions.map(x => ({ ...x, start: x.start + orig.offset, end: x.end + orig.offset }));
-      rep.log.push(`${rep.speechRegions.length} speech regions (${res.engine === 'silero' ? 'Silero VAD v5' : 'energy VAD'}, ${(res.ms / 1000).toFixed(1)} s in background)`);
+      const k = r / src.rate;   // analysis rate -> project samples
+      rep.speechRegions = res.regions.map(x => ({ ...x, start: Math.round(x.start * k) + src!.offset, end: Math.round(x.end * k) + src!.offset }));
+      rep.log.push(`${rep.speechRegions.length} speech regions (${res.engine === 'silero' ? 'Silero VAD v5' : 'energy VAD'}, ${(res.ms / 1000).toFixed(1)} s in background, ${res.workers} parallel worker${res.workers > 1 ? 's' : ''}; ${Object.entries(res.stageMs).map(([n, v]) => `${n} ${(v / 1000).toFixed(1)} s`).join(', ')})`);
       if (res.engineNote) rep.log.push(res.engineNote);
       rep.engine = res.engine;
       if (opts.speakers !== 'off') found = { k: res.k, silhouette: res.silhouette, labels: res.labels };
@@ -150,8 +165,18 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
     if (!(opts.scenes && vmedia && vurl)) return;
     prog.video = 'Scanning video for scene cuts'; show();
     try {
-      sceneTimes = await scanSceneCuts(vurl, vmedia.durationSec, (f, eta) => { prog.video = `Scanning video ${Math.round(f * 100)}%${fmtEta(eta)}`; show(); }, sceneSignal);
-      rep.log.push(sceneSignal.cancelled ? 'Scene scan stopped' : `${sceneTimes.length} scene cuts`);
+      // Fast path: keyframes only, decoded with WebCodecs in a worker. Null -> this file/browser
+      // needs the playback scan (WebM/MKV, no WebCodecs, unsupported codec).
+      let fast: number[] | null = null;
+      if (vblob) {
+        const t1 = performance.now();
+        try { fast = await tracked(videoJobs, startSceneScan(vblob, (_s, f) => { prog.video = `Scanning video ${pct(f)}`; show(); })); }
+        catch (e) { if ((e as Error).name === 'AbortError') { rep.log.push('Scene scan stopped'); return; } rep.log.push(`Keyframe scan failed (${(e as Error).message}); playback scan used`); }
+        if (fast) rep.log.push(`${fast.length} scene cuts (keyframe scan, ${((performance.now() - t1) / 1000).toFixed(1)} s)`);
+      }
+      if (fast) { sceneTimes = fast; return; }
+      sceneTimes = await scanSceneCuts(vurl, vmedia.durationSec, (f, eta) => { prog.video = `Scanning video ${pct(f)}${fmtEta(eta)}`; show(); }, sceneSignal);
+      rep.log.push(sceneSignal.cancelled ? 'Scene scan stopped' : `${sceneTimes.length} scene cuts (playback scan)`);
     } catch (e) { rep.log.push(`Scene scan skipped: ${(e as Error).message}`); }
     finally { prog.video = undefined; show(); }
   })();
@@ -200,6 +225,7 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
   });
   await saveNow();
   rep.ms = performance.now() - t0;
+  console.info(`[autoprep] ${(rep.ms / 1000).toFixed(1)} s: ${rep.log.join(" | ")}`);
   return rep;
 }
 

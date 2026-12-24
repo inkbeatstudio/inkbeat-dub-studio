@@ -43,23 +43,46 @@ export async function sha256Hex(data: ArrayBuffer): Promise<string | undefined> 
   return Array.from(new Uint8Array(h)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** File fingerprint for relinking: full SHA-256 up to 256 MB; above that a quick hash of size + first
+ *  and last 4 MB ("q:" prefix), so a 5 GB film is never read whole just to identify it. */
+export async function mediaFingerprint(blob: Blob, whole?: ArrayBuffer): Promise<string | undefined> {
+  if (blob.size <= 256 << 20) return sha256Hex(whole ?? await blob.arrayBuffer());
+  const head = new Uint8Array(await blob.slice(0, 4 << 20).arrayBuffer()), tail = new Uint8Array(await blob.slice(blob.size - (4 << 20)).arrayBuffer());
+  const size = new TextEncoder().encode(String(blob.size));
+  const all = new Uint8Array(size.length + head.length + tail.length); all.set(size); all.set(head, size.length); all.set(tail, size.length + head.length);
+  const h = await sha256Hex(all.buffer);
+  return h && 'q:' + h;
+}
+
 export interface ImportedMedia { asset: MediaAsset; blob: Blob; pcm?: Float32Array[]; videoUrl?: string; warning?: string }
 
-export async function importMediaFile(file: File, rate: number, source: MediaAsset['source'] = 'import'): Promise<ImportedMedia> {
-  const buf = await file.arrayBuffer();
-  const checksum = await sha256Hex(buf);
-  const base = { id: uid(), name: file.name, mime: file.type || 'application/octet-stream', size: file.size, createdAt: new Date().toISOString(), source, checksum };
+export async function importMediaFile(file: File, rate: number, source: MediaAsset['source'] = 'import', onStage?: (stage: string) => void): Promise<ImportedMedia> {
+  const base0 = { id: uid(), name: file.name, mime: file.type || 'application/octet-stream', size: file.size, createdAt: new Date().toISOString(), source };
   if (isVideoFile(file)) {
     const url = URL.createObjectURL(file);
+    onStage?.('Reading video');
     const meta = await probeVideo(url);
-    let pcm: Float32Array[] | undefined; let warning: string | undefined;
+    let pcm: Float32Array[] | undefined; let warning: string | undefined; let checksum: string | undefined;
     if (meta.duration <= MAX_ENGINE_AUDIO_SEC) {
+      // Short enough to hold the original audio in the engine (playback, mixing, export).
+      onStage?.('Loading file');
+      const buf = await file.arrayBuffer();
+      onStage?.('Decoding audio');
+      checksum = await mediaFingerprint(file, buf);
       try { pcm = (await decodeToPcm(buf, rate)).channels; }
       catch { warning = 'Video has no decodable audio track (or codec unsupported) — video only.'; }
-    } else warning = `Video longer than ${MAX_ENGINE_AUDIO_SEC / 60} min: original audio plays from the video element and is not part of exports.`;
+    } else {
+      // Long films are never loaded whole: the video element plays them, analysis streams the file.
+      checksum = await mediaFingerprint(file);
+      warning = `Long video (${Math.round(meta.duration / 60)} min): the original sound plays from the video itself; analysis reads the file in parts.`;
+    }
     const frames = pcm?.[0]?.length ?? 0;
-    return { asset: { ...base, kind: 'video', sampleRate: rate, channels: pcm?.length ?? 0, frames, durationSec: meta.duration, width: meta.width, height: meta.height }, blob: file, pcm, videoUrl: url, warning };
+    return { asset: { ...base0, checksum, kind: 'video', sampleRate: rate, channels: pcm?.length ?? 0, frames, durationSec: meta.duration, width: meta.width, height: meta.height }, blob: file, pcm, videoUrl: url, warning };
   }
+  onStage?.('Loading file');
+  const buf = await file.arrayBuffer();
+  const base = { ...base0, checksum: await mediaFingerprint(file, buf) };
+  onStage?.('Decoding audio');
   const dec = await decodeToPcm(buf, rate);
   const frames = dec.channels[0].length;
   return {

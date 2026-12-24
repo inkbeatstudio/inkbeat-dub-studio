@@ -17,7 +17,8 @@ export interface IbExports {
   ib_engine_set_sends(e: number, t: number, a: number, b: number): void; ib_engine_set_bus_gain(e: number, bus: number, db: number): void;
   ib_dehum(x: number, n: number, fs: number, f0: number, h: number, q: number): number; ib_declick(x: number, n: number, thr: number, w: number): number;
   ib_time_stretch(x: number, n: number, y: number, m: number, win: number): number; ib_pitch_shift(x: number, n: number, y: number, semis: number, win: number): number;
-  ib_resample(x: number, n: number, y: number, m: number): number; ib_spectrogram(x: number, n: number, fft: number, hop: number, out: number, maxFrames: number): number;
+  ib_resample(x: number, n: number, y: number, m: number): number;
+  ib_resample_sinc(x: number, n: number, from: number, to: number, start: number, y: number, m: number): number; ib_spectrogram(x: number, n: number, fft: number, hop: number, out: number, maxFrames: number): number;
   ib_match_eq(x: number, n: number, ref: number, nRef: number, fs: number, maxDb: number, curve: number): number; ib_dereverb(x: number, n: number, fs: number, rt60: number, red: number): number;
   ib_engine_fx_params(e: number, t: number): number; ib_engine_fx_commit(e: number, t: number): void; ib_engine_fx_reset(e: number): void;
   ib_engine_fx_response_db(e: number, t: number, f: number): number; ib_engine_set_master_gain(e: number, db: number): void;
@@ -54,6 +55,33 @@ export class IbWasm {
   free(p: number) { this.x.ib_free(p); }
   write(ptr: number, data: Float32Array) { this.f32.set(data, ptr >> 2); }
   read(ptr: number, n: number): Float32Array { return this.f32.slice(ptr >> 2, (ptr >> 2) + n); }
+  /** Anti-aliased resample (C++ polyphase sinc, SIMD). Long audio is processed in chunks so wasm
+   *  memory stays small (a 2-hour film never needs more than ~2 x 30 s of samples inside wasm). */
+  resampleTo(x: Float32Array, from: number, to: number, onProgress?: (f: number) => void): Float32Array {
+    if (from === to) return x;
+    const ratio = from / to, total = Math.floor(x.length / ratio + 1e-9);
+    const y = new Float32Array(total);
+    const CH = Math.max(1024, Math.round(30 * to));
+    const inCap = Math.ceil(CH * ratio) + 256;
+    const px = this.alloc(inCap), py = this.alloc(CH);
+    try {
+      for (let o0 = 0; o0 < total; o0 += CH) {
+        const o1 = Math.min(total, o0 + CH);
+        const in0 = Math.max(0, Math.floor(o0 * ratio) - 64), in1 = Math.min(x.length, Math.ceil(o1 * ratio) + 64);
+        this.write(px, x.subarray(in0, in1));
+        const got = this.x.ib_resample_sinc(px, in1 - in0, from, to, o0 * ratio - in0, py, o1 - o0);
+        y.set(this.f32.subarray(py >> 2, (py >> 2) + got), o0);
+        onProgress?.(o1 / total);
+      }
+    } finally { this.free(px); this.free(py); }
+    return y;
+  }
+  /** Resample `count` outputs of x where output i sits at input position start + i * from / to. */
+  resampleWindow(x: Float32Array, from: number, to: number, start: number, count: number): Float32Array {
+    const px = this.alloc(x.length || 1), py = this.alloc(count || 1);
+    try { this.write(px, x); const got = this.x.ib_resample_sinc(px, x.length, from, to, start, py, count); return this.read(py, got); }
+    finally { this.free(px); this.free(py); }
+  }
   withBuffers<T>(arrays: Float32Array[], fn: (ptrs: number[]) => T): T {
     const ptrs = arrays.map(a => { const p = this.alloc(a.length || 1); this.write(p, a); return p; });
     try { return fn(ptrs); } finally { ptrs.forEach(p => this.free(p)); }

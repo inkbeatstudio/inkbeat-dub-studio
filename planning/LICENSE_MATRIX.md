@@ -21,6 +21,7 @@
 | electron-updater | 6.8.11 | сповіщення/оновлення з GitHub Releases | MIT | npm | так | Approved |
 | @capacitor/core, /android, /cli | 8.6.3 | Android-оболонка | MIT | npm | так (APK) | Approved |
 | @capacitor/filesystem 8.1.6, @capacitor/share 8.0.3 | — | експорт файлів на Android | MIT | npm | так (APK) | Approved |
+| mp4box.js | 2.6.0 | розбір MP4/MOV без завантаження файлу (сцени, звук довгих фільмів) | BSD-3-Clause | npm | так | Approved |
 | Власний C++ DSP/рушій | — | ядро | власний код | — | так (wasm) | Ліцензію продукту обирає власник |
 
 Не використовуються: FFmpeg у застосунку, Emscripten, ML-моделі, сторонні DSP-бібліотеки, шрифти (системні).
