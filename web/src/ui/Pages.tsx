@@ -10,7 +10,7 @@ import { FX } from '../engine/fxparams';
 import { exportAudio, exportSubtitles, exportCueSheet, exportReaper, exportArchive, exportActor, exportRange, ExportReport } from '../app/exporter';
 import { CAPABILITIES, MODEL_CANDIDATES } from '../app/capabilities';
 import { pickFiles } from '../app/media';
-import { Btn, Panel, Select, Toggle, NumIn, Empty, Badge, fmtBytes } from './widgets';
+import { Btn, Panel, Select, Toggle, NumIn, Empty, Badge, fmtBytes, AsyncBtn, ProgressBar, ProgressRing } from './widgets';
 import { t } from './i18n';
 import type { WavFormat } from '../core/wav';
 import { exportVideo, videoExportSupported, VideoExportResult } from '../app/videoexport';
@@ -155,9 +155,9 @@ export function ExportPage() {
             <div style={{ width: '200px' }}><Select label="range" value={range} options={[['project', t('Whole project')], ['cue', t('Selected cue')]]} onChange={setRange} /></div>
           </div>
           <div class="row" style={{ marginTop: '8px' }}>
-            <Btn kind="primary" data-testid="export-mix" onClick={() => run(true, false)}>⤓ {t('Full mix')}</Btn>
-            <Btn onClick={() => run(false, true)}>⤓ {t('Stems (per track)')}</Btn>
-            <Btn onClick={() => run(true, true)}>⤓ {t('Mix + stems (ZIP)')}</Btn>
+            <AsyncBtn kind="primary" data-testid="export-mix" onClick={() => run(true, false)}>⤓ {t('Full mix')}</AsyncBtn>
+            <AsyncBtn onClick={() => run(false, true)}>⤓ {t('Stems (per track)')}</AsyncBtn>
+            <AsyncBtn onClick={() => run(true, true)}>⤓ {t('Mix + stems (ZIP)')}</AsyncBtn>
           </div>
           <div class="small muted" style={{ marginTop: '6px' }}>{t('48 kHz, rendered offline by the same C++ engine used for playback. BWF bext TimeReference = start position.')}</div>
         </Panel>
@@ -207,18 +207,20 @@ function VideoExportPanel() {
   const p = useStore(s => s.project)!;
   const [burn, setBurn] = useState<'none' | 'cues' | 'subtitles'>('none');
   const [prog, setProg] = useState('');
+  const [vf, setVf] = useState<number | null>(null);
   const [res, setRes] = useState<VideoExportResult | null>(null);
   const [ctl, setCtl] = useState<AbortController | null>(null);
   const unsupported = videoExportSupported();
   const run = async () => {
     const ac = new AbortController(); setCtl(ac); setRes(null);
     try {
-      const r = await exportVideo({ burn, signal: ac.signal, onProgress: (f, l) => setProg(`${t(l)} — ${Math.round(f * 100)}%`) });
-      setRes(r); setProg('');
+      setVf(0);
+      const r = await exportVideo({ burn, signal: ac.signal, onProgress: (f, l) => { setProg(`${t(l)} — ${Math.round(f * 100)}%`); setVf(f); } });
+      setRes(r); setProg(''); setVf(null);
       downloadBytes(r.bytes, `${p.name.replace(/[^\p{L}\p{N}_ -]/gu, '_')}_dub.mp4`, 'video/mp4');
       toast(r.verified ? t('Video exported and verified') : t('Video exported, verification failed — see details'), r.verified ? 'ok' : 'warn');
     } catch (e) { setProg(''); toast((e as Error).message, (e as Error).name === 'AbortError' ? 'info' : 'error'); }
-    finally { setCtl(null); }
+    finally { setCtl(null); setVf(null); }
   };
   return (
     <Panel title={t('Video (MP4 with new mix)')} extra={<Badge kind={unsupported ? 'unavailable' : 'partial'} />}>
@@ -226,8 +228,9 @@ function VideoExportPanel() {
         <div class="row">
           <div style={{ width: '220px' }}><Select label="burn" value={burn} options={[['none', t('No burned-in subtitles')], ['cues', t('Burn in cue text')], ['subtitles', t('Burn in subtitle track')]]} onChange={setBurn} /></div>
           {!ctl ? <Btn kind="primary" data-testid="export-video" onClick={run}>⤓ MP4</Btn> : <Btn kind="danger" onClick={() => ctl.abort()}>{t('Cancel')}</Btn>}
-          <span class="small mono">{prog}</span>
+          {prog && <span class="row small mono" style={{ gap: '6px' }}><ProgressRing f={vf ?? 0} size={22} stroke={3} />{prog}</span>}
         </div>
+        {vf !== null && <div style={{ marginTop: '6px' }}><ProgressBar f={vf} /></div>}
         <div class="small muted" style={{ marginTop: '6px' }}>{t('Re-encodes the video frame by frame in the browser (WebCodecs, H.264 or VP9) — slow for long videos. Audio: the engine mix (AAC or Opus, depending on the browser).')}</div>
         {res && <div style={{ marginTop: '8px' }} data-testid="video-report">
           <div>{res.verified ? <span class="badge real">VERIFIED</span> : <span class="badge unavailable">NOT VERIFIED</span>} <span class="small mono">{res.videoCodec} + {res.audioCodec} · {res.frames} {t('frames')} · {(res.bytes.length / 1e6).toFixed(1)} MB · {(res.ms / 1000).toFixed(1)} s</span></div>

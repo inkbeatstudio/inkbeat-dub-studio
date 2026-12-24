@@ -7,7 +7,8 @@ import { t } from './i18n';
 /** Translate "Stage 41% (~2 min) · Other stage 10%" part by part (numbers stay as they are). */
 export function translateProgress(s: string): string {
   return s.split(' · ').map(part => {
-    const named = part.match(/^(Importing|Reading video|Loading file|Decoding audio)(?::)? (.+?)(…)?$/);
+    const named = part.match(/^(Importing|Reading video|Loading file|Decoding audio|Rendering|Importing actor takes|Building archive|Opening project)(?::)? ?(.*?)(…)?$/);
+    if (named && !named[2]) return t(named[1] + '…') !== named[1] + '…' ? t(named[1] + '…') : t(named[1]) + '…';
     if (named) return `${t(named[1])}: ${named[2]}`;
     const m = part.match(/^(.*?)((?: \d+%)?(?: \(~\d+ (?:s|min)\))?)$/);
     if (!m) return t(part);
@@ -20,7 +21,7 @@ let pausedFlag = false;
 /** Pause / skip scenes / cancel for the running automatic analysis (not for a plain import). */
 export function TaskControls({ task }: { task: string }) {
   const [paused, setPaused] = useState(pausedFlag);
-  if (/^(Importing|Reading video|Loading file|Decoding audio:)/.test(task)) return null;
+  if (/^(Importing|Reading video|Loading file|Decoding audio:|Processing take)/.test(task)) return null;
   const toggle = () => { if (paused) resumeAuto(); else pauseAuto(); pausedFlag = !paused; setPaused(!paused); };
   return (
     <div class="row">

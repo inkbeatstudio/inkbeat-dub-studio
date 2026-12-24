@@ -397,6 +397,8 @@ export const UA: Record<string, string> = {
   "Simple mode": "Простий режим",
   "Preparing": "Підготовка",
   "Importing": "Імпорт",
+  'Processing take': 'Обробка дубля (шум, клацання, синхронізація)…',
+  'All lines are recorded! Step 3 saves the finished video.': 'Усі репліки записано! Крок 3 збереже готове відео.',
   'Take saved': 'Дубль збережено',
   'Create or open a project first': 'Спершу створіть або відкрийте проєкт',
   'Demo project loaded (generated test media, labeled DEMO)': 'Демо-проєкт завантажено (згенеровані тестові медіа, позначено DEMO)',

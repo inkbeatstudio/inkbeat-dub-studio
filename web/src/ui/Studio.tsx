@@ -34,7 +34,7 @@ export function VideoPanel({ showCountdown = true }: { showCountdown?: boolean }
       {url ? <video ref={ref} src={url} playsInline preload="auto" aria-label={t('Video reference')} /> :
         <div class="novideo">{t('No video. Import a video file (MP4/WebM) by drag & drop or Import.')}<br /><small>{t('Recording works without video too.')}</small></div>}
       {text && <div class="subov" data-testid="subtitle-overlay">{text}</div>}
-      {count !== null && <div class="countdown" data-testid="countdown">{count}</div>}
+      {count !== null && <div class="countdown" data-testid="countdown" key={count}>{count}</div>}
       {rec.active && <div class="recdot">● REC</div>}
     </div>
   );
