@@ -119,10 +119,65 @@ export class StreamResampler {
   }
   finish(): Float32Array {
     this.run(true);
-    const out = new Float32Array(this.total); let o = 0;
-    for (const p of this.parts) { out.set(p, o); o += p.length; }
+    const out = new Float32Array(this.total - this.readPos); let o = 0;
+    for (const [i, p] of this.parts.entries()) { const from = i === 0 ? this.partOff : 0; out.set(p.subarray(from), o); o += p.length - from; }
     return out;
   }
+  // incremental reading (export): parts are consumed from the front
+  private readPos = 0; private partOff = 0;
+  /** Samples resampled and not read yet. */
+  available() { return this.total - this.readPos; }
+  /** Flush the tail at the end of the input (then everything is available). */
+  end() { this.run(true); }
+  /** Read up to n samples (fewer only at the very end). */
+  read(n: number): Float32Array {
+    const out = new Float32Array(Math.min(n, this.available())); let o = 0;
+    while (o < out.length) {
+      const p = this.parts[0], k = Math.min(p.length - this.partOff, out.length - o);
+      out.set(p.subarray(this.partOff, this.partOff + k), o); o += k; this.partOff += k;
+      if (this.partOff >= p.length) { this.parts.shift(); this.partOff = 0; }
+    }
+    this.readPos += out.length;
+    return out;
+  }
+}
+
+/** Streaming stereo decode of an audio track at `rate`, read block by block (bounded memory). */
+export function audioStream(blob: Blob, t: DemuxTrack, w: IbWasm, rate: number) {
+  const cfg: AudioDecoderConfig = { codec: t.codec, sampleRate: t.sampleRate ?? 48000, numberOfChannels: t.channels ?? 2, description: t.description };
+  const rs = [new StreamResampler(w, cfg.sampleRate, rate), new StreamResampler(w, cfg.sampleRate, rate)];
+  let error: Error | null = null, ended = false, wake: (() => void) | null = null;
+  const poke = () => { if (wake) { const f = wake; wake = null; f(); } };
+  const dec = new AudioDecoder({
+    output: a => {
+      const n = a.numberOfFrames, ch = a.numberOfChannels, tmp = new Float32Array(n);
+      for (let c = 0; c < 2; c++) { a.copyTo(tmp, { planeIndex: Math.min(c, ch - 1), format: 'f32-planar' }); rs[c].push(tmp.slice()); }
+      a.close(); poke();
+    },
+    error: e => { error = e as Error; poke(); },
+  });
+  dec.configure(cfg);
+  const it = readSamples(blob, t.samples);
+  /** Feed the decoder until at least `need` output samples are ready (or the input ends). */
+  const fill = async (need: number) => {
+    while (!ended && rs[0].available() < need) {
+      if (error) throw error;
+      if (dec.decodeQueueSize > 64) { await new Promise<void>(r => { wake = r; setTimeout(r, 30); }); continue; }
+      const nx = await it.next();
+      if (nx.done) { await dec.flush(); rs.forEach(r => r.end()); ended = true; break; }
+      dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: Math.round(nx.value.s.time * 1e6), duration: Math.round(nx.value.s.dur * 1e6), data: nx.value.data }));
+    }
+  };
+  return {
+    /** Next n samples per channel (zero-padded after the end of the audio). */
+    async read(n: number): Promise<[Float32Array, Float32Array]> {
+      await fill(n);
+      const out: [Float32Array, Float32Array] = [new Float32Array(n), new Float32Array(n)];
+      out[0].set(rs[0].read(n)); out[1].set(rs[1].read(n));
+      return out;
+    },
+    close() { try { dec.close(); } catch { /* already closed */ } },
+  };
 }
 
 /** Decode the audio track to 16 kHz mono (for speech analysis), streaming. */
