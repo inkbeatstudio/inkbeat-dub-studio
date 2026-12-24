@@ -86,7 +86,28 @@ async def main():
         report["simple_cues"] = sc
         simple_ok = len(sc) >= 4 and all(o.strip() and re.search("[А-Яа-яІіЇїЄєҐґ]", tr or "") for o, tr in sc[:4])
         report["simple_ok"] = simple_ok
-        report["ok"] = report["mean_recall"] >= 0.6 and cyr and simple_ok
+        # Voice removal (Spleeter): voices must drop a lot, the music chord (13.6 s+) must stay.
+        t0 = time.time(); await sp.click("[data-testid=voice-removal-run]")
+        await sp.wait_for_selector(".toast:has-text('голоси оригіналу прибрано')", timeout=900000)
+        report["separation_s"] = round(time.time() - t0, 1)
+        sep = await sp.evaluate('''(() => {
+          const { store, runtime } = window.__inkbeat; const p = store.state.project, r = p.sampleRate;
+          const bgTrack = p.tracks.find(t => t.name === 'Background (no voices)');
+          const bg = p.clips.find(c => c.trackId === bgTrack.id), og = p.clips.find(c => p.tracks.find(t => t.id === c.trackId).kind === 'original');
+          const B = runtime.pcm.get(bg.mediaId)[0], O = runtime.pcm.get(og.mediaId)[0];
+          const rms = (x, a, b) => { let e = 0; for (let i = a; i < b; i++) e += x[i] * x[i]; return 10 * Math.log10(e / Math.max(1, b - a) + 1e-12); };
+          const speech = p.cues.map(c => [c.start - bg.start, c.end - bg.start]);
+          const sp = speech.map(([a, b]) => ({ orig: rms(O, a + og.srcOffset, b + og.srcOffset), bg: rms(B, a, b) }));
+          const music = { orig: rms(O, Math.round(13.8 * r), Math.round(15.2 * r)), bg: rms(B, Math.round(13.8 * r), Math.round(15.2 * r)) };
+          return { speech: sp, music, originalMuted: p.tracks.find(t => t.kind === 'original').mute };
+        })()''')
+        report["separation"] = sep
+        drops = [x["orig"] - x["bg"] for x in sep["speech"]]
+        report["voice_drop_db"] = drops
+        report["music_change_db"] = sep["music"]["orig"] - sep["music"]["bg"]
+        sep_ok = min(drops) >= 8 and abs(report["music_change_db"]) <= 4 and sep["originalMuted"]
+        report["separation_ok"] = sep_ok
+        report["ok"] = report["mean_recall"] >= 0.6 and cyr and simple_ok and sep_ok
         await b.close()
     (ROOT / "ml_online_report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
     print(json.dumps(report, ensure_ascii=False, indent=2))

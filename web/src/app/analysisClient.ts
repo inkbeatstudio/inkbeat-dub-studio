@@ -135,3 +135,21 @@ export const startSceneScan = (blob: Blob, onProgress?: (stage: string, f: numbe
 /** Streaming decode of a (long) video's audio to 16 kHz mono. Resolves null if not possible here. */
 export const startAudioDecode = (blob: Blob, onProgress?: (stage: string, f: number) => void) =>
   single<Float32Array | null>({ type: 'decode16k', blob, wasmUrl: new URL('ib_engine.wasm', location.href).href }, 'decoded', m => m.x16 as Float32Array | null, onProgress);
+
+/** Spleeter 2-stems ONNX (sherpa-onnx export). Mirrors are tried in order; the files are cached after the first download. */
+export const SEPARATION_MODELS = {
+  vocals: ['https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-int8/resolve/main/vocals.int8.onnx', 'https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems/resolve/main/vocals.onnx'],
+  accompaniment: ['https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-int8/resolve/main/accompaniment.int8.onnx', 'https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems/resolve/main/accompaniment.onnx'],
+};
+/** Background (voices removed) of a stereo signal, in a worker. */
+export function startSeparation(L: Float32Array, R: Float32Array, rate: number, onProgress?: (stage: string, f: number) => void) {
+  const base = new URL('.', location.href).href;
+  const l = L.slice(), r = R.slice();
+  const t = new Task();
+  let rej: (e: Error) => void = () => {};
+  const promise = new Promise<[Float32Array, Float32Array]>((resolve, reject) => {
+    rej = reject;
+    t.run<{ L: Float32Array; R: Float32Array }>({ type: 'separate', L: l, R: r, rate, wasmUrl: base + 'ib_engine.wasm', ortPath: base + 'ort/', models: SEPARATION_MODELS }, [l.buffer, r.buffer], (s, f) => onProgress?.(s, f), 'separated').then(m => resolve([m.L, m.R]), reject);
+  }).finally(() => t.kill());
+  return { promise, pause: () => t.post({ type: 'pause' }), resume: () => t.post({ type: 'resume' }), cancel: () => { t.post({ type: 'cancel' }); setTimeout(() => rej(new DOMException('Analysis cancelled', 'AbortError')), 1500); } };
+}

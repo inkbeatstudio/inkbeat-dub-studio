@@ -7,6 +7,7 @@
 //   features {x16, regions16, speakers}         -> clustered {labels, k, silhouette}
 //   scenes {blob}                               -> scenes {cuts | null}   (null: use the playback scan)
 //   decode16k {blob, wasmUrl}                   -> decoded {x16 | null}   (streaming WebCodecs decode)
+//   separate {L, R, rate, wasmUrl, ortPath, models: {vocals: url[], accompaniment: url[]}} -> separated {L, R}
 import { resampleTo } from '../core/resample';
 import { SileroVad, OrtLike } from '../core/silero';
 import { detectSpeech, VadRegion } from '../core/vad';
@@ -15,6 +16,7 @@ import { IbWasm } from './wasm';
 import { demux, isMp4 } from '../core/demux';
 import { keyframeSceneCuts, decodeAudio16k, hasWebCodecs, Stop } from '../core/mediadecode';
 import { detectSceneCuts } from '../core/autoanalysis';
+import { separateBackground, SP_RATE } from '../core/spleeter';
 
 export interface AnalysisResult { type: 'result'; regions: VadRegion[]; labels: number[]; k: number; silhouette: number; engine: 'silero' | 'energy'; engineNote?: string; ms: number; workers: number; stageMs: Record<string, number> }
 
@@ -30,6 +32,27 @@ async function loadSilero(modelUrl: string, ortPath: string): Promise<SileroVad>
   ort.env.wasm.wasmPaths = ortPath;
   const model = new Uint8Array(await (await fetch(modelUrl)).arrayBuffer());
   return SileroVad.create(ort as unknown as OrtLike, model);
+}
+
+/** Fetch a model once and keep it in Cache Storage, so it works offline afterwards. Tries mirrors in order. */
+async function cachedModel(urls: string[], onProgress?: (f: number) => void): Promise<Uint8Array> {
+  const cache = typeof caches !== 'undefined' ? await caches.open('inkbeat-models').catch(() => null) : null;
+  let lastErr = '';
+  for (const url of urls) {
+    const hit = await cache?.match(url);
+    if (hit) { onProgress?.(1); return new Uint8Array(await hit.arrayBuffer()); }
+    try {
+      const r = await fetch(url);
+      if (!r.ok || !r.body) { lastErr = `${url}: HTTP ${r.status}`; continue; }
+      const total = Number(r.headers.get('content-length')) || 0;
+      const reader = r.body.getReader(); const parts: Uint8Array[] = []; let got = 0;
+      for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); got += value.length; if (total) onProgress?.(got / total); }
+      const bytes = new Uint8Array(got); let o = 0; for (const p of parts) { bytes.set(p, o); o += p.length; }
+      await cache?.put(url, new Response(bytes, { headers: { 'content-type': 'application/octet-stream' } })).catch(() => {});
+      return bytes;
+    } catch (e) { lastErr = `${url}: ${(e as Error).message}`; }
+  }
+  throw new Error(`model download failed (${lastErr})`);
 }
 
 async function resample(pcm: Float32Array, rate: number, wasmUrl: string): Promise<{ x16: Float32Array; native: boolean }> {
@@ -71,6 +94,22 @@ async function handle(m: { type: string; [k: string]: unknown }) {
     const x16 = await decodeAudio16k(blob, d.audio, w, f => progress('Decoding audio', f), stop);
     if (cancelled) return post({ type: 'cancelled' });
     post({ type: 'decoded', x16 }, x16 ? [x16.buffer] : []);
+  } else if (m.type === 'separate') {
+    const rate = m.rate as number;
+    const w = await IbWasm.fromBytes(await (await fetch(m.wasmUrl as string)).arrayBuffer());
+    const ort = await import('onnxruntime-web/wasm');
+    ort.env.wasm.numThreads = 1; ort.env.wasm.wasmPaths = m.ortPath as string;
+    const urls = m.models as { vocals: string[]; accompaniment: string[] };
+    progress('Downloading the voice separation model (once)', 0);
+    const [vb, ab] = [await cachedModel(urls.vocals, f => progress('Downloading the voice separation model (once)', f * 0.5)), await cachedModel(urls.accompaniment, f => progress('Downloading the voice separation model (once)', 0.5 + f * 0.5))];
+    const opts = { executionProviders: ['wasm'] };
+    const models = { vocals: await ort.InferenceSession.create(vb, opts), accompaniment: await ort.InferenceSession.create(ab, opts) };
+    progress('Separating voices from the background', 0);
+    const L = w.resampleTo(m.L as Float32Array, rate, SP_RATE), R = w.resampleTo(m.R as Float32Array, rate, SP_RATE);
+    const [bl, br] = await separateBackground(ort as unknown as OrtLike, models as never, L, R, f => progress('Separating voices from the background', f), waitIfPaused);
+    if (cancelled) return post({ type: 'cancelled' });
+    const outL = w.resampleTo(bl, SP_RATE, rate), outR = w.resampleTo(br, SP_RATE, rate);
+    post({ type: 'separated', L: outL, R: outR }, [outL.buffer, outR.buffer]);
   } else if (m.type === 'features') {
     const x16 = m.x16 as Float32Array, regions = m.regions16 as VadRegion[], speakers = m.speakers as number | 'auto';
     const feats = [];
