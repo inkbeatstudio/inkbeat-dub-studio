@@ -332,6 +332,29 @@ async def main():
         await page.wait_for_selector(".toast:has-text('Automatic analysis cancelled')", timeout=5000)
         record("background analysis: no blocking overlay, tabs usable, Cancel stops it", overlay == 0)
 
+        # 15c. keyboard shortcuts overlay + diagnostic report (no media/text inside) + cue thumbnails
+        await page.goto(URL + "?lang=en&ws=projects&debug=1")
+        await page.wait_for_function("window.__inkbeat && window.__inkbeat.store.state.projects.length > 0", timeout=15000)
+        await page.evaluate("(async () => { const k = window.__inkbeat; const pr = k.store.state.projects.find(x => x.name === 'E2E Episode'); await k.openProject(pr.id); })()")
+        await page.click("[data-testid=tab-studio]")
+        await page.wait_for_selector(".cueitem", timeout=15000)
+        thumbs = 0
+        for _ in range(40):
+            thumbs = await page.locator("img.cue-thumb").count()
+            if thumbs: break
+            await page.wait_for_timeout(250)
+        await page.keyboard.press("?")
+        await page.wait_for_selector("[data-testid=shortcuts]", timeout=3000)
+        async with page.expect_download() as dl:
+            await page.click("text=Save a diagnostic report")
+        rep_path = OUT / "diag.json"; await (await dl.value).save_as(str(rep_path))
+        diag = json.loads(rep_path.read_text())
+        await page.keyboard.press("Escape")
+        closed = await page.locator("[data-testid=shortcuts]").count() == 0
+        clean = "demo_episode" not in rep_path.read_text() and "We can still" not in rep_path.read_text()
+        record("shortcuts overlay (?), diagnostic report without media names/texts, keyframe thumbnails in the cue list",
+               closed and diag["app"]["version"] and "device" in diag and clean and thumbs > 0, f"thumbs={thumbs}, report keys={list(diag)[:6]}")
+
         # 16. update notification: shown only for a newer release, never installs by itself
         await page.wait_for_timeout(500)
         record("no update banner when the latest release is not newer", await page.locator("[data-testid=update-banner]").count() == 0)

@@ -18,6 +18,7 @@ import { Analysis } from './Analysis';
 import { UpdateBanner } from './UpdateBanner';
 import { BackgroundTask, translateProgress } from './BackgroundTask';
 import { Stepper, Tour, SimpleHome, SimpleExport, RecordHint } from './Simple';
+import { Shortcuts } from './Shortcuts';
 import { initUpdates } from '../app/updates';
 import { t } from './i18n';
 import { pickFiles } from '../app/media';
@@ -135,13 +136,14 @@ export function App() {
         {s.project && <span class="projname" title={s.project.name}>{s.project.name}</span>}
         {s.project && <SaveBadge />}
         {simple ? <Stepper /> : <span class="hide-phone">
-          <Btn small icon disabled={!hi.canUndo} title={`${t('Undo')} ${hi.undoLabel ?? ''}`} onClick={undo}>↶</Btn>{' '}
-          <Btn small icon disabled={!hi.canRedo} title={`${t('Redo')} ${hi.redoLabel ?? ''}`} onClick={redo}>↷</Btn>{' '}
+          <Btn small icon disabled={!hi.canUndo} title={`${t('Undo')} ${hi.undoLabel ? t(hi.undoLabel.replace(/ .+\.(mp4|mov|wav|mkv|webm)$/i, '')) : ''}`} onClick={undo}>↶</Btn>{' '}
+          <Btn small icon disabled={!hi.canRedo} title={`${t('Redo')} ${hi.redoLabel ? t(hi.redoLabel.replace(/ .+\.(mp4|mov|wav|mkv|webm)$/i, '')) : ''}`} onClick={redo}>↷</Btn>{' '}
           {s.project && <Btn small onClick={async () => importFiles(await pickFiles('video/*,audio/*,.srt,.vtt,.ass,.ssa', true))} data-testid="import">⤒ {t('Import')}</Btn>}
         </span>}
         {(!simple || s.workspace === 'studio') && <Transport />}
         <span class="mode-switch">
           {simple && <Btn small icon title={t('How it works')} data-testid="open-tour" onClick={() => store.set({ tour: true })}>?</Btn>}
+          {!simple && <Btn small icon class="hide-phone" title={`${t('Keyboard shortcuts')} (?)`} data-testid="open-shortcuts" onClick={() => store.set({ shortcuts: true })}>⌨</Btn>}
           <Btn small data-testid="ui-mode" title={simple ? t('Show every tool: timeline, mixer, effects, QC…') : t('Back to the simple three steps')} onClick={() => setUi(simple ? 'expert' : 'simple')}>{simple ? '⚙ ' + t('All tools') : '✦ ' + t('Simple mode')}</Btn>
         </span>
       </header>
@@ -175,6 +177,7 @@ export function App() {
       <BackgroundTask />
       {s.busy && <div class="busy"><div class="busy-card"><Spinner size={22} /><span>{translateProgress(s.busy)}</span></div></div>}
       <Tour />
+      <Shortcuts />
       {drop && <div class="drop-hint">{t('Drop video, audio or subtitle files to import')}</div>}
     </div>
   );

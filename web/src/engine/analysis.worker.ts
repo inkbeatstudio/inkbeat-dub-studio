@@ -14,7 +14,7 @@ import { detectSpeech, VadRegion } from '../core/vad';
 import { voiceFeatures, clusterSpeakers } from '../core/autoanalysis';
 import { IbWasm } from './wasm';
 import { demux, isMp4 } from '../core/demux';
-import { keyframeSceneCuts, decodeAudio16k, hasWebCodecs, Stop } from '../core/mediadecode';
+import { keyframeSceneCuts, decodeAudio16k, hasWebCodecs, Stop, keyframeThumbs } from '../core/mediadecode';
 import { detectSceneCuts } from '../core/autoanalysis';
 import { separateBackground, SP_RATE } from '../core/spleeter';
 
@@ -110,6 +110,11 @@ async function handle(m: { type: string; [k: string]: unknown }) {
     if (cancelled) return post({ type: 'cancelled' });
     const outL = w.resampleTo(bl, SP_RATE, rate), outR = w.resampleTo(br, SP_RATE, rate);
     post({ type: 'separated', L: outL, R: outR }, [outL.buffer, outR.buffer]);
+  } else if (m.type === 'thumbs') {
+    const blob = m.blob as Blob;
+    if (!hasWebCodecs() || typeof OffscreenCanvas === 'undefined' || !(await isMp4(blob))) return post({ type: 'thumbs', items: [] });
+    const d = await demux(blob);
+    post({ type: 'thumbs', items: d.video ? await keyframeThumbs(blob, d.video, m.times as number[]) : [] });
   } else if (m.type === 'features') {
     const x16 = m.x16 as Float32Array, regions = m.regions16 as VadRegion[], speakers = m.speakers as number | 'auto';
     const feats = [];

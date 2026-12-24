@@ -211,3 +211,29 @@ export async function decodeAudio16k(blob: Blob, t: DemuxTrack, w: IbWasm, onPro
   onProgress?.(1);
   return rs.finish();
 }
+
+/** Small JPEG thumbnails at (the keyframe nearest before) each time. One decode per distinct keyframe. */
+export async function keyframeThumbs(blob: Blob, t: DemuxTrack, times: number[], w = 96, h = 54): Promise<{ time: number; jpeg: Blob }[]> {
+  const cfg = await videoConfig(t);
+  if (!cfg) return [];
+  const keys = t.samples.filter(s => s.key).sort((a, b) => a.time - b.time);
+  if (!keys.length) return [];
+  const pick = (x: number) => { let lo = 0, hi = keys.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (keys[m].time <= x + 1e-3) lo = m; else hi = m - 1; } return lo; };
+  const want = [...new Set(times.map(pick))].sort((a, b) => a - b);
+  const c = new OffscreenCanvas(w, h), g = c.getContext('2d') as OffscreenCanvasRenderingContext2D;
+  const jpegs = new Map<number, Blob>(), pending: Promise<void>[] = [];
+  let error: Error | null = null;
+  const dec = new VideoDecoder({
+    output: f => { const ts = Math.round(f.timestamp); g.drawImage(f, 0, 0, w, h); f.close(); pending.push(c.convertToBlob({ type: 'image/jpeg', quality: 0.6 }).then(b => { jpegs.set(ts, b); })); },
+    error: e => { error = e as Error; },
+  });
+  dec.configure(cfg);
+  for await (const { s, data } of readSamples(blob, want.map(i => keys[i]))) {
+    if (error) break;
+    while (dec.decodeQueueSize > 4) await sleep(2);
+    dec.decode(new EncodedVideoChunk({ type: 'key', timestamp: Math.round(s.time * 1e6), data }));
+  }
+  await dec.flush().catch(() => {}); dec.close();
+  await Promise.all(pending);
+  return times.map(x => ({ time: x, jpeg: jpegs.get(Math.round(keys[pick(x)].time * 1e6)) })).filter((r): r is { time: number; jpeg: Blob } => !!r.jpeg);
+}

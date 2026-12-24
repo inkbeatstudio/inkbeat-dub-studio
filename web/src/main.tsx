@@ -1,8 +1,10 @@
 import { render } from 'preact';
 import { App } from './ui/App';
-import { boot, store, runtime } from './app/store';
+import { installErrorLog } from './app/diagnostics';
+installErrorLog();
+import { boot, store, runtime, openProject } from './app/store';
 // Read-only state access for automated tests and benchmarks (?debug=1 only).
-if (new URLSearchParams(location.search).has('debug')) (window as unknown as { __inkbeat: unknown }).__inkbeat = { store, runtime };
+if (new URLSearchParams(location.search).has('debug')) (window as unknown as { __inkbeat: unknown }).__inkbeat = { store, runtime, openProject };
 
 render(<App />, document.getElementById('app')!);
 boot();
