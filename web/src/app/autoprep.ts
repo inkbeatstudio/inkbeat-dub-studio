@@ -34,8 +34,8 @@ export function setPolicy(p: ProcessingPolicy) { policy = p; }
 export interface AutoPrepOptions { cues: boolean; align: boolean; speakers: 'auto' | 'off' | number; scenes: boolean }
 export const DEFAULT_AUTOPREP: AutoPrepOptions = { cues: true, align: true, speakers: 'auto', scenes: true };
 
-export interface AutoProcessSettings { enabled: boolean; declick: boolean; denoise: boolean; align: boolean; matchEq: boolean; normalize: boolean; duck: boolean }
-export const DEFAULT_AUTOPROCESS: AutoProcessSettings = { enabled: true, declick: true, denoise: true, align: true, matchEq: false, normalize: true, duck: true };
+export interface AutoProcessSettings { enabled: boolean; declick: boolean; denoise: boolean; align: boolean; matchEq: boolean; normalize: boolean; duck: boolean; fit: boolean; room: boolean }
+export const DEFAULT_AUTOPROCESS: AutoProcessSettings = { enabled: true, declick: true, denoise: true, align: true, matchEq: false, normalize: true, duck: true, fit: true, room: true };
 export const autoProcessSettings = (s: ProjectSettings): AutoProcessSettings => ({ ...DEFAULT_AUTOPROCESS, ...(s.autoProcess ?? {}) });
 
 export interface AutoPrepReport {
@@ -364,6 +364,38 @@ export async function removeOriginalVoices(onProgress?: (stage: string, f: numbe
   });
   await saveNow();
   return asset.id;
+}
+
+/** Make the speech of a take as long as its line (time-stretch, pitch kept, at most ±15 %) and line it
+ *  up with the line start. Returns a short report, or null when nothing needed changing. */
+export async function fitTakeToCue(takeId: ID, maxChange = 0.15): Promise<{ factor: number; clamped: boolean } | null> {
+  const p = store.state.project; const w = runtime.wasm; const db = getDb();
+  const tk = p && byId(p.takes, takeId); const clip = tk && byId(p.clips, tk.clipId); const cue = tk && byId(p.cues, tk.cueId);
+  const pcm = clip && runtime.pcm.get(clip.mediaId);
+  if (!p || !w || !tk || !clip || !cue || !pcm) return null;
+  const r = p.sampleRate;
+  const chs = pcm.map(c => c.subarray(clip.srcOffset, clip.srcOffset + clip.length));
+  const q = assessTake(mixToMono(chs), r, cue.start - clip.start, cue.end - cue.start);
+  const speech = q.speechEnd - q.speechStart;
+  if (q.issues.some(i => i.code === 'silent') || speech < r * 0.2) return null;
+  const want = (cue.end - cue.start) / speech;
+  const factor = Math.max(1 - maxChange, Math.min(1 + maxChange, want));
+  if (Math.abs(factor - 1) < 0.02 && Math.abs(q.speechStart - (cue.start - clip.start)) < r * 0.03) return null;
+  const out = w.stretchStereo(chs[0], chs[1] ?? null, r, factor);
+  const bytes = encodeWav(out, r, 'float32', { description: `Fitted to line (×${factor.toFixed(3)})` });
+  const src = byId(p.media, clip.mediaId);
+  const asset: MediaAsset = { id: uid(), name: `${(src?.name ?? 'take').replace(/\.[^.]+$/, '')}_fit.wav`, kind: 'audio', mime: 'audio/wav', size: bytes.length, sampleRate: r, channels: out.length, frames: out[0].length, durationSec: out[0].length / r, source: 'process', parentId: clip.mediaId, createdAt: new Date().toISOString(), note: `Time-stretched ×${factor.toFixed(3)} to fit the line (pitch kept)` };
+  await db?.putMedia(asset.id, new Blob([bytes as BlobPart], { type: 'audio/wav' })).catch(() => {});
+  runtime.setPcm(asset.id, out); computePeaks(asset.id, out);
+  const newStart = cue.start - Math.round(q.speechStart * factor);
+  edit('Fit take to line', d => {
+    E.addMedia(d, asset);
+    const c = byId(d.clips, clip.id); if (!c) return;
+    c.mediaId = asset.id; c.srcOffset = 0; c.length = asset.frames;
+    const t = byId(d.takes, takeId); if (t) t.mediaId = asset.id;
+    E.moveClip(d, c.id, Math.max(0, newStart));
+  });
+  return { factor, clamped: factor !== want };
 }
 
 export { toast };

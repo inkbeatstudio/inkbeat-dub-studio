@@ -18,7 +18,8 @@ export interface IbExports {
   ib_dehum(x: number, n: number, fs: number, f0: number, h: number, q: number): number; ib_declick(x: number, n: number, thr: number, w: number): number;
   ib_time_stretch(x: number, n: number, y: number, m: number, win: number): number; ib_pitch_shift(x: number, n: number, y: number, semis: number, win: number): number;
   ib_resample(x: number, n: number, y: number, m: number): number;
-  ib_resample_sinc(x: number, n: number, from: number, to: number, start: number, y: number, m: number): number; ib_spectrogram(x: number, n: number, fft: number, hop: number, out: number, maxFrames: number): number;
+  ib_resample_sinc(x: number, n: number, from: number, to: number, start: number, y: number, m: number): number;
+  ib_stretch_stereo(l: number, r: number, n: number, rate: number, factor: number, ol: number, or: number, m: number): number; ib_spectrogram(x: number, n: number, fft: number, hop: number, out: number, maxFrames: number): number;
   ib_match_eq(x: number, n: number, ref: number, nRef: number, fs: number, maxDb: number, curve: number): number; ib_dereverb(x: number, n: number, fs: number, rt60: number, red: number): number;
   ib_engine_fx_params(e: number, t: number): number; ib_engine_fx_commit(e: number, t: number): void; ib_engine_fx_reset(e: number): void;
   ib_engine_fx_response_db(e: number, t: number, f: number): number; ib_engine_set_master_gain(e: number, db: number): void;
@@ -75,6 +76,16 @@ export class IbWasm {
       }
     } finally { this.free(px); this.free(py); }
     return y;
+  }
+  /** Speech time-stretch, pitch preserved; both channels share frame positions (stereo stays coherent). */
+  stretchStereo(l: Float32Array, r: Float32Array | null, rate: number, factor: number): Float32Array[] {
+    const n = l.length, m = Math.round(n * factor) + 8;
+    const pl = this.alloc(n), pr = r ? this.alloc(n) : 0, ol = this.alloc(m), or = r ? this.alloc(m) : 0;
+    try {
+      this.write(pl, l); if (r) this.write(pr, r);
+      const got = this.x.ib_stretch_stereo(pl, pr, n, rate, factor, ol, or, m);
+      return r ? [this.read(ol, got), this.read(or, got)] : [this.read(ol, got)];
+    } finally { this.free(pl); this.free(ol); if (r) { this.free(pr); this.free(or); } }
   }
   /** Resample `count` outputs of x where output i sits at input position start + i * from / to. */
   resampleWindow(x: Float32Array, from: number, to: number, start: number, count: number): Float32Array {

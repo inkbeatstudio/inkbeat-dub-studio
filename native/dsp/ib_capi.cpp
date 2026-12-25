@@ -3,6 +3,7 @@
 #include "ib_engine.h"
 #include "ib_restore.h"
 #include "ib_resample.h"
+#include "ib_timestretch.h"
 
 #define IB_API extern "C" __attribute__((visibility("default"), used))
 
@@ -148,6 +149,11 @@ IB_API int ib_declick(float* x, int n, float threshold, int maxWidth) { return d
 IB_API int ib_time_stretch(const float* x, int n, float* y, int m, int win) { return timeStretch(x, n, y, m, win); }
 IB_API int ib_pitch_shift(const float* x, int n, float* y, double semitones, int win) { return pitchShift(x, n, y, semitones, win); }
 IB_API int ib_resample(const float* x, int n, float* y, int m) { resampleCubic(x, n, y, m); return 0; }
+/** Time-stretch (pitch preserved) of 1 or 2 planar channels. Returns output length. */
+IB_API int ib_stretch_stereo(const float* l, const float* r, int n, double rate, double factor, float* ol, float* orr, int m) {
+  const float* in[2] = { l, r ? r : l }; float* out[2] = { ol, orr ? orr : ol };
+  return timeStretchSpeech(in, r ? 2 : 1, n, rate, factor, out, m);
+}
 IB_API int ib_resample_sinc(const float* x, int n, double from, double to, double start, float* y, int m) { return resampleSinc(x, n, from, to, y, m, start); }
 IB_API int ib_spectrogram(const float* x, int n, int fftSize, int hop, float* out, int maxFrames) { return spectrogram(x, n, fftSize, hop, out, maxFrames); }
 IB_API int ib_match_eq(float* x, int n, const float* ref, int nRef, double fs, float maxDb, float* curveOut) { return matchEq(x, n, ref, nRef, fs, maxDb, curveOut); }

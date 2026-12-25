@@ -78,7 +78,7 @@ export interface ProjectSettings {
   latencyMs: number; autoNext: boolean; snap: boolean; loopCue: boolean;
   loudnessProfile: string; recordFormat: 'wav16' | 'wav24' | 'wav32f';
   autoAnalyze?: boolean;  // run auto-preparation after importing a video (default true)
-  autoProcess?: Partial<{ enabled: boolean; declick: boolean; denoise: boolean; align: boolean; matchEq: boolean; normalize: boolean; duck: boolean }>;
+  autoProcess?: Partial<{ enabled: boolean; declick: boolean; denoise: boolean; align: boolean; matchEq: boolean; normalize: boolean; duck: boolean; fit: boolean; room: boolean }>;
 }
 
 export interface Project {

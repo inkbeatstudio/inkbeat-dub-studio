@@ -94,6 +94,7 @@ export function Analysis() {
             <Toggle label={t('Declick')} value={ap.declick} onChange={v => setAp('declick', v)} />
             <Toggle label={t('Denoise using the recorded pre-roll (only if noisy)')} value={ap.denoise} onChange={v => setAp('denoise', v)} />
             <Toggle label={t('Align speech onset to cue start (≤ 0.5 s)')} value={ap.align} onChange={v => setAp('align', v)} />
+            <Toggle label={t('Fit the take length to the line (±15 %, pitch kept)')} value={ap.fit} onChange={v => setAp('fit', v)} />
             <Toggle label={t('Match EQ to original')} value={ap.matchEq} onChange={v => setAp('matchEq', v)} />
             <Toggle label={t('Normalize peak to −1 dBFS (clip gain)')} value={ap.normalize} onChange={v => setAp('normalize', v)} />
             <Toggle label={t('Duck Original under takes')} value={ap.duck} onChange={v => setAp('duck', v)} />
