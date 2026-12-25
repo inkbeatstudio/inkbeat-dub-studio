@@ -26,6 +26,7 @@ export interface Track {
   gainDb: number; pan: number; mute: boolean; solo: boolean; arm: boolean; phase: boolean; locked: boolean;
   fx: number[]; characterId?: ID; height?: number;
   automation?: { pos: number; db: number }[];  // volume envelope (samples, dB)
+  panAutomation?: { pos: number; pan: number }[];  // pan curve (samples, -1 left … 1 right); overrides the static pan
   sends?: [number, number];  // post-fader send levels to bus A/B in dB (-120 = off)
 }
 

@@ -154,6 +154,18 @@ describe('rpp', () => {
     expect(items).toEqual([{ track: 'Aki / VO', position: 1.5, length: 1, soffs: 0.01, file: 'media/take_abcdef12.wav' }]);
     expect((rpp.match(/</g) ?? []).length).toBe((rpp.match(/^\s*>$/gm) ?? []).length);
   });
+  it('writes volume and pan envelopes (pan sign flipped for REAPER)', () => {
+    const p = createProject('r');
+    const t = E.addTrack(p, 'FX');
+    E.setAutomation(p, t.id, [{ pos: 0, db: 0 }, { pos: 48000, db: -6.0206 }]);
+    E.setPanAutomation(p, t.id, [{ pos: 24000, pan: -1 }, { pos: 96000, pan: 0.5 }]);
+    const rpp = toRPP(p);
+    const vol = rpp.slice(rpp.indexOf('<VOLENV2'), rpp.indexOf('>', rpp.indexOf('<VOLENV2')));
+    expect(vol).toContain('PT 0 1.000000 0'); expect(vol).toContain('PT 1 0.500000 0');
+    const pan = rpp.slice(rpp.indexOf('<PANENV2'), rpp.indexOf('>', rpp.indexOf('<PANENV2')));
+    expect(pan).toContain('PT 0.5 1.000000 0'); expect(pan).toContain('PT 2 -0.500000 0');
+    expect((rpp.match(/</g) ?? []).length).toBe((rpp.match(/^\s*>$/gm) ?? []).length);
+  });
 });
 
 describe('speaker detection on import', () => {

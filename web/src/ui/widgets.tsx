@@ -46,17 +46,17 @@ export function Select<T extends string>({ value, options, onChange, label }: { 
   return <select value={value} aria-label={label} onChange={e => onChange((e.target as HTMLSelectElement).value as T)}>{options.map(([k, v]) => <option value={k}>{v}</option>)}</select>;
 }
 
-export function Knob({ value, min, max, onInput, label, size = 44 }: { value: number; min: number; max: number; onInput: (v: number) => void; label: string; size?: number }) {
+export function Knob({ value, min, max, onInput, label, size = 44, onStart, onEnd, testid }: { value: number; min: number; max: number; onInput: (v: number) => void; label: string; size?: number; onStart?: (v: number) => void; onEnd?: () => void; testid?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const frac = (value - min) / (max - min);
   const onDown = (e: PointerEvent) => {
-    const el = ref.current!; el.setPointerCapture(e.pointerId);
+    const el = ref.current!; el.setPointerCapture(e.pointerId); onStart?.(value);
     const y0 = e.clientY, v0 = value;
     const mv = (ev: PointerEvent) => onInput(Math.max(min, Math.min(max, v0 + ((y0 - ev.clientY) / 150) * (max - min))));
-    const up = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); };
+    const up = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); onEnd?.(); };
     el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up);
   };
-  return <div ref={ref} class="knob" role="slider" tabIndex={0} aria-label={label} aria-valuemin={min} aria-valuemax={max} aria-valuenow={value}
+  return <div ref={ref} class="knob" data-testid={testid} role="slider" tabIndex={0} aria-label={label} aria-valuemin={min} aria-valuemax={max} aria-valuenow={value}
     style={{ width: size, height: size, '--r': `${-135 + frac * 270}deg` }} onPointerDown={onDown as any} onDblClick={() => onInput(0)}
     onKeyDown={e => { const st = (max - min) / 50; if (e.key === 'ArrowUp' || e.key === 'ArrowRight') onInput(Math.min(max, value + st)); if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') onInput(Math.max(min, value - st)); e.stopPropagation(); }} />;
 }

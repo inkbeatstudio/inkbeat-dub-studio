@@ -26,7 +26,8 @@ export function valueAt(pts: AutoPt[], pos: number): number {
 }
 
 /** Drop points that change less than `stepDb` from the last kept one; the last point of a segment is kept. */
-export function thin(pts: AutoPt[], stepDb = 0.25): AutoPt[] {
+export function thin(pts: AutoPt[], stepDb = 0.25): AutoPt[] { return thinBy(pts, stepDb); }
+function thinBy(pts: AutoPt[], stepDb: number): AutoPt[] {
   const out: AutoPt[] = [];
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i];
@@ -35,10 +36,15 @@ export function thin(pts: AutoPt[], stepDb = 0.25): AutoPt[] {
   return out;
 }
 
-const clampDb = (db: number) => Math.max(AUTO_MIN_DB, Math.min(AUTO_MAX_DB, Math.round(db * 10) / 10));
+/** Value range of a curve: volume offset in dB (default) or pan (-1…1). `neutral` = value meaning "no automation". */
+export interface LaneRange { min: number; max: number; step: number; thinStep: number; neutral?: number }
+export const VOLUME_LANE: LaneRange = { min: AUTO_MIN_DB, max: AUTO_MAX_DB, step: 0.1, thinStep: 0.25, neutral: 0 };
+export const PAN_LANE: LaneRange = { min: -1, max: 1, step: 0.01, thinStep: 0.02 };
 
 /** Merge one playback pass into the existing curve. `rate` is the sample rate (for the 10 ms lead-in and 50 ms return). */
-export function mergePass(base: AutoPt[], pass: AutoPass, rate: number): AutoPt[] {
+export function mergePass(base: AutoPt[], pass: AutoPass, rate: number, range: LaneRange = VOLUME_LANE): AutoPt[] {
+  const clampDb = (v: number) => Math.max(range.min, Math.min(range.max, Number((Math.round(v / range.step) * range.step).toFixed(6))));
+  const thin = (pts: AutoPt[]) => thinBy(pts, range.thinStep);
   const segs = pass.segments.map(s => [...s].sort((a, b) => a.pos - b.pos).map(p => ({ pos: Math.round(p.pos), db: clampDb(p.db) }))).filter(s => s.length);
   const lead = Math.round(rate * 0.01), glide = Math.round(rate * 0.05);
   const ranges: { from: number; to: number; pts: AutoPt[] }[] = [];
@@ -69,5 +75,5 @@ export function mergePass(base: AutoPt[], pass: AutoPass, rate: number): AutoPt[
   // Remove duplicates at the same position (keep the later, i.e. written, value) and collapse flat runs at 0 dB.
   const dedup: AutoPt[] = [];
   for (const p of out) { if (dedup.length && dedup[dedup.length - 1].pos === p.pos) dedup[dedup.length - 1] = p; else dedup.push(p); }
-  return dedup.every(p => p.db === 0) ? [] : dedup;
+  return range.neutral !== undefined && dedup.every(p => p.db === range.neutral) ? [] : dedup;
 }
