@@ -94,6 +94,23 @@ async def main():
             report["base_mean_recall"] = sum(report["base_word_recall"]) / 4
         except Exception as e:
             report["base_error"] = str(e)[:300]
+        # Most accurate model offered on strong devices.
+        try:
+            await page.click("[data-testid=tab-models]")
+            report["download_s"]["whisper-small"] = await download(page, "whisper-small", 1500)
+            await page.click("[data-testid=tab-analysis]")
+            await page.evaluate("window.__inkbeat.store.state.project.cues.forEach(c => { c.original = '' })")
+            await page.select_option("select[aria-label=asr]", "whisper-small")
+            await page.select_option("select[aria-label=lang]", "")
+            await no_toast(page, "Transcribe cues")
+            t0 = time.time(); await page.click("[data-testid=ml-asr]")
+            report["small_toast"] = await wait_toast(page, "Transcribe cues", 1500); report["small_asr_s"] = round(time.time() - t0, 1)
+            smc = await page.evaluate("window.__inkbeat.store.state.project.cues.slice().sort((a,b)=>a.start-b.start).map(c => c.original)")
+            report["small_cues"] = smc
+            report["small_word_recall"] = [recall(TRUTH[i], smc[i]) for i in range(4)]
+            report["small_mean_recall"] = sum(report["small_word_recall"]) / 4
+        except Exception as e:
+            report["small_error"] = str(e)[:300]
         # Speaker embeddings: Aki = lines 1 and 3, Mei = lines 2 and 4.
         try:
             await page.click("[data-testid=tab-models]")
