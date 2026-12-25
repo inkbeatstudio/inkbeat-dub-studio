@@ -183,6 +183,25 @@ async def main():
         au = await page.evaluate("window.__inkbeat.store.state.project.tracks[1].automation || []")
         held = len(au) >= 4 and au[-2]["db"] < -3 and abs(au[-2]["db"] - au[-3]["db"]) < 0.01 and au[-2]["pos"] - au[-3]["pos"] > 48000 * 0.5
         record("volume automation Latch: fader drag during playback is written and held until stop", held and json.dumps(au) != before, f"{len(au)} points, min {min(p['db'] for p in au) if au else None} dB")
+        # 7c. pan automation (Latch): turn the pan knob right during playback
+        await page.select_option("[data-testid=auto-mode-1]", "latch")
+        await page.click("[data-testid=play]")
+        await page.wait_for_timeout(400)
+        kb = await page.locator("[data-testid=strip-1] [data-testid=auto-pan]").bounding_box()
+        kx, ky = kb["x"] + kb["width"] / 2, kb["y"] + kb["height"] / 2
+        await page.mouse.move(kx, ky); await page.mouse.down()
+        for k in range(1, 9):
+            await page.mouse.move(kx, ky - k * 12); await page.wait_for_timeout(60)
+        await page.mouse.up()
+        await page.wait_for_timeout(800)
+        await page.click("[data-testid=play]")
+        await page.wait_for_selector(".toast:has-text('Pan automation written')", timeout=5000)
+        pa = await page.evaluate("window.__inkbeat.store.state.project.tracks[1].panAutomation || []")
+        ok_pan = len(pa) >= 4 and pa[-2]["pan"] > 0.5 and abs(pa[-2]["pan"] - pa[-3]["pan"]) < 1e-9 and all(-1 <= p["pan"] <= 1 for p in pa)
+        record("pan automation Latch: knob turn during playback is written and held until stop", ok_pan, f"{len(pa)} points, last {pa[-2]['pan'] if len(pa) > 1 else None}")
+        await page.click("[data-testid=strip-1] [data-testid=clear-pan-auto]")
+        cleared = await page.evaluate("!window.__inkbeat.store.state.project.tracks[1].panAutomation")
+        record("pan automation can be cleared", cleared)
         await page.select_option("[data-testid=auto-mode-1]", "off")
 
         # 3c. "record all lines of a character": choosing a character selects its first line without a take

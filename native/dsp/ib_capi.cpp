@@ -9,7 +9,7 @@
 
 using namespace ib;
 
-static constexpr int kAbiVersion = 5;
+static constexpr int kAbiVersion = 6;  // 6: pan automation
 
 IB_API int ib_abi_version() { return kAbiVersion; }
 IB_API int ib_fx_param_count() { return P_COUNT; }
@@ -68,6 +68,10 @@ IB_API int ib_engine_add_clip(Engine* e, int track, int buffer, double start, do
 IB_API int ib_engine_set_automation(Engine* e, int track, const double* pos, const float* db, int n) {
   if (!e || track < 0 || track >= Engine::kMaxTracks) return -1;
   return e->tracks[track].setAutomation(pos, db, n) ? 0 : -2;
+}
+IB_API int ib_engine_set_pan_automation(Engine* e, int track, const double* pos, const float* pan, int n) {
+  if (!e || track < 0 || track >= Engine::kMaxTracks) return -1;
+  return e->tracks[track].panLane.set(pos, pan, n, -1.f, 1.f) ? 0 : -2;
 }
 IB_API void ib_engine_set_sends(Engine* e, int track, float aDb, float bDb) {
   if (!e || track < 0 || track >= Engine::kMaxTracks) return;

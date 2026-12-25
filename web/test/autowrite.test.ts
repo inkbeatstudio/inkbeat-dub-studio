@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mergePass, valueAt, thin, AutoPt } from '../src/core/autowrite';
+import { mergePass, valueAt, thin, AutoPt, PAN_LANE } from '../src/core/autowrite';
 
 const R = 1000; // 1 sample = 1 ms keeps the arithmetic readable
 const ramp = (from: number, to: number, a: number, b: number, n = 20): AutoPt[] => Array.from({ length: n + 1 }, (_, i) => ({ pos: from + (to - from) * i / n, db: a + (b - a) * i / n }));
@@ -46,5 +46,14 @@ describe('automation write', () => {
     expect(Math.max(...out.map(p => p.db))).toBe(6);
     expect(mergePass([], { mode: 'touch', start: 0, end: 10, startDb: 0, segments: [[{ pos: 5, db: 0 }]] }, R)).toEqual([]);
     expect(mergePass([{ pos: 0, db: -3 }], { mode: 'latch', start: 0, end: 10, startDb: 0, segments: [] }, R)).toEqual([{ pos: 0, db: -3 }]);
+  });
+  it('pan lane: clamps to -1…1, rounds to 0.01 and never clears itself', () => {
+    const out = mergePass([{ pos: 0, db: 0.3 }], { mode: 'touch', start: 0, end: 4000, startDb: 0, segments: [ramp(1000, 2000, 0.3, -1.5)] }, R, PAN_LANE);
+    expect(valueAt(out, 500)).toBeCloseTo(0.3);
+    expect(valueAt(out, 2000)).toBe(-1);
+    expect(valueAt(out, 3000)).toBeCloseTo(0.3);
+    expect(out.every(p => Math.abs(p.db * 100 - Math.round(p.db * 100)) < 1e-9)).toBe(true);
+    const centre = mergePass([], { mode: 'latch', start: 0, end: 100, startDb: 0, segments: [[{ pos: 10, db: 0 }]] }, R, PAN_LANE);
+    expect(centre.length).toBeGreaterThan(0);
   });
 });

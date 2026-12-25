@@ -47,6 +47,15 @@ export function toRPP(p: Project): string {
     L.push(`    MUTESOLO ${t.mute ? 1 : 0} ${t.solo ? 2 : 0} 0`);
     L.push(`    IPHASE ${t.phase ? 1 : 0}`);
     L.push(`    NCHAN 2`);
+    // Envelopes. Volume: amplitude multiplier on top of the fader (as in INKBEAT). Pan: REAPER's pan envelope uses
+    // +1 = left, -1 = right, the opposite of VOLPAN and of INKBEAT, so the sign is flipped.
+    const env = (tag: string, pts: [number, number][]) => {
+      L.push(`    <${tag}`); L.push('      ACT 1 -1'); L.push('      VIS 1 1 1'); L.push('      ARM 0'); L.push('      DEFSHAPE 0 -1 -1');
+      for (const [pos, v] of pts) L.push(`      PT ${sec(pos, r)} ${v.toFixed(6)} 0`);
+      L.push('    >');
+    };
+    if (t.automation?.length) env('VOLENV2', t.automation.map(a => [a.pos, dbToLin(a.db)]));
+    if (t.panAutomation?.length) env('PANENV2', t.panAutomation.map(a => [a.pos, -a.pan]));
     for (const c of p.clips.filter(x => x.trackId === t.id)) {
       L.push(`    <ITEM`);
       L.push(`      POSITION ${sec(c.start, r)}`);
