@@ -72,6 +72,8 @@ export interface VideoRef {
 }
 
 export interface ProjectSettings {
+  /** Bring exports to the loudness profile target with a true-peak limiter (default on). */
+  normalizeExport?: boolean;
   preRollMs: number; postRollMs: number; beeps: boolean; countdown: boolean;
   latencyMs: number; autoNext: boolean; snap: boolean; loopCue: boolean;
   loudnessProfile: string; recordFormat: 'wav16' | 'wav24' | 'wav32f';

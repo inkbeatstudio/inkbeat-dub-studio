@@ -278,6 +278,22 @@ export function RecordHint() {
   );
 }
 
+/** Where the video goes decides how loud it should be (EBU R128 for TV, about -14 LUFS online). */
+function LoudnessChoice() {
+  const p = useStore(s => s.project)!;
+  const on = p.settings.normalizeExport !== false;
+  const opts: [string, string][] = [['streaming', t('YouTube / internet (−14 LUFS)')], ['ebu-r128', t('TV / cinema, EBU R128 (−23 LUFS)')], ['education', t('Course / e-learning (−18 LUFS)')], ['podcast', t('Podcast (−16 LUFS)')], ['off', t('Do not change the loudness')]];
+  const val = on ? p.settings.loudnessProfile : 'off';
+  return (
+    <label class="row small" style={{ gap: '8px', marginTop: '8px' }}>
+      🔊 {t('Loudness for')}
+      <select data-testid="loudness-choice" value={val} onChange={e => { const v = (e.target as HTMLSelectElement).value; edit('Export loudness', d => { if (v === 'off') d.settings.normalizeExport = false; else { d.settings.normalizeExport = true; d.settings.loudnessProfile = v as typeof d.settings.loudnessProfile; } }); }}>
+        {opts.map(([k, l]) => <option value={k}>{l}</option>)}
+      </select>
+    </label>
+  );
+}
+
 // ---------- step 3: finished video ----------
 export function SimpleExport() {
   const p = useStore(s => s.project)!;
@@ -295,7 +311,8 @@ export function SimpleExport() {
       const r = await exportVideo({ burn: 'none', signal: ac.signal, fileName: `${safe}_dub.mp4`, onProgress: (x, l) => { setF(x); setLabel(l); } });
       if (!r.savedAs) downloadBytes(r.bytes, `${safe}_dub.mp4`, 'video/mp4');
       const how = r.mode === 'copy' ? ` ${t('The picture was copied without quality loss')} (${(r.ms / 1000).toFixed(0)} ${t('s')}).` : '';
-      setDone((r.verified ? t('The video is saved.') : t('The video is saved, but the automatic check found a problem — open it to make sure.')) + (r.savedAs ? ` → ${r.savedAs}.` : '') + how);
+      const lu = r.loudness ? ` ${t('Loudness')}: ${r.loudness.after.toFixed(1)} LUFS (${t('target')} ${r.loudness.target}), ${t('peak')} ${r.loudness.truePeakDb.toFixed(1)} dBTP ✓` : '';
+      setDone((r.verified ? t('The video is saved.') : t('The video is saved, but the automatic check found a problem — open it to make sure.')) + (r.savedAs ? ` → ${r.savedAs}.` : '') + how + lu);
     } catch (e) { if ((e as Error).name !== 'AbortError') toast((e as Error).message, 'error'); }
     finally { setCtl(null); setF(null); }
   };
@@ -315,6 +332,7 @@ export function SimpleExport() {
           {ctl && <Btn kind="danger" onClick={() => ctl.abort()}>{t('Cancel')}</Btn>}
         </div> : <>
           <Btn kind="primary" class="big-btn" data-testid="simple-export-video" disabled={!!unsupported || !p.video} onClick={video}>⤓ {t('Save the video with my voice-over')}</Btn>
+          <LoudnessChoice />
           {unsupported && <div class="small muted">{unsupported}</div>}
           <div class="row" style={{ justifyContent: 'center', marginTop: '10px' }}>
             <Btn onClick={audio}>🎵 {t('Only the sound (WAV)')}</Btn>

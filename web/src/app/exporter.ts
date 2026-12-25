@@ -2,6 +2,8 @@
 // REAPER package, project archive, actor package. Every audio file is decoded
 // back and checked before success is reported.
 import { store, runtime, toast, getDb } from './store';
+import { normaliseInPlace } from '../core/loudness';
+import { LOUDNESS_PROFILES } from '../core/qc';
 import { renderProject, encodeVerified, RenderResult } from '../engine/render';
 import { Project, byId, projectEnd } from '../core/model';
 import { toSRT, toVTT, toASS, toCSV } from '../core/subtitles';
@@ -14,7 +16,8 @@ import { downloadBytes } from './media';
 import { samplesToTimecode, FPS } from '../core/time';
 import type { Analysis } from '../engine/wasm';
 
-export interface ExportReport { files: { name: string; size: number; checks: string[]; verified: boolean }[]; analysis?: Analysis; renderMs?: number; realtimeFactor?: number }
+export interface LoudnessReport { profile: string; target: number; before: number; after: number; truePeakDb: number; gainDb: number; limited: boolean }
+export interface ExportReport { files: { name: string; size: number; checks: string[]; verified: boolean }[]; analysis?: Analysis; renderMs?: number; realtimeFactor?: number; loudness?: LoudnessReport }
 
 const slug = (s: string) => s.replace(/[^\p{L}\p{N}_ -]/gu, '_').replace(/\s+/g, '_').slice(0, 60) || 'project';
 
@@ -30,9 +33,17 @@ export async function exportAudio(opts: { range: [number, number]; format: WavFo
   const report: ExportReport = { files: [] };
   const entries: ZipEntryIn[] = [];
   const base = slug(p.name);
+  const prof = LOUDNESS_PROFILES.find(x => x.id === p.settings.loudnessProfile) ?? LOUDNESS_PROFILES[0];
+  const normalise = p.settings.normalizeExport !== false;
   const run = (name: string, soloTrackId?: string): RenderResult => {
     store.set({ busy: `Rendering ${name}…` });
     const r = renderProject(w, p, id => runtime.pcm.get(id), start, end, { soloTrackId });
+    // The full mix is brought to the delivery loudness (stems keep their relative levels untouched).
+    if (normalise && !soloTrackId) {
+      const n = normaliseInPlace(r.channels as [Float32Array, Float32Array], p.sampleRate, prof.targetLufs, prof.maxTruePeak);
+      report.loudness = { profile: prof.name, target: prof.targetLufs, ...n };
+      r.analysis = w.analyze(r.channels, p.sampleRate);
+    }
     const f = encodeVerified(r.channels, p.sampleRate, opts.format, start, `${p.name} — ${name}`);
     const expected = end - start;
     const durationOk = f.frames === expected;
