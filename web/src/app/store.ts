@@ -392,11 +392,18 @@ export async function commitTake(cueId: ID, channels: Float32Array[], recordStar
     try {
       const { assessAndPick } = await import('./autoprep');
       const { issueText } = await import('../ui/takeIssues');
-      const q = await assessAndPick(takeId);
+      let q = await assessAndPick(takeId);
+      // Speech a little too long/short or off the start: fit it to the line automatically (±15 %, pitch kept).
+      let fitNote = '';
+      const ap = (await import('./autoprep'));
+      if (q && ap.autoProcessSettings(store.state.project!.settings).fit && q.issues.some(i => ['long', 'short', 'late', 'early'].includes(i.code))) {
+        const f = await ap.fitTakeToCue(takeId);
+        if (f) { q = await assessAndPick(takeId); fitNote = ` · ↔ ${tr('fitted to the line')} ×${f.factor.toFixed(2)}${f.clamped ? ' (' + tr('max') + ')' : ''}`; }
+      }
       if (q) {
         const worst = [...q.issues].sort((a, b) => b.severity - a.severity)[0];
         const tk = byId(store.state.project?.takes ?? [], takeId);
-        toast(`${tr('Take')} ${tk?.number ?? ''}: ${q.score}/100 · ${worst ? issueText(worst) : tr('fits the line, clean sound')}${q.best && (store.state.project?.takes.filter(x => x.cueId === cueId).length ?? 0) > 1 ? ' · ★ ' + tr('best take so far') : ''}`, q.score >= 80 ? 'ok' : q.score >= 55 ? 'info' : 'warn', 8000);
+        toast(`${tr('Take')} ${tk?.number ?? ''}: ${q.score}/100 · ${worst ? issueText(worst) : tr('fits the line, clean sound')}${fitNote}${q.best && (store.state.project?.takes.filter(x => x.cueId === cueId).length ?? 0) > 1 ? ' · ★ ' + tr('best take so far') : ''}`, q.score >= 80 ? 'ok' : q.score >= 55 ? 'info' : 'warn', 8000);
       }
     } catch (e) { console.warn('take QC failed', e); }
     finally { store.set({ bgTask: undefined }); }

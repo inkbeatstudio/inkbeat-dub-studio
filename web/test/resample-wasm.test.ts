@@ -47,3 +47,15 @@ describe('streaming resampler (long films)', () => {
     expect(md).toBeLessThan(1e-4);
   });
 });
+
+describe('speech time-stretch (wasm)', () => {
+  it('changes length by the factor and keeps the pitch', () => {
+    const fs = 48000, n = fs * 2;
+    const x = new Float32Array(n).map((_, i) => 0.4 * Math.sin(2 * Math.PI * 180 * i / fs));
+    const [l, r] = w.stretchStereo(x, x, fs, 1.12);
+    expect(Math.abs(l.length - Math.round(n * 1.12))).toBeLessThanOrEqual(1);
+    let zc = 0; for (let i = 4801; i < l.length - 4800; i++) if ((l[i - 1] < 0) !== (l[i] < 0)) zc++;
+    expect(zc / 2 / ((l.length - 9600) / fs)).toBeCloseTo(180, -1);
+    expect(r).toEqual(l);
+  });
+});

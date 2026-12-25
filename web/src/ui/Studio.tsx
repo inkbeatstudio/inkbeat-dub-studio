@@ -107,6 +107,7 @@ function TakeList({ cue }: { cue: Cue }) {
         return (
           <div class={`take ${cue.selectedTakeId === tk.id ? 'sel' : ''}`}>
             <Btn small pressed={cue.selectedTakeId === tk.id} title={t('Use this take (comp)')} onClick={() => edit('Select take', d => E.selectTake(d, cue.id, tk.id))}>T{tk.number}</Btn>
+            <Btn small icon title={t('Fit to the line (time-stretch, pitch kept)')} data-testid="fit-take" onClick={async () => { const { fitTakeToCue, assessAndPick } = await import('../app/autoprep'); const f = await fitTakeToCue(tk.id); if (f) { await assessAndPick(tk.id); toast(`↔ ×${f.factor.toFixed(3)}`, 'ok'); } else toast(t('Already fits the line'), 'info'); }}>↔</Btn>
             {tk.qc && <span class={`qc-score ${scoreClass(tk.qc.score)}`} title={tk.qc.issues.map(issueText).join(' · ') || t('fits the line, clean sound')} data-testid="take-score">{tk.qc.score}</span>}
             <div class="small">
               {tk.qc && tk.qc.issues.length > 0 && <div class="qc-issues">{tk.qc.issues.slice(0, 2).map(i => <span class={`qc-issue sev${i.severity}`}>{issueText(i)}</span>)}</div>}
