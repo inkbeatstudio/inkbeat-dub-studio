@@ -96,7 +96,7 @@ app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(
 let MODELS = null;
 ipcMain.handle('inkbeat:models-info', () => MODELS && { dir: MODELS.dir, nextToApp: MODELS.nextToApp, bytes: dirSize(MODELS.dir) });
 // Actor script PDF: an offscreen, sandboxed window without scripts or network renders the HTML the app built.
-ipcMain.handle('inkbeat:print-pdf', async (_e, html) => {
+async function renderPdf(html) {
   if (typeof html !== 'string' || html.length > 20e6) return null;
   const w = new BrowserWindow({ show: false, webPreferences: { partition: 'inkbeat-print', javascript: false, sandbox: true, contextIsolation: true, nodeIntegration: false } });
   try {
@@ -105,10 +105,19 @@ ipcMain.handle('inkbeat:print-pdf', async (_e, html) => {
     const pdf = await w.webContents.printToPDF({ pageSize: 'A4', printBackground: true, preferCSSPageSize: true });
     return new Uint8Array(pdf);
   } catch { return null; } finally { w.destroy(); }
-});
+}
+ipcMain.handle('inkbeat:print-pdf', (_e, html) => renderPdf(html));
 ipcMain.handle('inkbeat:models-open', () => MODELS && shell.openPath(MODELS.dir));
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  // CI self-test: INKBEAT_SELFTEST_PDF=<in.html>:<out.pdf> renders through the same code path as the app and quits.
+  const st = process.env.INKBEAT_SELFTEST_PDF;
+  if (st) {
+    const [inp, out] = st.split('::');
+    const pdf = await renderPdf(fs.readFileSync(inp, 'utf8'));
+    if (pdf) fs.writeFileSync(out, Buffer.from(pdf));
+    app.exit(pdf ? 0 : 1); return;
+  }
   MODELS = modelsDir(app.getPath('exe'), app.getPath('userData'));
   protocol.handle('app', async (req) => {
     if (new URL(req.url).pathname.startsWith('/__hf/')) return serveModel(req, MODELS.dir, (u) => net.fetch(u));

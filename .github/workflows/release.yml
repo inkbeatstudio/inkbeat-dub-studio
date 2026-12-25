@@ -117,6 +117,19 @@ jobs:
       - name: Build AppImage + deb
         working-directory: desktop
         run: npm ci && npm run check && npx electron-builder --linux AppImage deb --x64 --publish never
+      - name: Self-test actor script PDF (same code path as the app)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb poppler-utils fonts-dejavu-core >/dev/null
+          node scripts/make_actor_script.mjs "$RUNNER_TEMP/script.html"
+          cd desktop
+          INKBEAT_SELFTEST_PDF="$RUNNER_TEMP/script.html::$RUNNER_TEMP/script.pdf" xvfb-run -a npx electron . --no-sandbox
+          head -c 5 "$RUNNER_TEMP/script.pdf"; echo
+          pdfinfo "$RUNNER_TEMP/script.pdf" | grep -E "Pages|Page size"
+          pdftotext "$RUNNER_TEMP/script.pdf" - | tee "$RUNNER_TEMP/script.txt"
+          grep -q "Зачекай, я йду з тобою" "$RUNNER_TEMP/script.txt"
+          grep -q "Пошепки" "$RUNNER_TEMP/script.txt"
+          pdfinfo "$RUNNER_TEMP/script.pdf" | grep -q "595.* x 841"
+          echo "::notice::Actor script PDF OK: Cyrillic text extracted, A4"
       - name: Upload to release
         if: env.RELEASE == 'true'
         working-directory: desktop/release
