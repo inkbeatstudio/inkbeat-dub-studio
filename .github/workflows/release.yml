@@ -128,7 +128,7 @@ jobs:
           pdftotext "$RUNNER_TEMP/script.pdf" - | tee "$RUNNER_TEMP/script.txt"
           grep -q "Зачекай, я йду з тобою" "$RUNNER_TEMP/script.txt"
           grep -q "Пошепки" "$RUNNER_TEMP/script.txt"
-          pdfinfo "$RUNNER_TEMP/script.pdf" | grep -q "595.* x 841"
+          pdfinfo "$RUNNER_TEMP/script.pdf" | grep -q "(A4)"
           echo "::notice::Actor script PDF OK: Cyrillic text extracted, A4"
       - name: Upload to release
         if: env.RELEASE == 'true'

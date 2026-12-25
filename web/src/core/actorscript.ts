@@ -5,9 +5,9 @@ import { FPS, samplesToTimecode } from './time';
 import { lengthCheck, speakSeconds } from './takeqc';
 
 export interface ScriptLabels {
-  title: string; character: string; all: string; lines: string; words: string; before: string; tooLong: string; note: string; emotion: string; recorded: string; sec: string;
+  title: string; character: string; all: string; lines: string; words: string; before: string; tooLong: string; note: string; emotion: string; recorded: string; sec: string; min: string;
 }
-export const EN_LABELS: ScriptLabels = { title: 'Actor script', character: 'Character', all: 'all characters', lines: 'Lines', words: 'Words', before: 'Before', tooLong: 'Long for the slot: about {pct}% shorter or faster', note: 'Note', emotion: 'Emotion', recorded: 'recorded', sec: 's' };
+export const EN_LABELS: ScriptLabels = { title: 'Actor script', character: 'Character', all: 'all characters', lines: 'Lines', words: 'Words', before: 'Before', tooLong: 'Long for the slot: about {pct}% shorter or faster', note: 'Note', emotion: 'Emotion', recorded: 'recorded', sec: 's', min: 'min' };
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
@@ -67,7 +67,7 @@ td.n { width: 14mm; font-weight: 700; } td.tc { width: 30mm; font: 9pt/1.35 ui-m
 tr.done .line { color: #555; }
 </style></head><body>
 <h1>${esc(p.name)}</h1>
-<div class="sum">${esc(L.title)} · ${esc(L.character)}: <b>${esc(ch?.name ?? L.all)}</b> · ${esc(L.lines)}: ${rows.length} · ${esc(L.words)}: ${words} · ≈ ${Math.round(speak / 60 * 10) / 10} min</div>
+<div class="sum">${esc(L.title)} · ${esc(L.character)}: <b>${esc(ch?.name ?? L.all)}</b> · ${esc(L.lines)}: ${rows.length} · ${esc(L.words)}: ${words} · ≈ ${speak < 60 ? Math.max(1, Math.round(speak)) + ' ' + esc(L.sec) : Math.round(speak / 60 * 10) / 10 + ' ' + esc(L.min)}</div>
 <table>${body}</table>
 </body></html>`;
 }
