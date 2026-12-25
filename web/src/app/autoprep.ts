@@ -6,6 +6,8 @@ import { byId, Project, uid, MediaAsset, ID, ProjectSettings } from '../core/mod
 import { mixToMono, firstOnset, VadRegion } from '../core/vad';
 import { alignCuesToSpeech, detectSceneCuts } from '../core/autoanalysis';
 import { assessTake, bestTake, TakeIssue } from '../core/takeqc';
+import { estimateRoom, roomToReverb } from '../core/room';
+import { FX } from '../engine/fxparams';
 import { encodeWav } from '../core/wav';
 import { msToSamples } from '../core/time';
 import * as E from '../core/edit';
@@ -278,6 +280,15 @@ export async function autoProcessTake(takeId: ID): Promise<string[]> {
     const on = firstOnset(chs[0], r);
     if (on !== null) { const d = cue.start - (clip.start + on); if (Math.abs(d) <= 0.5 * r && Math.abs(d) > 0.005 * r) { shift = d; log.push(`aligned ${(d / r * 1000).toFixed(0)} ms`); } }
   }
+  // Room match: give the dry recording the reverb of the original dialogue in this scene.
+  if (cfg.room) {
+    const room = await roomForCue(p, cue);
+    if (room) {
+      const fx = w.fxDefaults();
+      fx[FX.REV_ON] = 1; fx[FX.REV_SIZE] = room.size; fx[FX.REV_DAMP] = room.damp; fx[FX.REV_MIX] = room.mix; fx[FX.REV_PRE] = 8;
+      try { chs = w.processFx(fx, chs.length === 1 ? [chs[0], chs[0]] : chs, r); changed = true; log.push(`room match (scene T60 ≈ ${room.t60.toFixed(2)} s, mix ${(room.mix * 100).toFixed(0)} %)`); } catch { /* keep dry */ }
+    }
+  }
   let gain: number | undefined;
   if (cfg.normalize) { const a = w.analyze(chs, r); if (a.peakDb > -60) { gain = -1 - a.peakDb; log.push(`gain ${gain.toFixed(1)} dB`); } }
   let asset: MediaAsset | undefined;
@@ -396,6 +407,33 @@ export async function fitTakeToCue(takeId: ID, maxChange = 0.15): Promise<{ fact
     E.moveClip(d, c.id, Math.max(0, newStart));
   });
   return { factor, clamped: factor !== want };
+}
+
+const roomCache = new Map<string, (ReturnType<typeof roomToReverb> & { t60: number }) | null>();
+/** Reverb settings matching the original dialogue of the cue's scene (null = scene is dry / unclear). */
+export async function roomForCue(p: Project, cue: { start: number; end: number }) {
+  const an = p.analysis; const r = p.sampleRate;
+  if (!an?.speechRegions?.length) return null;
+  const voff = p.video?.offset ?? 0;
+  const cuts = [0, ...(an.sceneCuts ?? []).map(t => voff + Math.round(t * r)), Number.MAX_SAFE_INTEGER].sort((a, b) => a - b);
+  const i = cuts.findIndex((c, k) => cue.start >= c && cue.start < cuts[k + 1]);
+  const [a, b] = [cuts[Math.max(0, i)], cuts[Math.max(0, i) + 1]];
+  const key = `${p.id}:${a}`;
+  if (roomCache.has(key)) return roomCache.get(key)!;
+  // original dialogue: the engine's PCM (videos up to 20 min) or the 16 kHz audio of a long film
+  let x: Float32Array | null = null, rate = r, base = 0;
+  const oc = p.clips.find(c => byId(p.tracks, c.trackId)?.kind === 'original');
+  const pcm = oc && runtime.pcm.get(oc.mediaId);
+  if (oc && pcm) { x = mixToMono(pcm).subarray(oc.srcOffset, oc.srcOffset + oc.length); base = oc.start; }
+  else if (longAudio16k?.projectId === p.id) { x = longAudio16k.x16; rate = 16000; base = longAudio16k.offset; }
+  if (!x) return null;
+  const k = rate / r;
+  const regions = an.speechRegions.filter(([s0, e0]) => s0 >= a && e0 <= b).map(([s0, e0]) => [Math.round((s0 - base) * k), Math.round((e0 - base) * k)] as [number, number]).filter(([s0]) => s0 >= 0);
+  const est = estimateRoom(x, rate, regions);
+  const rev = est ? roomToReverb(est) : null;
+  const out = rev && est ? { ...rev, t60: est.t60 } : null;
+  roomCache.set(key, out);
+  return out;
 }
 
 export { toast };
