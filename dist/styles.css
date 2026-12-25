@@ -139,6 +139,7 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 .strip .nm { font-size: .8em; font-weight: 600; text-align: center; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fadercol { display: flex; gap: 6px; height: 210px; align-items: stretch; }
 .vfader { writing-mode: vertical-lr; direction: rtl; width: 28px; height: 100%; }
+.vfader.auto { accent-color: var(--warn, #e0a030); }
 .vmeter { width: 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 3px; position: relative; overflow: hidden; }
 .vmeter > div { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(0deg, var(--ok) 70%, var(--warn) 85%, var(--err)); }
 .knob { width: 44px; height: 44px; border-radius: 50%; background: var(--elevated); border: 1px solid var(--border); position: relative; cursor: ns-resize; touch-action: none; }

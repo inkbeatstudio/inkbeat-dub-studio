@@ -166,6 +166,24 @@ async def main():
         tc1 = await page.inner_text("[data-testid=timecode]")
         await page.click("[data-testid=play]")
         record("playback advances transport clock", tc0 != tc1, f"{tc0.splitlines()[0]} -> {tc1.splitlines()[0]}")
+        # 7b. volume automation write (Latch): drag the fader with the mouse during playback, then stop
+        before = await page.evaluate("JSON.stringify(window.__inkbeat.store.state.project.tracks[1].automation || [])")
+        await page.select_option("[data-testid=auto-mode-1]", "latch")
+        await page.click("[data-testid=play]")
+        await page.wait_for_timeout(500)
+        fb = await page.locator("[data-testid=strip-1] [data-testid=auto-fader]").bounding_box()
+        cx, cy = fb["x"] + fb["width"] / 2, fb["y"] + fb["height"] * 0.2
+        await page.mouse.move(cx, cy); await page.mouse.down()
+        for k in range(1, 9):
+            await page.mouse.move(cx, cy + k * fb["height"] * 0.06); await page.wait_for_timeout(60)
+        await page.mouse.up()
+        await page.wait_for_timeout(900)
+        await page.click("[data-testid=play]")
+        await page.wait_for_selector(".toast:has-text('Volume automation written')", timeout=5000)
+        au = await page.evaluate("window.__inkbeat.store.state.project.tracks[1].automation || []")
+        held = len(au) >= 4 and au[-2]["db"] < -3 and abs(au[-2]["db"] - au[-3]["db"]) < 0.01 and au[-2]["pos"] - au[-3]["pos"] > 48000 * 0.5
+        record("volume automation Latch: fader drag during playback is written and held until stop", held and json.dumps(au) != before, f"{len(au)} points, min {min(p['db'] for p in au) if au else None} dB")
+        await page.select_option("[data-testid=auto-mode-1]", "off")
 
         # 3c. "record all lines of a character": choosing a character selects its first line without a take
         chs = await page.evaluate("window.__inkbeat.store.state.project.characters.map(c => c.id)")
