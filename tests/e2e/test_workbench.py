@@ -7,7 +7,7 @@ Microphone = Chrome fake capture device fed with fixtures/fake_mic.wav
 Usage: python tests/e2e/test_workbench.py [--url http://127.0.0.1:8765/] [--headed]
 Writes tests/e2e/out/report.json and screenshots to docs/previews/.
 """
-import asyncio, json, os, sys, time, wave, struct, re, pathlib
+import asyncio, re, json, os, sys, time, wave, struct, re, pathlib
 from playwright.async_api import async_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -232,6 +232,14 @@ async def main():
         record("fast MP4 export: video bitstream identical to the source (md5), audio replaced, decodes cleanly, app-verified",
                same_video and abs(dur2 - 16) < 0.15 and dec2.returncode == 0 and not dec2.stderr.strip() and "stream copy" in rep_txt and "VERIFIED" in rep_txt,
                f"md5-identical={same_video}, duration={dur2:.3f}, report={rep_txt.splitlines()[0][:110]}")
+        # 10d. loudness: the saved video hits the project's delivery target (film template: EBU R128 -23 LUFS, <= -1 dBTP)
+        eb = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(fast_path), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"], capture_output=True, text=True).stderr
+        summ = eb[eb.rfind("Summary:"):]
+        lufs = float(re.search(r"I:\s+(-?[\d.]+) LUFS", summ).group(1))
+        tpk = float(re.search(r"Peak:\s+(-?[\d.]+) dBFS", summ).group(1))
+        lu_ui = await page.locator("[data-testid=video-loudness]").inner_text() if await page.locator("[data-testid=video-loudness]").count() else ""
+        record("export loudness: integrated loudness at the EBU R128 target and true peak under -1 dBTP (measured by ffmpeg ebur128)",
+               abs(lufs + 23) <= 1.0 and tpk <= -0.8 and "LUFS" in lu_ui, f"ffmpeg I={lufs} LUFS, true peak={tpk} dBTP; app: {lu_ui}")
         await page.screenshot(path=str(PREV / "04b_video_export.png"))
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "1.5", "-i", str(mp4_path), "-frames:v", "1", str(PREV / "04c_exported_frame_burned_subs.png")])
 

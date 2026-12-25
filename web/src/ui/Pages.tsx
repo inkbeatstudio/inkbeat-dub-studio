@@ -239,6 +239,7 @@ function VideoExportPanel() {
         </div>
         {vf !== null && <div style={{ marginTop: '6px' }}><ProgressBar f={vf} /></div>}
         <div class="small muted" style={{ marginTop: '6px' }}>{t('Without burned-in subtitles the picture is copied from your file unchanged (fast, no quality loss). With burned-in subtitles every frame is re-encoded (slow for long videos). Sound: the engine mix (AAC or Opus).')}</div>
+        {res?.loudness && <div class="small mono" style={{ marginTop: '6px' }} data-testid="video-loudness">🔊 {res.loudness.profile}: {res.loudness.before.toFixed(1)} → {res.loudness.after.toFixed(1)} LUFS, {res.loudness.truePeakDb.toFixed(1)} dBTP{res.loudness.limited ? ` (${t('limiter')})` : ''}</div>}
         {res && <div style={{ marginTop: '8px' }} data-testid="video-report">
           <div>{res.verified ? <span class="badge real">VERIFIED</span> : <span class="badge unavailable">NOT VERIFIED</span>} <span class="small mono">{res.mode === 'copy' ? t('stream copy') : t('re-encoded')} · {res.videoCodec} + {res.audioCodec} · {res.frames} {t('frames')} · {res.savedAs ? res.savedAs : `${(res.bytes.length / 1e6).toFixed(1)} MB`} · {(res.ms / 1000).toFixed(1)} s</span></div>
           <div class="small muted">{res.checks.join(' · ')}</div>
