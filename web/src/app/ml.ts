@@ -21,6 +21,9 @@ export const MODEL_REGISTRY: ModelEntry[] = [
   { id: 'wavlm-sv', task: 'speaker', hf: 'Xenova/wavlm-base-plus-sv', approxMb: 100, tiers: ['pro'], license: 'MIT (WavLM) — to verify', note: 'Speaker embeddings (x-vector) for voice grouping', dtype: 'q8' },
 ];
 
+/** Default speech-recognition model for a device class: fast on weak devices, more accurate on strong ones. */
+export function defaultAsr(tier: 'lite' | 'standard' | 'pro'): string { return tier === 'pro' ? 'whisper-small' : tier === 'standard' ? 'whisper-base' : 'whisper-tiny'; }
+
 let worker: Worker | null = null;
 const listeners = new Set<(m: any) => void>();
 function getWorker(): Worker {
@@ -125,7 +128,8 @@ export async function regroupVoices(entry: ModelEntry, k = 0, onProgress?: (s: s
   await ensure(entry);
   const p = store.state.project!;
   const items: { id: string; pcm: Float32Array }[] = [];
-  for (const c of p.cues) { const a = cueAudio(p, c.id); if (a && a.length > 8000) items.push({ id: c.id, pcm: a.slice(0, 16000 * 6) }); }
+  const long = p.clips.some(c => byId(p.tracks, c.trackId)?.kind === 'original') ? null : await longFilmAudio(p);
+  for (const c of p.cues) { const a = cueAudio(p, c.id, long); if (a && a.length > 8000) items.push({ id: c.id, pcm: a.slice(0, 16000 * 6) }); }
   if (items.length < 2) throw new Error('Need at least two cues with Original audio');
   const r = await call({ type: 'speaker', model: entry.hf, device: await preferredDevice(), dtype: entry.dtype, items }, items.map(i => i.pcm.buffer), onProgress);
   const cl = clusterEmbeddings(r.items.map((x: any) => x.vec), k);

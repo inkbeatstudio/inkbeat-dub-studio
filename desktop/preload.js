@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('inkbeatDesktop', {
   /** Optional AI models are stored in <install folder>/models (fallback: app data). */
   modelsInfo: () => ipcRenderer.invoke('inkbeat:models-info'),
   openModels: () => ipcRenderer.invoke('inkbeat:models-open'),
+  /** Actor script: renders the given self-contained HTML to an A4 PDF and returns its bytes. */
+  printPdf: (html) => ipcRenderer.invoke('inkbeat:print-pdf', String(html)),
   /** Model files are fetched through this host so they land in the models folder. */
   modelHost: 'app://studio/__hf/',
 });

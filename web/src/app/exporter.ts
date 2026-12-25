@@ -11,6 +11,8 @@ import { subtitlesFromCues } from '../core/edit';
 import { createZip, ZipEntryIn } from '../core/zip';
 import { toRPP, mediaFileName } from '../core/rpp';
 import { buildArchive, buildActorPackage } from '../core/archive';
+import { actorScriptHtml, ScriptLabels, EN_LABELS } from '../core/actorscript';
+import { t as tr } from '../ui/i18n';
 import { encodeWav, WavFormat } from '../core/wav';
 import { downloadBytes } from './media';
 import { samplesToTimecode, FPS } from '../core/time';
@@ -129,8 +131,33 @@ export async function exportActor(characterId?: string, includeTakes = false) {
     const ids = new Set(p.takes.filter(t => !characterId || byId(p.cues, t.cueId)?.characterId === characterId).map(t => t.mediaId));
     for (const id of ids) { const b = await db.getMedia(id); if (b) ref.set(id, new Uint8Array(await b.arrayBuffer())); }
   }
-  const z = buildActorPackage(p, characterId, ref);
+  const z = buildActorPackage(p, characterId, ref, scriptLabels(), store.state.lang === 'en' ? 'en' : 'uk');
   downloadBytes(z, `${slug(p.name)}_${slug(byId(p.characters, characterId)?.name ?? 'all')}_actor.zip`, 'application/zip');
+}
+
+function scriptLabels(): ScriptLabels {
+  const o: any = {}; for (const [k, v] of Object.entries(EN_LABELS)) o[k] = tr(v); return o as ScriptLabels;
+}
+
+/** Actor script as PDF: the desktop app writes a real PDF; browsers and Android open the print dialog ("Save as PDF"). */
+export async function exportActorPdf(characterId?: string): Promise<'pdf' | 'print' | undefined> {
+  const p = store.state.project; if (!p) return;
+  const html = actorScriptHtml(p, characterId, scriptLabels(), store.state.lang === 'en' ? 'en' : 'uk');
+  const name = `${slug(p.name)}_${slug(byId(p.characters, characterId)?.name ?? 'all')}_script`;
+  const d = (globalThis as any).inkbeatDesktop;
+  if (d?.printPdf) {
+    const bytes: Uint8Array | null = await d.printPdf(html);
+    if (bytes) { downloadBytes(new Uint8Array(bytes), name + '.pdf', 'application/pdf'); toast(tr('Script saved as PDF'), 'ok'); return 'pdf'; }
+  }
+  const f = document.createElement('iframe');
+  f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+  f.setAttribute('data-testid', 'print-frame');
+  f.srcdoc = html;
+  document.body.appendChild(f);
+  await new Promise<void>(r => { f.onload = () => r(); });
+  if (!(globalThis as any).__inkbeatNoPrint) { f.contentWindow?.focus(); f.contentWindow?.print(); }
+  setTimeout(() => f.remove(), 60000);
+  return 'print';
 }
 
 /** Render selected take clip through its track FX into a new processed media (non-destructive). */

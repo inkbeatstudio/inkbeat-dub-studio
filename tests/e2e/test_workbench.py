@@ -66,7 +66,7 @@ async def main():
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         t0 = time.time()
 
-        await page.goto(URL + "?lang=en&ui=expert")
+        await page.goto(URL + "?lang=en&ui=expert&debug=1")
         await page.wait_for_selector("[data-testid=create-project]", timeout=15000)
         record("app boots (wasm engine + IndexedDB)", True, f"{time.time() - t0:.1f}s")
 
@@ -167,6 +167,17 @@ async def main():
         await page.click("[data-testid=play]")
         record("playback advances transport clock", tc0 != tc1, f"{tc0.splitlines()[0]} -> {tc1.splitlines()[0]}")
 
+        # 3c. "record all lines of a character": choosing a character selects its first line without a take
+        chs = await page.evaluate("window.__inkbeat.store.state.project.characters.map(c => c.id)")
+        await page.click("[data-testid=tab-studio]")
+        if len(chs) >= 2:
+            await page.select_option("[data-testid=record-for]", chs[1])
+            await page.wait_for_timeout(200)
+            got = await page.evaluate("(() => { const s = window.__inkbeat.store.state, p = s.project; const c = p.cues.find(x => x.id === s.sel.cueId); return { ch: c && c.characterId, taken: p.takes.some(t => t.cueId === c.id), want: s.recordFor } })()")
+            record("record-all-lines mode selects the next unrecorded line of the chosen character", got["ch"] == chs[1] and not got["taken"] and got["want"] == chs[1], json.dumps(got))
+            await page.select_option("[data-testid=record-for]", "")
+        else:
+            record("record-all-lines mode selects the next unrecorded line of the chosen character", False, f"characters={len(chs)}")
         # 8. timeline screenshot + undo/redo via keyboard
         await page.click("[data-testid=tab-timeline]")
         await page.wait_for_timeout(400)
@@ -174,6 +185,13 @@ async def main():
 
         # 9. export WAV mix and verify the downloaded file
         await page.click("[data-testid=tab-export]")
+        await page.evaluate("window.__inkbeatNoPrint = true")
+        await page.click("[data-testid=actor-pdf]")
+        await page.wait_for_selector("[data-testid=print-frame]", state="attached", timeout=10000)
+        doc = await page.evaluate("document.querySelector('[data-testid=print-frame]').srcdoc")
+        rows = doc.count("<tr")
+        ncue = await page.evaluate("window.__inkbeat.store.state.project.cues.length")
+        record("actor script (PDF via print): A4 page, every line, no scripts", "size: A4" in doc and rows == ncue and "<script" not in doc, f"rows={rows}, cues={ncue}")
         async with page.expect_download() as dl:
             await page.click("[data-testid=export-mix]")
         d = await dl.value
@@ -338,7 +356,7 @@ async def main():
         await page.click("[data-testid=bgtask-hide]")                 # close the panel: work continues as a pill
         await page.wait_for_selector("[data-testid=bgtask-pill]", timeout=3000)
         await page.click("[data-testid=bgtask-pill]")
-        await page.click("[data-testid=bgtask-cancel]")
+        await page.click("[data-testid=bgtask-cancel]", force=True)
         await page.wait_for_selector("[data-testid=bgtask]", state="detached", timeout=10000)
         toast = page.locator(".toast", has_text="Automatic analysis cancelled")
         await toast.wait_for(timeout=5000)
