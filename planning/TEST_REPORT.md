@@ -116,3 +116,9 @@ boot → create project/autosave → import MP4+SRT (4 репліки) → за�
 - Знайдено й виправлено помилку: у режимі довгого фільму відео в редакторі було завжди беззвучним.
 - Гарячі клавіші: прив'язка до фізичних клавіш (працює з українською розкладкою), зміна користувачем; E2E 37/37.
 - vitest 95/95 (новий: потоковий Spleeter — безперервність і довжина).
+
+## 2026-12-25 — v0.9.0 (локально)
+- native: 6/6 наборів CTest (dsp, loudness, engine, restore, resample, timestretch).
+- vitest: 108/108 (нові: actorscript 4, room 3, loudness 5).
+- E2E Playwright: 41/41 (нові: «record-all-lines», «actor script (PDF via print)»). Під час одного прогону раз упав крок 15b (кнопка Cancel рухалася під час анімації); повтор пройшов, клік зроблено force=True.
+- Не перевірено локально: PDF на ПК (Electron недоступний), whisper-base/small і wavlm-sv (huggingface.co заблокований) — перевіряються в ML online CI.

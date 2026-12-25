@@ -174,13 +174,15 @@ function TextAssist() {
   const p = useStore(s => s.project)!;
   const lang = useStore(s => s.lang);
   const [translate, setTranslate] = useState(lang === 'uk');
+  const [model, setModel] = useState('whisper-tiny');
+  useEffect(() => { Promise.all([import('../app/device'), import('../app/ml')]).then(([d, ml]) => d.detectDevice().then(x => setModel(ml.defaultAsr(x.tier)))).catch(() => {}); }, []);
   const [steps, setSteps] = useState<TStep[] | null>(null);
   const [err, setErr] = useState('');
   const empty = p.cues.length > 0 && p.cues.every(c => !c.original.trim() && !c.translation.trim());
   if (!empty && !steps) return null;
   const run = async () => {
     const ml = await import('../app/ml');
-    const asr = ml.MODEL_REGISTRY.find(m => m.id === 'whisper-tiny')!, mt = ml.MODEL_REGISTRY.find(m => m.task === 'translate')!;
+    const asr = ml.MODEL_REGISTRY.find(m => m.id === model) ?? ml.MODEL_REGISTRY.find(m => m.id === 'whisper-tiny')!, mt = ml.MODEL_REGISTRY.find(m => m.task === 'translate')!;
     const have = await ml.consentedModels();
     const plan: [string, () => Promise<unknown>][] = [];
     const st: TStep[] = [];
@@ -203,7 +205,11 @@ function TextAssist() {
     <section class="card" data-testid="text-assist">
       <h3 style={{ margin: '0 0 6px' }}>✨ {t('Get the text of the lines')}</h3>
       {!steps ? <>
-        <div class="muted small">{t('The program can listen to the lines and write them down (and translate them). The model downloads once (about 45 MB; the translator about 110 MB more) and then works offline.')}</div>
+        <div class="muted small">{t('The program can listen to the lines and write them down in their language (it is detected automatically) and translate English lines. The model downloads once and then works offline.')}</div>
+        <label class="row small" style={{ marginTop: '8px', gap: '6px' }}>{t('Accuracy')}:
+          <select data-testid="text-assist-model" value={model} onChange={e => setModel((e.target as HTMLSelectElement).value)}>
+            <option value="whisper-tiny">{t('fast')} (~45 MB)</option><option value="whisper-base">{t('better')} (~80 MB)</option><option value="whisper-small">{t('best, slower')} (~250 MB)</option>
+          </select></label>
         <label class="row small" style={{ marginTop: '8px', gap: '6px' }}><input type="checkbox" checked={translate} onChange={e => setTranslate((e.target as HTMLInputElement).checked)} /> {t('also translate English lines to Ukrainian')}</label>
         <div style={{ marginTop: '10px' }}><AsyncBtn kind="primary" data-testid="text-assist-run" onClick={run}>{t('Recognise the text')}</AsyncBtn></div>
       </> : <>

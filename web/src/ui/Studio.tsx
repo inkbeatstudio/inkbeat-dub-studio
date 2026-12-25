@@ -9,6 +9,7 @@ import { pickFiles } from '../app/media';
 import { t } from './i18n';
 import { Timeline } from './Timeline';
 import { lengthCheck } from '../core/takeqc';
+import { nextToRecord } from '../core/actorscript';
 import { issueText, scoreClass } from './takeIssues';
 import { thumbFor, ensureThumbs, onThumbs } from '../app/thumbs';
 
@@ -174,6 +175,10 @@ export function CueCard() {
           : <Btn kind="rec" class="on" data-testid="stop-rec" onClick={() => stopTake()}>■ {t('STOP')}</Btn>}
         <Btn icon title={t('Next cue')} onClick={() => go(1)}>⏭</Btn>
         <span class="spacer" />
+        <label class="small row" style={{ gap: '4px' }} title={t('Record all lines of')}>{t('Record all lines of')}
+          <select data-testid="record-for" value={store.state.recordFor ?? ''} onChange={e => { const v = (e.target as HTMLSelectElement).value || undefined; store.set({ recordFor: v }); if (v) { const n = nextToRecord(p, -1, v); if (n) { store.set({ sel: { ...store.state.sel, cueId: n.id } }); toast(t('Next line of {name} is selected').replace('{name}', byId(p.characters, v)?.name ?? ''), 'info'); } } }}>
+            <option value="">{t('any character')}</option>{p.characters.map(c => <option value={c.id}>{c.name}</option>)}
+          </select></label>
         <Btn small title={t('Import a WAV/audio file as a take')} onClick={async () => { const [f2] = await pickFiles('audio/*,.wav'); if (f2) importTakeFile(cue.id, f2); }}>⤒ {t('Import take')}</Btn>
       </div>
       <div class="row small" style={{ marginTop: '8px' }}>

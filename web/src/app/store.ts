@@ -13,6 +13,7 @@ import { msToSamples } from '../core/time';
 import { firstOnset } from '../core/vad';
 import { FpsId } from '../core/time';
 import { t as tr } from '../ui/i18n';
+import { nextToRecord } from '../core/actorscript';
 
 export type Workspace = 'home' | 'projects' | 'analysis' | 'studio' | 'script' | 'timeline' | 'mixer' | 'subtitles' | 'characters' | 'actions' | 'media' | 'qc' | 'export' | 'models' | 'settings' | 'lab' | 'help';
 export type Lang = 'uk' | 'en';
@@ -38,6 +39,8 @@ export interface AppState {
   importing?: boolean;
   /** Simple mode (few steps, everything automatic) or the full studio with every tool. */
   ui: 'simple' | 'expert';
+  /** "Record all lines of a character": after each take the next unrecorded line of this character is selected. */
+  recordFor?: string;
   /** Keyboard shortcuts overlay visible. */
   shortcuts?: boolean;
   /** First-run welcome tour visible. */
@@ -409,11 +412,13 @@ export async function commitTake(cueId: ID, channels: Float32Array[], recordStar
     finally { store.set({ bgTask: undefined }); }
     // Simple mode: move on to the next line that has no take yet (recording is never started by itself).
     const q = store.state.project;
-    if (store.state.ui === 'simple' && q && cue) {
-      const done = new Set(q.takes.map(x => x.cueId));
-      const next = [...q.cues].sort((a, b) => a.start - b.start).find(c => c.start > cue.start && !done.has(c.id));
+    const forCh = store.state.recordFor && byId(q?.characters ?? [], store.state.recordFor) ? store.state.recordFor : undefined;
+    if ((store.state.ui === 'simple' || forCh) && q && cue) {
+      const next = nextToRecord(q, cue.start, forCh);
+      const name = byId(q.characters, forCh)?.name ?? '';
       if (next) { store.set({ sel: { ...store.state.sel, cueId: next.id } }); seek(Math.max(0, next.start - Math.round(q.settings.preRollMs * q.sampleRate / 1000))); }
-      else if (q.cues.every(c => done.has(c.id))) toast(tr('All lines are recorded! Step 3 saves the finished video.'), 'ok', 9000);
+      else if (forCh) toast(tr('All lines of {name} are recorded').replace('{name}', name), 'ok', 9000);
+      else toast(tr('All lines are recorded! Step 3 saves the finished video.'), 'ok', 9000);
     }
   }
   return ok;

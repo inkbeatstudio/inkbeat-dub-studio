@@ -9,7 +9,7 @@ import { toCSV } from '../core/subtitles';
 import { FX } from '../engine/fxparams';
 import { TEMPLATES } from '../core/templates';
 import { autoAtLaunchAllowed, setAutoAtLaunch, getUpdateStatus } from '../app/updates';
-import { exportAudio, exportSubtitles, exportCueSheet, exportReaper, exportArchive, exportActor, exportRange, ExportReport } from '../app/exporter';
+import { exportAudio, exportSubtitles, exportCueSheet, exportReaper, exportArchive, exportActor, exportActorPdf, exportRange, ExportReport } from '../app/exporter';
 import { CAPABILITIES, MODEL_CANDIDATES } from '../app/capabilities';
 import { pickFiles } from '../app/media';
 import { Btn, Panel, Select, Toggle, NumIn, Empty, Badge, fmtBytes, AsyncBtn, ProgressBar, ProgressRing } from './widgets';
@@ -188,6 +188,7 @@ export function ExportPage() {
           <div class="row" style={{ marginTop: '8px' }}>
             <div style={{ width: '180px' }}><Select label="character" value={ch} options={[['', t('All characters')], ...p.characters.map(c => [c.id, c.name] as [string, string])]} onChange={setCh} /></div>
             <Btn onClick={() => exportActor(ch || undefined)}>⤓ {t('Actor package')}</Btn>
+            <Btn data-testid="actor-pdf" onClick={() => exportActorPdf(ch || undefined)}>📄 {t('Script (PDF)')}</Btn>
             <Btn onClick={async () => { const [f] = await pickFiles('.zip'); if (f) importActorReturn(f); }}>⤒ {t('Import returned takes (ZIP)')}</Btn>
           </div>
           <div class="small muted">{t('Actors return WAV files named <number>_<cue id>.wav; they are matched to cues by the stable cue ID.')}</div>
