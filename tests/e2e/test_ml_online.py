@@ -159,6 +159,8 @@ async def main():
             await lp.wait_for_selector(".toast:has-text('голоси оригіналу прибрано')", timeout=3600000)
             report["long_separation_s"] = round(time.time() - t0, 1)
             await lp.click("[data-testid=step-export]")
+            # This check measures voice removal, so loudness normalisation (which changes all levels) is turned off.
+            await lp.select_option("[data-testid=loudness-choice]", "off")
             t0 = time.time()
             async with lp.expect_download(timeout=1800000) as dl:
                 await lp.click("[data-testid=simple-export-video]")

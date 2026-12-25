@@ -122,3 +122,4 @@ boot → create project/autosave → import MP4+SRT (4 репліки) → за�
 - vitest: 108/108 (нові: actorscript 4, room 3, loudness 5).
 - E2E Playwright: 41/41 (нові: «record-all-lines», «actor script (PDF via print)»). Під час одного прогону раз упав крок 15b (кнопка Cancel рухалася під час анімації); повтор пройшов, клік зроблено force=True.
 - Не перевірено локально: PDF на ПК (Electron недоступний), whisper-base/small і wavlm-sv (huggingface.co заблокований) — перевіряються в ML online CI.
+- ML online CI (run 51750511338): whisper-tiny 0,63; whisper-base з автовизначенням мови 0,80; wavlm-sv: k=2, silhouette 0,83, групування правильне; Spleeter демо: голос −20…−31 дБ. Довгий фільм: тест упав, бо експорт тепер нормалізує гучність (музика +7,1 дБ). Це похибка самого тесту, а не розділення. Для цієї перевірки нормалізацію вимкнено, тест перезапущено.
