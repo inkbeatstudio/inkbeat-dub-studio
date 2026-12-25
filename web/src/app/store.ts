@@ -55,6 +55,8 @@ export interface AppState {
   embed: boolean;
   peaksV: number;
   autoEdit: boolean;
+  /** Per-track volume automation write mode in the Mixer (touch / latch / write). */
+  autoModes?: Record<string, import('../core/autowrite').AutoMode>;
 }
 
 export type StepId = 'import' | 'decode' | 'speech' | 'voices' | 'scenes' | 'cues';
