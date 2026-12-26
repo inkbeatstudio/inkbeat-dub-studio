@@ -289,6 +289,12 @@ export function duckingPoints(p: Project, targetTrackId: ID, o: DuckOptions = DE
   return pts;
 }
 
+export function setPanAutomation(p: Project, trackId: ID, pts: { pos: number; pan: number }[]) {
+  const t = byId(p.tracks, trackId);
+  if (!t) throw new EditError('Unknown track');
+  t.panAutomation = pts.length ? [...pts].sort((a, b) => a.pos - b.pos).map(x => ({ pos: Math.max(0, Math.round(x.pos)), pan: Math.max(-1, Math.min(1, Math.round(x.pan * 100) / 100)) })) : undefined;
+}
+
 export function setAutomation(p: Project, trackId: ID, pts: { pos: number; db: number }[]) {
   const t = byId(p.tracks, trackId);
   if (!t) throw new EditError('Unknown track');

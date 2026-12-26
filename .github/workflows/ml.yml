@@ -5,13 +5,13 @@ on:
   workflow_dispatch:
   push:
     branches: [main, 'feature/**']
-    paths: ['web/src/core/spleeter.ts', 'web/src/engine/analysis.worker.ts', 'web/src/ui/Simple.tsx', 'web/src/app/ml.ts', 'web/src/engine/ml.worker.ts', 'web/src/core/mlcore.ts', 'tests/e2e/test_ml_online.py', '.github/workflows/ml.yml']
+    paths: ['scripts/make_long_film.sh', 'web/src/app/videoexport.ts', 'web/src/core/spleeter.ts', 'web/src/engine/analysis.worker.ts', 'web/src/ui/Simple.tsx', 'web/src/app/ml.ts', 'web/src/engine/ml.worker.ts', 'web/src/core/mlcore.ts', 'tests/e2e/test_ml_online.py', '.github/workflows/ml.yml']
 permissions:
   contents: read
 jobs:
   online:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -20,6 +20,8 @@ jobs:
         with: { python-version: '3.12' }
       - name: Build web app
         run: (cd web && npm ci --ignore-scripts) && node scripts/build.mjs
+      - name: Generate a 21-minute test film
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng ffmpeg > /dev/null && bash scripts/make_long_film.sh /tmp/long_film.mp4 && ls -la /tmp/long_film.mp4
       - name: Install Playwright Chromium
         run: pip install playwright && python -m playwright install --with-deps chromium
       - name: Run online ML test
@@ -27,13 +29,13 @@ jobs:
           node scripts/serve.mjs 8765 > /dev/null 2>&1 &
           sleep 2
           set +e
-          python tests/e2e/test_ml_online.py --url=http://127.0.0.1:8765/
+          LONG_FILM=/tmp/long_film.mp4 python tests/e2e/test_ml_online.py --url=http://127.0.0.1:8765/
           code=$?
           # Summary as an annotation (readable through the API without downloading logs)
           python - <<'PY'
           import json
           r = json.load(open('ml_online_report.json'))
-          short = {k: r.get(k) for k in ('ok', 'mean_recall', 'word_recall', 'translations_cyrillic', 'download_s', 'asr_s', 'mt_s', 'simple_ok', 'simple_s', 'separation_ok', 'separation_s', 'voice_drop_db', 'music_change_db')}
+          short = {k: r.get(k) for k in ('ok', 'mean_recall', 'word_recall', 'translations_cyrillic', 'download_s', 'asr_s', 'mt_s', 'simple_ok', 'simple_s', 'separation_ok', 'separation_s', 'voice_drop_db', 'music_change_db', 'long_ok', 'long_separation_s', 'long_export_s', 'long_voice_drop_db', 'long_music_change_db')}
           short['cues'] = [(c['original'], c['translation']) for c in r.get('cues', [])]
           print('::notice title=ML online report::' + json.dumps(short, ensure_ascii=False).replace('%', '%25').replace('\n', ' '))
           PY

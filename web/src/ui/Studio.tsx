@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { store, useStore, edit, runtime, startTake, stopTake, playRange, seek, importTakeFile, toast, getVideoUrl, openMic, alignTake } from '../app/store';
+import { store, useStore, edit, runtime, startTake, stopTake, playRange, seek, importTakeFile, toast, getVideoUrl, openMic, alignTake, getMediaBlob } from '../app/store';
 import * as E from '../core/edit';
 import { byId, cueText, Cue, Project } from '../core/model';
 import { samplesToTimecode, FPS, msToSamples, formatClock } from '../core/time';
@@ -9,8 +9,21 @@ import { pickFiles } from '../app/media';
 import { t } from './i18n';
 import { Timeline } from './Timeline';
 import { lengthCheck } from '../core/takeqc';
+import { nextToRecord } from '../core/actorscript';
 import { issueText, scoreClass } from './takeIssues';
 import { thumbFor, ensureThumbs, onThumbs } from '../app/thumbs';
+
+/** Object URL for a compressed audio media item (long-film background), loaded from storage. */
+function useAltAudioUrl(id?: string): string | undefined {
+  const [u, setU] = useState<string>();
+  useEffect(() => {
+    let url: string | undefined, dead = false;
+    if (id) getMediaBlob(id).then(b => { if (b && !dead) { url = URL.createObjectURL(b); setU(url); } });
+    else setU(undefined);
+    return () => { dead = true; if (url) URL.revokeObjectURL(url); };
+  }, [id]);
+  return u;
+}
 
 export function currentCue(p: Project, pos: number): Cue | undefined {
   return p.cues.find(c => pos >= c.start && pos < c.end);
@@ -21,7 +34,11 @@ export function VideoPanel({ showCountdown = true }: { showCountdown?: boolean }
   const url = useStore(s => s.videoUrl) ?? (p.video ? getVideoUrl(p.video.mediaId) : undefined);
   const rec = useStore(s => s.rec);
   const ref = useRef<HTMLVideoElement>(null);
-  useEffect(() => { runtime.attachVideo(ref.current, p.video?.offset ?? 0); return () => runtime.attachVideo(null); }, [url, p.video?.offset]);
+  const element = p.video?.audioMode === 'element';
+  const altUrl = useAltAudioUrl(element ? p.video?.altAudioId : undefined);
+  const aref = useRef<HTMLAudioElement>(null);
+  useEffect(() => { runtime.attachVideo(ref.current, p.video?.offset ?? 0, element && !altUrl, p.video?.volume ?? 1); return () => runtime.attachVideo(null); }, [url, p.video?.offset, element, altUrl, p.video?.volume]);
+  useEffect(() => { runtime.attachAltAudio(altUrl ? aref.current : null, p.video?.volume ?? 1); return () => runtime.attachAltAudio(null); }, [altUrl, p.video?.volume]);
   const pos = useTransport(s => Math.floor(s.pos / 2400));  // 50 ms resolution for overlays
   const samplePos = pos * 2400;
   const recCue = rec.active ? byId(p.cues, rec.cueId) : undefined;
@@ -36,6 +53,7 @@ export function VideoPanel({ showCountdown = true }: { showCountdown?: boolean }
     <div class="videobox">
       {url ? <video ref={ref} src={url} playsInline preload="auto" aria-label={t('Video reference')} /> :
         <div class="novideo">{t('No video. Import a video file (MP4/WebM) by drag & drop or Import.')}<br /><small>{t('Recording works without video too.')}</small></div>}
+      {altUrl && <audio ref={aref} src={altUrl} preload="auto" />}
       {text && <div class="subov" data-testid="subtitle-overlay">{text}</div>}
       {count !== null && <div class="countdown" data-testid="countdown" key={count}>{count}</div>}
       {rec.active && <div class="recdot">● REC</div>}
@@ -90,6 +108,7 @@ function TakeList({ cue }: { cue: Cue }) {
         return (
           <div class={`take ${cue.selectedTakeId === tk.id ? 'sel' : ''}`}>
             <Btn small pressed={cue.selectedTakeId === tk.id} title={t('Use this take (comp)')} onClick={() => edit('Select take', d => E.selectTake(d, cue.id, tk.id))}>T{tk.number}</Btn>
+            <Btn small icon title={t('Fit to the line (time-stretch, pitch kept)')} data-testid="fit-take" onClick={async () => { const { fitTakeToCue, assessAndPick } = await import('../app/autoprep'); const f = await fitTakeToCue(tk.id); if (f) { await assessAndPick(tk.id); toast(`↔ ×${f.factor.toFixed(3)}`, 'ok'); } else toast(t('Already fits the line'), 'info'); }}>↔</Btn>
             {tk.qc && <span class={`qc-score ${scoreClass(tk.qc.score)}`} title={tk.qc.issues.map(issueText).join(' · ') || t('fits the line, clean sound')} data-testid="take-score">{tk.qc.score}</span>}
             <div class="small">
               {tk.qc && tk.qc.issues.length > 0 && <div class="qc-issues">{tk.qc.issues.slice(0, 2).map(i => <span class={`qc-issue sev${i.severity}`}>{issueText(i)}</span>)}</div>}
@@ -110,10 +129,12 @@ function TakeList({ cue }: { cue: Cue }) {
 }
 
 /** Shown before recording: warns when the line is likely too long to say within the cue. */
+const hiddenHints = new Set<string>();
 function LengthHint({ text, sec }: { text: string; sec: number }) {
+  const [, bump] = useState(0);
   const w = text ? lengthCheck(text, sec) : null;
-  if (!w) return null;
-  return <div class="len-hint" data-testid="length-hint" role="note">⏱ {t('This line probably does not fit')}: ~{w.needSec.toFixed(1)} {t('s')} {t('of speech for')} {sec.toFixed(1)} {t('s')} — {t('shorten it by about')} {w.shortenPct}% {t('(write the shorter version in “Adapted line”)')}</div>;
+  if (!w || hiddenHints.has(text)) return null;
+  return <div class="len-hint" data-testid="length-hint" role="note"><button class="toast-x" aria-label={t('Close')} onClick={() => { hiddenHints.add(text); bump(x => x + 1); }}>✕</button>⏱ {t('This line probably does not fit')}: ~{w.needSec.toFixed(1)} {t('s')} {t('of speech for')} {sec.toFixed(1)} {t('s')} — {t('shorten it by about')} {w.shortenPct}% {t('(write the shorter version in “Adapted line”)')}</div>;
 }
 
 export function CueCard() {
@@ -154,6 +175,10 @@ export function CueCard() {
           : <Btn kind="rec" class="on" data-testid="stop-rec" onClick={() => stopTake()}>■ {t('STOP')}</Btn>}
         <Btn icon title={t('Next cue')} onClick={() => go(1)}>⏭</Btn>
         <span class="spacer" />
+        <label class="small row" style={{ gap: '4px' }} title={t('Record all lines of')}>{t('Record all lines of')}
+          <select data-testid="record-for" value={store.state.recordFor ?? ''} onChange={e => { const v = (e.target as HTMLSelectElement).value || undefined; store.set({ recordFor: v }); if (v) { const n = nextToRecord(p, -1, v); if (n) { store.set({ sel: { ...store.state.sel, cueId: n.id } }); toast(t('Next line of {name} is selected').replace('{name}', byId(p.characters, v)?.name ?? ''), 'info'); } } }}>
+            <option value="">{t('any character')}</option>{p.characters.map(c => <option value={c.id}>{c.name}</option>)}
+          </select></label>
         <Btn small title={t('Import a WAV/audio file as a take')} onClick={async () => { const [f2] = await pickFiles('audio/*,.wav'); if (f2) importTakeFile(cue.id, f2); }}>⤒ {t('Import take')}</Btn>
       </div>
       <div class="row small" style={{ marginTop: '8px' }}>

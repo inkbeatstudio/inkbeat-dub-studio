@@ -8,7 +8,8 @@ import { loudnessCorrection, retakeRows } from '../core/library';
 import { toCSV } from '../core/subtitles';
 import { FX } from '../engine/fxparams';
 import { TEMPLATES } from '../core/templates';
-import { exportAudio, exportSubtitles, exportCueSheet, exportReaper, exportArchive, exportActor, exportRange, ExportReport } from '../app/exporter';
+import { autoAtLaunchAllowed, setAutoAtLaunch, getUpdateStatus } from '../app/updates';
+import { exportAudio, exportSubtitles, exportCueSheet, exportReaper, exportArchive, exportActor, exportActorPdf, exportRange, ExportReport } from '../app/exporter';
 import { CAPABILITIES, MODEL_CANDIDATES } from '../app/capabilities';
 import { pickFiles } from '../app/media';
 import { Btn, Panel, Select, Toggle, NumIn, Empty, Badge, fmtBytes, AsyncBtn, ProgressBar, ProgressRing } from './widgets';
@@ -187,6 +188,7 @@ export function ExportPage() {
           <div class="row" style={{ marginTop: '8px' }}>
             <div style={{ width: '180px' }}><Select label="character" value={ch} options={[['', t('All characters')], ...p.characters.map(c => [c.id, c.name] as [string, string])]} onChange={setCh} /></div>
             <Btn onClick={() => exportActor(ch || undefined)}>⤓ {t('Actor package')}</Btn>
+            <Btn data-testid="actor-pdf" onClick={() => exportActorPdf(ch || undefined)}>📄 {t('Script (PDF)')}</Btn>
             <Btn onClick={async () => { const [f] = await pickFiles('.zip'); if (f) importActorReturn(f); }}>⤒ {t('Import returned takes (ZIP)')}</Btn>
           </div>
           <div class="small muted">{t('Actors return WAV files named <number>_<cue id>.wav; they are matched to cues by the stable cue ID.')}</div>
@@ -238,6 +240,7 @@ function VideoExportPanel() {
         </div>
         {vf !== null && <div style={{ marginTop: '6px' }}><ProgressBar f={vf} /></div>}
         <div class="small muted" style={{ marginTop: '6px' }}>{t('Without burned-in subtitles the picture is copied from your file unchanged (fast, no quality loss). With burned-in subtitles every frame is re-encoded (slow for long videos). Sound: the engine mix (AAC or Opus).')}</div>
+        {res?.loudness && <div class="small mono" style={{ marginTop: '6px' }} data-testid="video-loudness">🔊 {res.loudness.profile}: {res.loudness.before.toFixed(1)} → {res.loudness.after.toFixed(1)} LUFS, {res.loudness.truePeakDb.toFixed(1)} dBTP{res.loudness.limited ? ` (${t('limiter')})` : ''}</div>}
         {res && <div style={{ marginTop: '8px' }} data-testid="video-report">
           <div>{res.verified ? <span class="badge real">VERIFIED</span> : <span class="badge unavailable">NOT VERIFIED</span>} <span class="small mono">{res.mode === 'copy' ? t('stream copy') : t('re-encoded')} · {res.videoCodec} + {res.audioCodec} · {res.frames} {t('frames')} · {res.savedAs ? res.savedAs : `${(res.bytes.length / 1e6).toFixed(1)} MB`} · {(res.ms / 1000).toFixed(1)} s</span></div>
           <div class="small muted">{res.checks.join(' · ')}</div>
@@ -300,6 +303,7 @@ export function Settings() {
   return (
     <div class="grid2">
       <div class="col">
+        <UpdatesPanel />
         <Panel title={t('Interface')}>
           <div class="grid3">
             <Select label="lang" value={lang} options={[['uk', 'Українська'], ['en', 'English']]} onChange={v => { store.set({ lang: v as Lang }); savePrefs(); }} />
@@ -368,3 +372,16 @@ export function Help() {
 }
 
 export { Toggle };
+
+/** Update behaviour: install automatically at launch (default) — while running only a notification. */
+function UpdatesPanel() {
+  const [on, setOn] = useState(autoAtLaunchAllowed());
+  const st = getUpdateStatus();
+  return (
+    <Panel title={t('Updates')}>
+      <Toggle label={t('Install updates automatically when the program starts')} value={on} onChange={v => { setAutoAtLaunch(v); setOn(v); }} />
+      <div class="small muted" style={{ marginTop: '4px' }}>{t('While the program is open, a new version only shows a message — it installs when you click, never during recording or processing.')}</div>
+      <div class="small mono" style={{ marginTop: '6px' }}>{t('Version')} {st.current}{st.latest ? ` · ${t('latest')} ${st.latest}` : ''}</div>
+    </Panel>
+  );
+}

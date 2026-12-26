@@ -62,6 +62,19 @@ jobs:
         working-directory: desktop
         shell: bash
         run: npm ci && npm run check && npx electron-builder --win nsis --x64 --publish never
+      - name: Installer test (chosen folder, update keeps downloaded models)
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem desktop/release/*.exe | Select-Object -First 1).FullName
+          $dir = 'C:\InkbeatTest'
+          Start-Process $exe -ArgumentList '/S', "/D=$dir" -Wait
+          if (!(Test-Path "$dir\INKBEAT DUB STUDIO.exe")) { throw "not installed into $dir" }
+          New-Item -ItemType Directory -Force "$dir\models\hf" | Out-Null; Set-Content "$dir\models\hf\keep.txt" 'x'
+          Start-Process $exe -ArgumentList '--updated', '/S', "/D=$dir" -Wait
+          Start-Sleep -Seconds 3
+          if (!(Test-Path "$dir\INKBEAT DUB STUDIO.exe")) { throw 'app missing after update' }
+          if (!(Test-Path "$dir\models\hf\keep.txt")) { throw 'models were removed by the update' }
+          Write-Host "::notice title=Installer test::installed into $dir; downloaded models kept across an update"
       - name: Upload to release
         if: env.RELEASE == 'true'
         shell: bash
@@ -104,6 +117,19 @@ jobs:
       - name: Build AppImage + deb
         working-directory: desktop
         run: npm ci && npm run check && npx electron-builder --linux AppImage deb --x64 --publish never
+      - name: Self-test actor script PDF (same code path as the app)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb poppler-utils fonts-dejavu-core >/dev/null
+          node scripts/make_actor_script.mjs "$RUNNER_TEMP/script.html"
+          cd desktop
+          INKBEAT_SELFTEST_PDF="$RUNNER_TEMP/script.html::$RUNNER_TEMP/script.pdf" xvfb-run -a npx electron . --no-sandbox
+          head -c 5 "$RUNNER_TEMP/script.pdf"; echo
+          pdfinfo "$RUNNER_TEMP/script.pdf" | grep -E "Pages|Page size"
+          pdftotext "$RUNNER_TEMP/script.pdf" - | tee "$RUNNER_TEMP/script.txt"
+          grep -q "Зачекай, я йду з тобою" "$RUNNER_TEMP/script.txt"
+          grep -q "Пошепки" "$RUNNER_TEMP/script.txt"
+          pdfinfo "$RUNNER_TEMP/script.pdf" | grep -q "(A4)"
+          echo "::notice::Actor script PDF OK: Cyrillic text extracted, A4"
       - name: Upload to release
         if: env.RELEASE == 'true'
         working-directory: desktop/release

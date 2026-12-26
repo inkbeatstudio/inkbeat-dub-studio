@@ -14,6 +14,7 @@ float* ib_engine_fx_params(Engine*, int); void ib_engine_fx_commit(Engine*, int)
 void ib_engine_clear_clips(Engine*);
 int ib_process_fx(const float*, float*, float*, int, double); void ib_fx_defaults(float*);
 int ib_engine_set_automation(Engine*, int, const double*, const float*, int);
+int ib_engine_set_pan_automation(Engine*, int, const double*, const float*, int);
 void ib_engine_set_sends(Engine*, int, float, float); void ib_engine_set_bus_gain(Engine*, int, float);
 }
 
@@ -27,7 +28,7 @@ static int ones(Engine* e, int frames, float v = 1.f) {
 }
 
 TEST(abi_basics) {
-  CHECK(ib_abi_version() == 5);
+  CHECK(ib_abi_version() == 6);
   CHECK(ib_fx_param_count() == P_COUNT);
   CHECK(ib_engine_create(10, 128) == nullptr);
 }
@@ -134,6 +135,30 @@ TEST(muted_track_is_silent_from_first_sample) {
   std::vector<float> L(1000), R(1000);
   ib_engine_render(e, 0, 1000, L.data(), R.data());
   CHECK(ibt::peak(L.data(), 0, 1000) == 0.0);
+  ib_engine_destroy(e);
+}
+
+TEST(pan_automation_moves_the_sound_with_constant_power) {
+  Engine* e = ib_engine_create(FS, 128);
+  const int N = 48000;
+  int a = ones(e, N);
+  ib_engine_set_track(e, 0, 0, 0, 0, 0, 0);  // static pan centre is overridden by the curve
+  ib_engine_add_clip(e, 0, a, 0, 0, N, 0, 0, 0, 0);
+  const double pos[3] = {0, 12000, 36000}; const float pan[3] = {-1, -1, 1};
+  CHECK(ib_engine_set_pan_automation(e, 0, pos, pan, 3) == 0);
+  const double bad[2] = {10, 5}; const float bp[2] = {0, 0};
+  CHECK(ib_engine_set_pan_automation(e, 1, bad, bp, 2) == -2);
+  std::vector<float> L(N), R(N);
+  for (int p = 0; p < N; p += 128) ib_engine_render(e, p, 128, L.data() + p, R.data() + p);
+  CHECK_NEAR(L[6000], 1.41421356, 1e-3); CHECK_NEAR(R[6000], 0.0, 1e-3);     // hard left
+  CHECK_NEAR(L[24000], 1.0, 0.02); CHECK_NEAR(R[24000], 1.0, 0.02);          // centre: -3 dB law
+  CHECK_NEAR(L[47000], 0.0, 1e-3); CHECK_NEAR(R[47000], 1.41421356, 1e-3);   // hard right
+  double worst = 0;                                                         // power stays constant
+  for (int i = 0; i < N; i += 97) worst = std::fmax(worst, std::fabs(L[i] * L[i] + R[i] * R[i] - 2.0));
+  CHECK(worst < 0.02);
+  CHECK(ib_engine_set_pan_automation(e, 0, pos, pan, 0) == 0);              // clearing returns to the static pan
+  ib_engine_render(e, 0, 128, L.data(), R.data()); ib_engine_render(e, 0, 128, L.data(), R.data());
+  CHECK_NEAR(L[100], 1.0, 1e-3); CHECK_NEAR(R[100], 1.0, 1e-3);
   ib_engine_destroy(e);
 }
 

@@ -8,6 +8,7 @@
 //   scenes {blob}                               -> scenes {cuts | null}   (null: use the playback scan)
 //   decode16k {blob, wasmUrl}                   -> decoded {x16 | null}   (streaming WebCodecs decode)
 //   separate {L, R, rate, wasmUrl, ortPath, models: {vocals: url[], accompaniment: url[]}} -> separated {L, R}
+//   separateLong {blob, wasmUrl, ortPath, models} -> separatedFile {blob, codec, seconds}   (streaming, compressed output)
 import { resampleTo } from '../core/resample';
 import { SileroVad, OrtLike } from '../core/silero';
 import { detectSpeech, VadRegion } from '../core/vad';
@@ -16,7 +17,9 @@ import { IbWasm } from './wasm';
 import { demux, isMp4 } from '../core/demux';
 import { keyframeSceneCuts, decodeAudio16k, hasWebCodecs, Stop, keyframeThumbs } from '../core/mediadecode';
 import { detectSceneCuts } from '../core/autoanalysis';
-import { separateBackground, SP_RATE } from '../core/spleeter';
+import { separateBackground, SP_RATE, SpleeterStream } from '../core/spleeter';
+import { audioStream, StreamResampler } from '../core/mediadecode';
+import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
 
 export interface AnalysisResult { type: 'result'; regions: VadRegion[]; labels: number[]; k: number; silhouette: number; engine: 'silero' | 'energy'; engineNote?: string; ms: number; workers: number; stageMs: Record<string, number> }
 
@@ -39,6 +42,8 @@ async function cachedModel(urls: string[], onProgress?: (f: number) => void): Pr
   const cache = typeof caches !== 'undefined' ? await caches.open('inkbeat-models').catch(() => null) : null;
   let lastErr = '';
   for (const url of urls) {
+    // app:// = desktop app: the file is already stored in <install folder>/models; no second copy.
+    if (url.startsWith('app:')) { try { const r = await fetch(url); if (r.ok) { const b = new Uint8Array(await r.arrayBuffer()); onProgress?.(1); return b; } lastErr = `${url}: HTTP ${r.status}`; } catch (e) { lastErr = String(e); } continue; }
     const hit = await cache?.match(url);
     if (hit) { onProgress?.(1); return new Uint8Array(await hit.arrayBuffer()); }
     try {
@@ -110,6 +115,58 @@ async function handle(m: { type: string; [k: string]: unknown }) {
     if (cancelled) return post({ type: 'cancelled' });
     const outL = w.resampleTo(bl, SP_RATE, rate), outR = w.resampleTo(br, SP_RATE, rate);
     post({ type: 'separated', L: outL, R: outR }, [outL.buffer, outR.buffer]);
+  } else if (m.type === 'separateLong') {
+    const blob = m.blob as Blob;
+    if (!hasWebCodecs() || !(await isMp4(blob))) throw new Error('This file type cannot be processed in parts here (MP4/MOV needed).');
+    const d = await demux(blob);
+    if (!d.audio) throw new Error('The video has no sound track');
+    const w = await IbWasm.fromBytes(await (await fetch(m.wasmUrl as string)).arrayBuffer());
+    const ort = await import('onnxruntime-web/wasm');
+    ort.env.wasm.numThreads = 1; ort.env.wasm.wasmPaths = m.ortPath as string;
+    const urls = m.models as { vocals: string[]; accompaniment: string[] };
+    const dl = 'Downloading the voice separation model (once)';
+    const vb = await cachedModel(urls.vocals, f => progress(dl, f * 0.5)), ab = await cachedModel(urls.accompaniment, f => progress(dl, 0.5 + f * 0.5));
+    const opts = { executionProviders: ['wasm'] };
+    const models = { vocals: await ort.InferenceSession.create(vb, opts), accompaniment: await ort.InferenceSession.create(ab, opts) };
+    // encoder: AAC if available, else Opus; 48 kHz stereo
+    const OUT = 48000;
+    let codec: 'aac' | 'opus' = 'aac', cfg: AudioEncoderConfig = { codec: 'mp4a.40.2', sampleRate: OUT, numberOfChannels: 2, bitrate: 160000 };
+    if (!(await AudioEncoder.isConfigSupported(cfg).catch(() => ({ supported: false }))).supported) { codec = 'opus'; cfg = { codec: 'opus', sampleRate: OUT, numberOfChannels: 2, bitrate: 160000 }; }
+    const target = new ArrayBufferTarget();
+    const mux = new Muxer({ target, audio: { codec, numberOfChannels: 2, sampleRate: OUT }, fastStart: 'in-memory', firstTimestampBehavior: 'offset' });
+    let encErr: Error | null = null, outSamples = 0;
+    const enc = new AudioEncoder({ output: (c, meta) => mux.addAudioChunk(c, meta), error: e => { encErr = e as Error; } });
+    enc.configure(cfg);
+    const up = [new StreamResampler(w, SP_RATE, OUT), new StreamResampler(w, SP_RATE, OUT)];
+    const encodeReady = (final: boolean) => {
+      if (final) up.forEach(r => r.end());
+      while (up[0].available() >= (final ? 1 : 4800)) {
+        const k = Math.min(final ? up[0].available() : 4800, up[0].available(), up[1].available());
+        if (k <= 0) break;
+        const l = up[0].read(k), r = up[1].read(k), data = new Float32Array(k * 2); data.set(l, 0); data.set(r, k);
+        const a = new AudioData({ format: 'f32-planar', sampleRate: OUT, numberOfFrames: k, numberOfChannels: 2, timestamp: Math.round(outSamples / OUT * 1e6), data });
+        enc.encode(a); a.close(); outSamples += k;
+      }
+    };
+    const st = new SpleeterStream(ort as unknown as OrtLike, models as never, (l, r) => { up[0].push(l); up[1].push(r); encodeReady(false); });
+    const src = audioStream(blob, d.audio, w, SP_RATE);
+    const total = Math.ceil((d.audio.duration || d.duration) * SP_RATE), block = SP_RATE * 10;
+    const sep = 'Separating voices from the background';
+    progress(sep, 0);
+    for (let done = 0; done < total; done += block) {
+      if (await waitIfPaused()) { src.close(); enc.close(); return post({ type: 'cancelled' }); }
+      if (encErr) throw encErr;
+      const [l, r] = await src.read(Math.min(block, total - done));
+      await st.push(l, r);
+      while (enc.encodeQueueSize > 32) await new Promise(res => setTimeout(res, 5));
+      progress(sep, (done + block) / total);
+    }
+    await st.finish(); encodeReady(true); src.close();
+    await enc.flush(); enc.close();
+    if (encErr) throw encErr;
+    mux.finalize();
+    const out = new Blob([target.buffer], { type: 'audio/mp4' });
+    post({ type: 'separatedFile', blob: out, codec, seconds: outSamples / OUT });
   } else if (m.type === 'thumbs') {
     const blob = m.blob as Blob;
     if (!hasWebCodecs() || typeof OffscreenCanvas === 'undefined' || !(await isMp4(blob))) return post({ type: 'thumbs', items: [] });

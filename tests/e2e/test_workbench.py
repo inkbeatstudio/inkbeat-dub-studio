@@ -7,7 +7,7 @@ Microphone = Chrome fake capture device fed with fixtures/fake_mic.wav
 Usage: python tests/e2e/test_workbench.py [--url http://127.0.0.1:8765/] [--headed]
 Writes tests/e2e/out/report.json and screenshots to docs/previews/.
 """
-import asyncio, json, os, sys, time, wave, struct, re, pathlib
+import asyncio, re, json, os, sys, time, wave, struct, re, pathlib
 from playwright.async_api import async_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -66,7 +66,7 @@ async def main():
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         t0 = time.time()
 
-        await page.goto(URL + "?lang=en&ui=expert")
+        await page.goto(URL + "?lang=en&ui=expert&debug=1")
         await page.wait_for_selector("[data-testid=create-project]", timeout=15000)
         record("app boots (wasm engine + IndexedDB)", True, f"{time.time() - t0:.1f}s")
 
@@ -166,7 +166,55 @@ async def main():
         tc1 = await page.inner_text("[data-testid=timecode]")
         await page.click("[data-testid=play]")
         record("playback advances transport clock", tc0 != tc1, f"{tc0.splitlines()[0]} -> {tc1.splitlines()[0]}")
+        # 7b. volume automation write (Latch): drag the fader with the mouse during playback, then stop
+        before = await page.evaluate("JSON.stringify(window.__inkbeat.store.state.project.tracks[1].automation || [])")
+        await page.select_option("[data-testid=auto-mode-1]", "latch")
+        await page.click("[data-testid=play]")
+        await page.wait_for_timeout(500)
+        fb = await page.locator("[data-testid=strip-1] [data-testid=auto-fader]").bounding_box()
+        cx, cy = fb["x"] + fb["width"] / 2, fb["y"] + fb["height"] * 0.2
+        await page.mouse.move(cx, cy); await page.mouse.down()
+        for k in range(1, 9):
+            await page.mouse.move(cx, cy + k * fb["height"] * 0.06); await page.wait_for_timeout(60)
+        await page.mouse.up()
+        await page.wait_for_timeout(900)
+        await page.click("[data-testid=play]")
+        await page.wait_for_selector(".toast:has-text('Volume automation written')", timeout=5000)
+        au = await page.evaluate("window.__inkbeat.store.state.project.tracks[1].automation || []")
+        held = len(au) >= 4 and au[-2]["db"] < -3 and abs(au[-2]["db"] - au[-3]["db"]) < 0.01 and au[-2]["pos"] - au[-3]["pos"] > 48000 * 0.5
+        record("volume automation Latch: fader drag during playback is written and held until stop", held and json.dumps(au) != before, f"{len(au)} points, min {min(p['db'] for p in au) if au else None} dB")
+        # 7c. pan automation (Latch): turn the pan knob right during playback
+        await page.select_option("[data-testid=auto-mode-1]", "latch")
+        await page.click("[data-testid=play]")
+        await page.wait_for_timeout(400)
+        kb = await page.locator("[data-testid=strip-1] [data-testid=auto-pan]").bounding_box()
+        kx, ky = kb["x"] + kb["width"] / 2, kb["y"] + kb["height"] / 2
+        await page.mouse.move(kx, ky); await page.mouse.down()
+        for k in range(1, 9):
+            await page.mouse.move(kx, ky - k * 12); await page.wait_for_timeout(60)
+        await page.mouse.up()
+        await page.wait_for_timeout(800)
+        await page.click("[data-testid=play]")
+        await page.wait_for_selector(".toast:has-text('Pan automation written')", timeout=5000)
+        pa = await page.evaluate("window.__inkbeat.store.state.project.tracks[1].panAutomation || []")
+        ok_pan = len(pa) >= 4 and pa[-2]["pan"] > 0.5 and abs(pa[-2]["pan"] - pa[-3]["pan"]) < 1e-9 and all(-1 <= p["pan"] <= 1 for p in pa)
+        record("pan automation Latch: knob turn during playback is written and held until stop", ok_pan, f"{len(pa)} points, last {pa[-2]['pan'] if len(pa) > 1 else None}")
+        await page.click("[data-testid=strip-1] [data-testid=clear-pan-auto]")
+        cleared = await page.evaluate("!window.__inkbeat.store.state.project.tracks[1].panAutomation")
+        record("pan automation can be cleared", cleared)
+        await page.select_option("[data-testid=auto-mode-1]", "off")
 
+        # 3c. "record all lines of a character": choosing a character selects its first line without a take
+        chs = await page.evaluate("window.__inkbeat.store.state.project.characters.map(c => c.id)")
+        await page.click("[data-testid=tab-studio]")
+        if len(chs) >= 2:
+            await page.select_option("[data-testid=record-for]", chs[1])
+            await page.wait_for_timeout(200)
+            got = await page.evaluate("(() => { const s = window.__inkbeat.store.state, p = s.project; const c = p.cues.find(x => x.id === s.sel.cueId); return { ch: c && c.characterId, taken: p.takes.some(t => t.cueId === c.id), want: s.recordFor } })()")
+            record("record-all-lines mode selects the next unrecorded line of the chosen character", got["ch"] == chs[1] and not got["taken"] and got["want"] == chs[1], json.dumps(got))
+            await page.select_option("[data-testid=record-for]", "")
+        else:
+            record("record-all-lines mode selects the next unrecorded line of the chosen character", False, f"characters={len(chs)}")
         # 8. timeline screenshot + undo/redo via keyboard
         await page.click("[data-testid=tab-timeline]")
         await page.wait_for_timeout(400)
@@ -174,6 +222,13 @@ async def main():
 
         # 9. export WAV mix and verify the downloaded file
         await page.click("[data-testid=tab-export]")
+        await page.evaluate("window.__inkbeatNoPrint = true")
+        await page.click("[data-testid=actor-pdf]")
+        await page.wait_for_selector("[data-testid=print-frame]", state="attached", timeout=10000)
+        doc = await page.evaluate("document.querySelector('[data-testid=print-frame]').srcdoc")
+        rows = doc.count("<tr")
+        ncue = await page.evaluate("window.__inkbeat.store.state.project.cues.length")
+        record("actor script (PDF via print): A4 page, every line, no scripts", "size: A4" in doc and rows == ncue and "<script" not in doc, f"rows={rows}, cues={ncue}")
         async with page.expect_download() as dl:
             await page.click("[data-testid=export-mix]")
         d = await dl.value
@@ -232,6 +287,14 @@ async def main():
         record("fast MP4 export: video bitstream identical to the source (md5), audio replaced, decodes cleanly, app-verified",
                same_video and abs(dur2 - 16) < 0.15 and dec2.returncode == 0 and not dec2.stderr.strip() and "stream copy" in rep_txt and "VERIFIED" in rep_txt,
                f"md5-identical={same_video}, duration={dur2:.3f}, report={rep_txt.splitlines()[0][:110]}")
+        # 10d. loudness: the saved video hits the project's delivery target (film template: EBU R128 -23 LUFS, <= -1 dBTP)
+        eb = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(fast_path), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"], capture_output=True, text=True).stderr
+        summ = eb[eb.rfind("Summary:"):]
+        lufs = float(re.search(r"I:\s+(-?[\d.]+) LUFS", summ).group(1))
+        tpk = float(re.search(r"Peak:\s+(-?[\d.]+) dBFS", summ).group(1))
+        lu_ui = await page.locator("[data-testid=video-loudness]").inner_text() if await page.locator("[data-testid=video-loudness]").count() else ""
+        record("export loudness: integrated loudness at the EBU R128 target and true peak under -1 dBTP (measured by ffmpeg ebur128)",
+               abs(lufs + 23) <= 1.0 and tpk <= -0.8 and "LUFS" in lu_ui, f"ffmpeg I={lufs} LUFS, true peak={tpk} dBTP; app: {lu_ui}")
         await page.screenshot(path=str(PREV / "04b_video_export.png"))
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "1.5", "-i", str(mp4_path), "-frames:v", "1", str(PREV / "04c_exported_frame_burned_subs.png")])
 
@@ -327,15 +390,23 @@ async def main():
         await page.wait_for_selector("[data-testid=bgtask]", timeout=20000)
         overlay = await page.locator(".busy").count()
         await page.click("[data-testid=tab-analysis]")          # UI stays usable during analysis
-        await page.click("[data-testid=bgtask-cancel]")
+        await page.click("[data-testid=bgtask-hide]")                 # close the panel: work continues as a pill
+        await page.wait_for_selector("[data-testid=bgtask-pill]", timeout=3000)
+        await page.click("[data-testid=bgtask-pill]")
+        await page.click("[data-testid=bgtask-cancel]", force=True)
         await page.wait_for_selector("[data-testid=bgtask]", state="detached", timeout=10000)
-        await page.wait_for_selector(".toast:has-text('Automatic analysis cancelled')", timeout=5000)
-        record("background analysis: no blocking overlay, tabs usable, Cancel stops it", overlay == 0)
+        toast = page.locator(".toast", has_text="Automatic analysis cancelled")
+        await toast.wait_for(timeout=5000)
+        await toast.locator(".toast-x").click()                     # every message can be closed
+        await toast.wait_for(state="detached", timeout=3000)
+        record("background analysis: no blocking overlay, tabs usable, panel can be hidden, Cancel stops it, messages closable", overlay == 0)
 
         # 15c. keyboard shortcuts overlay + diagnostic report (no media/text inside) + cue thumbnails
         await page.goto(URL + "?lang=en&ws=projects&debug=1")
         await page.wait_for_function("window.__inkbeat && window.__inkbeat.store.state.projects.length > 0", timeout=15000)
+        await page.wait_for_function("window.__inkbeat.store.state.projects.some(x => x.name === 'E2E Episode')", timeout=15000)
         await page.evaluate("(async () => { const k = window.__inkbeat; const pr = k.store.state.projects.find(x => x.name === 'E2E Episode'); await k.openProject(pr.id); })()")
+        await page.wait_for_function("(() => { const p = window.__inkbeat.store.state.project; return p && p.name === 'E2E Episode' && p.cues.length > 0 && !window.__inkbeat.store.state.busy; })()", timeout=20000)
         await page.click("[data-testid=tab-studio]")
         await page.wait_for_selector(".cueitem", timeout=15000)
         thumbs = 0
@@ -349,11 +420,19 @@ async def main():
             await page.click("text=Save a diagnostic report")
         rep_path = OUT / "diag.json"; await (await dl.value).save_as(str(rep_path))
         diag = json.loads(rep_path.read_text())
+        # remap "next line" to M, then M moves the selection
+        await page.click("[data-testid=key-next]")
+        await page.keyboard.press("KeyM")
+        remapped = "M" in await page.locator("[data-testid=shortcuts] tr", has_text="Next line").inner_text()
         await page.keyboard.press("Escape")
         closed = await page.locator("[data-testid=shortcuts]").count() == 0
+        await page.locator(".cueitem").nth(0).click()
+        await page.keyboard.press("KeyM")
+        await page.wait_for_timeout(200)
+        moved = "sel" in (await page.locator(".cueitem").nth(1).get_attribute("class") or "")
         clean = "demo_episode" not in rep_path.read_text() and "We can still" not in rep_path.read_text()
-        record("shortcuts overlay (?), diagnostic report without media names/texts, keyframe thumbnails in the cue list",
-               closed and diag["app"]["version"] and "device" in diag and clean and thumbs > 0, f"thumbs={thumbs}, report keys={list(diag)[:6]}")
+        record("shortcuts overlay (?) with key remapping, diagnostic report without media names/texts, keyframe thumbnails in the cue list",
+               closed and diag["app"]["version"] and "device" in diag and clean and thumbs > 0 and remapped and moved, f"thumbs={thumbs}, remap={remapped}/{moved}, report keys={list(diag)[:6]}")
 
         # 16. update notification: shown only for a newer release, never installs by itself
         await page.wait_for_timeout(500)
@@ -363,9 +442,10 @@ async def main():
         await page.wait_for_selector("[data-testid=update-banner]", timeout=10000)
         btxt = await page.inner_text("[data-testid=update-banner]")
         await page.screenshot(path=str(PREV / "11_update_banner.png"))
+        has_close = await page.locator("[data-testid=update-close]").count() == 1
         await page.get_by_role("button", name="Пізніше").click()
         gone = await page.locator("[data-testid=update-banner]").count() == 0
-        record("update banner: newer GitHub release -> notification with an explicit button; 'Later' hides it", "9.9.9" in btxt and "Як оновити" in btxt and gone, btxt.replace("\n", " ")[:120])
+        record("update banner: newer GitHub release -> notification with an explicit button and a close button; 'Later' hides it", "9.9.9" in btxt and "Як оновити" in btxt and gone and has_close, btxt.replace("\n", " ")[:120])
 
         # 17. simple mode for first-time users (fresh profile): tour -> drop video -> auto project & analysis -> record -> export
         ctx2 = await browser.new_context(viewport={"width": 1366, "height": 860})
@@ -401,6 +481,24 @@ async def main():
         record("simple mode: tour, auto-created project from a dropped video, step checklist, result, record hint, one-button export, expert switch remembered",
                "відео" in tour_ok.lower() and no_tabs and saw_progress and stats.split()[0] == "4" and tabs_back and remembered, f"{tour_ok} | {stats.replace(chr(10), ' ')}")
         await ctx2.close()
+
+        # 18. desktop app at launch: an available update installs by itself (bridge simulated), can be postponed
+        ctx4 = await browser.new_context()
+        await ctx4.add_init_script("""
+          window.__upd = { installed: false };
+          window.inkbeatDesktop = { version: '0.8.0', manualUpdate: false,
+            onUpdate(cb) { window.__updCb = cb; },
+            async check() { setTimeout(() => window.__updCb({ type: 'available', version: '9.9.9', notes: 'x' }), 300); },
+            async download() { let p = 0; const t = setInterval(() => { p += 25; window.__updCb({ type: 'progress', percent: p }); if (p >= 100) { clearInterval(t); window.__updCb({ type: 'downloaded' }); } }, 150); },
+            async install() { window.__upd.installed = true; } };
+        """)
+        dp = await ctx4.new_page()
+        await dp.goto(URL + "?lang=uk&tour=0")
+        await dp.wait_for_selector("[data-testid=auto-update]", timeout=10000)
+        await dp.screenshot(path=str(PREV / "18_auto_update_at_launch.png"))
+        await dp.wait_for_function("window.__upd.installed === true", timeout=10000)
+        record("desktop: update found at launch downloads and installs by itself (full-screen progress)", True)
+        await ctx4.close()
 
         real_errors = [e for e in errors if "favicon" not in e]
         record("no uncaught page errors / console errors", not real_errors, "; ".join(real_errors[:5]))

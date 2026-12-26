@@ -137,6 +137,14 @@ export const startAudioDecode = (blob: Blob, onProgress?: (stage: string, f: num
   single<Float32Array | null>({ type: 'decode16k', blob, wasmUrl: new URL('ib_engine.wasm', location.href).href }, 'decoded', m => m.x16 as Float32Array | null, onProgress);
 
 /** Spleeter 2-stems ONNX (sherpa-onnx export). Mirrors are tried in order; the files are cached after the first download. */
+const desktopHost = () => (typeof window !== 'undefined' ? (window as unknown as { inkbeatDesktop?: { modelHost?: string } }).inkbeatDesktop?.modelHost : undefined);
+/** In the desktop app the files are fetched through the app and kept in <install folder>/models. */
+export function modelUrls(): { vocals: string[]; accompaniment: string[] } {
+  const h = desktopHost();
+  if (!h) return SEPARATION_MODELS;
+  const map = (u: string) => u.replace('https://huggingface.co/', h);
+  return { vocals: SEPARATION_MODELS.vocals.map(map), accompaniment: SEPARATION_MODELS.accompaniment.map(map) };
+}
 export const SEPARATION_MODELS = {
   vocals: ['https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-int8/resolve/main/vocals.int8.onnx', 'https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems/resolve/main/vocals.onnx'],
   accompaniment: ['https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-int8/resolve/main/accompaniment.int8.onnx', 'https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems/resolve/main/accompaniment.onnx'],
@@ -149,7 +157,7 @@ export function startSeparation(L: Float32Array, R: Float32Array, rate: number, 
   let rej: (e: Error) => void = () => {};
   const promise = new Promise<[Float32Array, Float32Array]>((resolve, reject) => {
     rej = reject;
-    t.run<{ L: Float32Array; R: Float32Array }>({ type: 'separate', L: l, R: r, rate, wasmUrl: base + 'ib_engine.wasm', ortPath: base + 'ort/', models: SEPARATION_MODELS }, [l.buffer, r.buffer], (s, f) => onProgress?.(s, f), 'separated').then(m => resolve([m.L, m.R]), reject);
+    t.run<{ L: Float32Array; R: Float32Array }>({ type: 'separate', L: l, R: r, rate, wasmUrl: base + 'ib_engine.wasm', ortPath: base + 'ort/', models: modelUrls() }, [l.buffer, r.buffer], (s, f) => onProgress?.(s, f), 'separated').then(m => resolve([m.L, m.R]), reject);
   }).finally(() => t.kill());
   return { promise, pause: () => t.post({ type: 'pause' }), resume: () => t.post({ type: 'resume' }), cancel: () => { t.post({ type: 'cancel' }); setTimeout(() => rej(new DOMException('Analysis cancelled', 'AbortError')), 1500); } };
 }
@@ -157,3 +165,7 @@ export function startSeparation(L: Float32Array, R: Float32Array, rate: number, 
 /** Keyframe thumbnails (JPEG blobs) for the given times in seconds. */
 export const startThumbs = (blob: Blob, times: number[]) =>
   single<{ time: number; jpeg: Blob }[]>({ type: 'thumbs', blob, times }, 'thumbs', m => m.items as { time: number; jpeg: Blob }[]);
+
+/** Background without voices of a long film, processed in parts; returns a compressed audio file (M4A). */
+export const startSeparationLong = (blob: Blob, onProgress?: (stage: string, f: number) => void) =>
+  single<{ blob: Blob; codec: string; seconds: number }>({ type: 'separateLong', blob, wasmUrl: new URL('ib_engine.wasm', location.href).href, ortPath: new URL('ort/', location.href).href, models: modelUrls() }, 'separatedFile', m => ({ blob: m.blob as Blob, codec: m.codec as string, seconds: m.seconds as number }), onProgress);

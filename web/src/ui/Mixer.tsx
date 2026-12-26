@@ -8,6 +8,78 @@ import { renderProject } from '../engine/render';
 import { Btn, Panel, Slider, Knob, Meter, Select, fmtDb, Badge } from './widgets';
 import { t } from './i18n';
 import { LOUDNESS_PROFILES } from '../core/qc';
+import { AutoMode, AutoPass, AutoPt, mergePass, valueAt, AUTO_MIN_DB, AUTO_MAX_DB, PAN_LANE, VOLUME_LANE } from '../core/autowrite';
+
+/** One automation pass per track and lane while playing: control moves are written into the curve (one undo step). */
+type LaneId = 'vol' | 'pan';
+interface Session { trackId: string; lane: LaneId; base: AutoPt[]; pass: AutoPass; seg: AutoPt[] | null; lastCommit: number }
+const sessions = new Map<string, Session>();
+let sessionTimer: ReturnType<typeof setInterval> | null = null;
+const keyOf = (trackId: string, lane: LaneId) => trackId + ':' + lane;
+/** Current curve of a lane as {pos, db} points (pan values are carried in `db`). */
+function laneCurve(tr: Track, lane: LaneId): AutoPt[] {
+  if (lane === 'vol') return tr.automation ?? [];
+  return tr.panAutomation?.length ? tr.panAutomation.map(p => ({ pos: p.pos, db: p.pan })) : [{ pos: 0, db: tr.pan }];
+}
+function commit(s: Session, end: number) {
+  const p = store.state.project; if (!p) return;
+  const pts = mergePass(s.base, { ...s.pass, end }, p.sampleRate, s.lane === 'pan' ? PAN_LANE : VOLUME_LANE);
+  edit(s.lane === 'pan' ? 'Write pan automation' : 'Write automation', d => {
+    if (s.lane === 'pan') E.setPanAutomation(d, s.trackId, pts.map(x => ({ pos: x.pos, pan: x.db }))); else E.setAutomation(d, s.trackId, pts);
+  }, 'autowrite:' + s.trackId + ':' + s.lane + ':' + s.pass.start);
+  s.lastCommit = performance.now();
+}
+function ensureTimer() {
+  if (sessionTimer) return;
+  sessionTimer = setInterval(() => {
+    for (const [k, s] of [...sessions]) {
+      if (!runtime.playing) { commit(s, Math.max(s.pass.start, s.pass.end)); sessions.delete(k); toast(t(s.lane === 'pan' ? 'Pan automation written' : 'Volume automation written'), 'ok', 3000); continue; }
+      s.pass.end = Math.round(runtime.audiblePosition);
+      if (s.pass.mode !== 'touch' || s.seg) commit(s, s.pass.end);
+    }
+    if (!sessions.size && sessionTimer) { clearInterval(sessionTimer); sessionTimer = null; }
+  }, 150);
+}
+function autoTouch(tr: Track, lane: LaneId, mode: Exclude<AutoMode, 'off'>, v: number) {
+  if (!runtime.playing) { toast(t('Start playback, then move the control to write automation'), 'info', 4000); return; }
+  const pos = Math.round(runtime.audiblePosition);
+  let s = sessions.get(keyOf(tr.id, lane));
+  if (!s) { s = { trackId: tr.id, lane, base: [...laneCurve(tr, lane)], pass: { mode, start: pos, end: pos, startDb: v, segments: [] }, seg: null, lastCommit: 0 }; sessions.set(keyOf(tr.id, lane), s); }
+  if (!s.seg) { s.seg = [{ pos, db: v }]; s.pass.segments.push(s.seg); }
+  ensureTimer();
+}
+function autoMove(tr: Track, lane: LaneId, mode: Exclude<AutoMode, 'off'>, v: number) {
+  let s = sessions.get(keyOf(tr.id, lane));
+  if (!s?.seg) { autoTouch(tr, lane, mode, v); s = sessions.get(keyOf(tr.id, lane)); if (!s?.seg) return; }
+  s.seg.push({ pos: Math.round(runtime.audiblePosition), db: v });
+  if (performance.now() - s.lastCommit > 80) commit(s, Math.round(runtime.audiblePosition));
+}
+function autoRelease(tr: Track, lane: LaneId) { const s = sessions.get(keyOf(tr.id, lane)); if (s) { s.seg = null; if (s.pass.mode === 'touch') commit(s, Math.round(runtime.audiblePosition)); } }
+/** Value under the playhead (follows the curve while the control is not held). */
+function useLaneValue(tr: Track, lane: LaneId): [number, (v: number) => void] {
+  const [v, setV] = useState(() => valueAt(laneCurve(tr, lane), runtime.position));
+  useEffect(() => { const h = setInterval(() => {
+    const s = sessions.get(keyOf(tr.id, lane));
+    const cur = byId(store.state.project?.tracks ?? [], tr.id);
+    if (cur && !s?.seg && !(s && s.pass.mode !== 'touch')) setV(valueAt(laneCurve(cur, lane), runtime.audiblePosition));
+  }, 100); return () => clearInterval(h); }, [tr.id, lane]);
+  return [v, setV];
+}
+
+function AutoPan({ tr, mode }: { tr: Track; mode: Exclude<AutoMode, 'off'> }) {
+  const [v, setV] = useLaneValue(tr, 'pan');
+  return <Knob testid="auto-pan" label={`${t('Pan')} (${t('automation')})`} value={v} min={-1} max={1}
+    onStart={x => autoTouch(tr, 'pan', mode, x)} onEnd={() => autoRelease(tr, 'pan')}
+    onInput={x => { const r = Math.round(x * 100) / 100; setV(r); autoMove(tr, 'pan', mode, r); }} />;
+}
+
+function AutoFader({ tr, mode }: { tr: Track; mode: Exclude<AutoMode, 'off'> }) {
+  const [v, setV] = useLaneValue(tr, 'vol');
+  return <input class="vfader auto" type="range" min={AUTO_MIN_DB} max={AUTO_MAX_DB} step={0.1} value={v} data-testid="auto-fader" aria-label={`${tr.name} ${t('volume automation')}`}
+    onPointerDown={e => autoTouch(tr, 'vol', mode, Number((e.target as HTMLInputElement).value))}
+    onInput={e => { const db = Number((e.target as HTMLInputElement).value); setV(db); autoMove(tr, 'vol', mode, db); }}
+    onPointerUp={() => autoRelease(tr, 'vol')} onPointerCancel={() => autoRelease(tr, 'vol')} onKeyUp={() => autoRelease(tr, 'vol')} />;
+}
 
 type Target = { kind: 'track'; id: string } | { kind: 'master' } | { kind: 'bus'; index: number };
 
@@ -17,19 +89,28 @@ function setFx(tg: Target, label: string, fn: (fx: number[]) => void, key?: stri
 }
 
 function Strip({ tr, index, selected }: { tr: Track; index: number; selected: boolean }) {
+  const mode: AutoMode = store.state.autoModes?.[tr.id] ?? 'off';
   return (
     <div class={`strip ${selected ? 'sel' : ''}`} style={{ '--c': tr.color }} data-testid={`strip-${index}`}>
       <div class="nm" title={tr.name}>{tr.name}</div>
       <Btn small kind={tr.fx[FX.BYPASS] > 0.5 ? '' : 'primary'} onClick={() => store.set({ sel: { ...store.state.sel, fxTrack: tr.id, trackId: tr.id } })}>FX {countFx(tr.fx)}</Btn>
-      <Knob label={t('Pan')} value={tr.pan} min={-1} max={1} onInput={v => edit('Pan', d => E.updateTrack(d, tr.id, { pan: Math.round(v * 100) / 100 }), 'pan:' + tr.id)} />
-      <span class="small mono muted">{tr.pan === 0 ? 'C' : tr.pan < 0 ? `L${Math.round(-tr.pan * 100)}` : `R${Math.round(tr.pan * 100)}`}</span>
+      {mode === 'off'
+        ? <Knob label={t('Pan')} value={tr.pan} min={-1} max={1} onInput={v => edit('Pan', d => E.updateTrack(d, tr.id, { pan: Math.round(v * 100) / 100 }), 'pan:' + tr.id)} />
+        : <AutoPan tr={tr} mode={mode} />}
+      <span class="small mono muted">{tr.panAutomation?.length ? '〰' : tr.pan === 0 ? 'C' : tr.pan < 0 ? `L${Math.round(-tr.pan * 100)}` : `R${Math.round(tr.pan * 100)}`}</span>
       <div class="fadercol">
-        <input class="vfader" type="range" min={-60} max={12} step={0.1} value={tr.gainDb} aria-label={`${tr.name} ${t('volume')}`}
-          onInput={e => edit('Track volume', d => E.updateTrack(d, tr.id, { gainDb: Number((e.target as HTMLInputElement).value) }), 'vol:' + tr.id)}
-          onDblClick={() => edit('Track volume', d => E.updateTrack(d, tr.id, { gainDb: 0 }))} />
+        {mode === 'off'
+          ? <input class="vfader" type="range" min={-60} max={12} step={0.1} value={tr.gainDb} aria-label={`${tr.name} ${t('volume')}`}
+              onInput={e => edit('Track volume', d => E.updateTrack(d, tr.id, { gainDb: Number((e.target as HTMLInputElement).value) }), 'vol:' + tr.id)}
+              onDblClick={() => edit('Track volume', d => E.updateTrack(d, tr.id, { gainDb: 0 }))} />
+          : <AutoFader tr={tr} mode={mode} />}
         <Meter vertical get={s => (s.meters ? Math.max(s.meters[index * 4], s.meters[index * 4 + 1]) : 0)} />
       </div>
-      <span class="mono small">{fmtDb(tr.gainDb)} dB</span>
+      <span class="mono small">{mode === 'off' ? `${fmtDb(tr.gainDb)} dB` : `〰 ${t('auto')}`}</span>
+      <select class="small" data-testid={`auto-mode-${index}`} value={mode} title={t('Automation of volume (fader) and pan (knob): Touch writes while you hold the control, Latch keeps the last value until stop, Write overwrites the whole pass')}
+        onChange={e => store.set({ autoModes: { ...(store.state.autoModes ?? {}), [tr.id]: (e.target as HTMLSelectElement).value as AutoMode } })}>
+        <option value="off">{t('Fader')}</option><option value="touch">Touch</option><option value="latch">Latch</option><option value="write">Write</option>
+      </select>
       <div class="row" style={{ gap: '3px', justifyContent: 'center' }}>
         <Btn small class="m" pressed={tr.mute} onClick={() => edit('Mute', d => E.updateTrack(d, tr.id, { mute: !tr.mute }))}>M</Btn>
         <Btn small class="s" pressed={tr.solo} onClick={() => edit('Solo', d => E.updateTrack(d, tr.id, { solo: !tr.solo }))}>S</Btn>
@@ -43,6 +124,7 @@ function Strip({ tr, index, selected }: { tr: Track; index: number; selected: bo
       </div>
       {tr.kind !== 'dialogue' && <Btn small title={t('Duck this track under dialogue takes (volume automation)')} onClick={() => edit('Auto-duck', d => E.setAutomation(d, tr.id, E.duckingPoints(d, tr.id)))}>{t('Duck')}</Btn>}
       {tr.automation?.length ? <Btn small kind="danger" title={t('Clear volume automation')} onClick={() => edit('Clear automation', d => E.setAutomation(d, tr.id, []))}>{t('auto')} ✕</Btn> : null}
+      {tr.panAutomation?.length ? <Btn small kind="danger" data-testid="clear-pan-auto" title={t('Clear pan automation')} onClick={() => edit('Clear pan automation', d => E.setPanAutomation(d, tr.id, []))}>{t('Pan')} 〰 ✕</Btn> : null}
     </div>
   );
 }

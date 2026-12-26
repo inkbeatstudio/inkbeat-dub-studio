@@ -1,13 +1,14 @@
 // Simple mode: three steps (Video → Voice-over → Finished video), everything else automatic.
 // A first-time user only has to drop a video; projects, analysis, cues and voices are created for them.
 import { useEffect, useState } from 'preact/hooks';
-import { store, useStore, importFiles, openProject, finishTour, setUi, AnalysisStep, Workspace, toast, runAutoPrepare } from '../app/store';
+import { store, useStore, importFiles, openProject, finishTour, setUi, AnalysisStep, Workspace, toast, runAutoPrepare, edit } from '../app/store';
 import { pickFiles, downloadBytes } from '../app/media';
 import { exportVideo, videoExportSupported } from '../app/videoexport';
 import { exportAudio, exportRange, exportSubtitles } from '../app/exporter';
 import { Btn, Spinner, ProgressRing, ProgressBar, AsyncBtn } from './widgets';
 import { t } from './i18n';
 import { TaskControls } from './BackgroundTask';
+import { getKeys, keyName } from '../app/keymap';
 
 const ACCEPT = 'video/*,audio/*,.srt,.vtt,.ass,.ssa,.mkv,.mov';
 const chooseAndImport = async () => { const f = await pickFiles(ACCEPT, true); if (f.length) await importFiles(f); };
@@ -173,13 +174,15 @@ function TextAssist() {
   const p = useStore(s => s.project)!;
   const lang = useStore(s => s.lang);
   const [translate, setTranslate] = useState(lang === 'uk');
+  const [model, setModel] = useState('whisper-tiny');
+  useEffect(() => { Promise.all([import('../app/device'), import('../app/ml')]).then(([d, ml]) => d.detectDevice().then(x => setModel(ml.defaultAsr(x.tier)))).catch(() => {}); }, []);
   const [steps, setSteps] = useState<TStep[] | null>(null);
   const [err, setErr] = useState('');
   const empty = p.cues.length > 0 && p.cues.every(c => !c.original.trim() && !c.translation.trim());
   if (!empty && !steps) return null;
   const run = async () => {
     const ml = await import('../app/ml');
-    const asr = ml.MODEL_REGISTRY.find(m => m.id === 'whisper-tiny')!, mt = ml.MODEL_REGISTRY.find(m => m.task === 'translate')!;
+    const asr = ml.MODEL_REGISTRY.find(m => m.id === model) ?? ml.MODEL_REGISTRY.find(m => m.id === 'whisper-tiny')!, mt = ml.MODEL_REGISTRY.find(m => m.task === 'translate')!;
     const have = await ml.consentedModels();
     const plan: [string, () => Promise<unknown>][] = [];
     const st: TStep[] = [];
@@ -202,7 +205,11 @@ function TextAssist() {
     <section class="card" data-testid="text-assist">
       <h3 style={{ margin: '0 0 6px' }}>✨ {t('Get the text of the lines')}</h3>
       {!steps ? <>
-        <div class="muted small">{t('The program can listen to the lines and write them down (and translate them). The model downloads once (about 45 MB; the translator about 110 MB more) and then works offline.')}</div>
+        <div class="muted small">{t('The program can listen to the lines and write them down in their language (it is detected automatically) and translate English lines. The model downloads once and then works offline.')}</div>
+        <label class="row small" style={{ marginTop: '8px', gap: '6px' }}>{t('Accuracy')}:
+          <select data-testid="text-assist-model" value={model} onChange={e => setModel((e.target as HTMLSelectElement).value)}>
+            <option value="whisper-tiny">{t('fast')} (~45 MB)</option><option value="whisper-base">{t('better')} (~80 MB)</option><option value="whisper-small">{t('best, slower')} (~250 MB)</option>
+          </select></label>
         <label class="row small" style={{ marginTop: '8px', gap: '6px' }}><input type="checkbox" checked={translate} onChange={e => setTranslate((e.target as HTMLInputElement).checked)} /> {t('also translate English lines to Ukrainian')}</label>
         <div style={{ marginTop: '10px' }}><AsyncBtn kind="primary" data-testid="text-assist-run" onClick={run}>{t('Recognise the text')}</AsyncBtn></div>
       </> : <>
@@ -221,11 +228,14 @@ export function VoiceRemoval({ compact = false }: { compact?: boolean }) {
   const [f, setF] = useState<number | null>(null);
   const [stage, setStage] = useState('');
   const [err, setErr] = useState('');
-  const done = p.tracks.some(x => x.name === 'Background (no voices)' && p.clips.some(c => c.trackId === x.id));
-  const hasOrig = p.clips.some(c => p.tracks.find(x => x.id === c.trackId)?.kind === 'original');
+  const long = p.video?.audioMode === 'element';
+  const done = long ? !!p.video?.altAudioId : p.tracks.some(x => x.name === 'Background (no voices)' && p.clips.some(c => c.trackId === x.id));
+  const hasOrig = long || p.clips.some(c => p.tracks.find(x => x.id === c.trackId)?.kind === 'original');
   if (!hasOrig && !done) return null;
+  const [t0, setT0] = useState(0);
+  const eta = f !== null && f > 0.03 && t0 ? ((performance.now() - t0) / 1000) * (1 - f) / f : null;
   const run = async () => {
-    setErr(''); setF(0);
+    setErr(''); setF(0); setT0(performance.now());
     store.set({ bgTask: 'Separating voices from the background' });
     try {
       const { removeOriginalVoices } = await import('../app/autoprep');
@@ -237,8 +247,9 @@ export function VoiceRemoval({ compact = false }: { compact?: boolean }) {
   return (
     <section class={compact ? '' : 'card'} data-testid="voice-removal">
       {!compact && <h3 style={{ margin: '0 0 6px' }}>🎚 {t('Background without the original voices')}</h3>}
-      {done ? <div class="row small"><span class="check">✓</span> {t('Ready: a “Background (no voices)” track replaces the original sound in your mix.')}</div>
-        : f !== null ? <div class="row" style={{ gap: '10px' }}><ProgressRing f={f} size={34} stroke={4} /><div><b>{t(stage || 'Preparing')}</b><div class="small muted">{t('Runs in the background; you can keep working.')}</div></div></div>
+      {done ? <div class="row small"><span class="check">✓</span> {long ? t('Ready: the background without voices plays instead of the film’s sound (in the editor and in the saved video).') : t('Ready: a “Background (no voices)” track replaces the original sound in your mix.')}
+          {long && <Btn small onClick={() => edit('Restore the film sound', d => { if (d.video) d.video.altAudioId = undefined; })}>{t('Use the original sound again')}</Btn>}</div>
+        : f !== null ? <div class="row" style={{ gap: '10px' }}><ProgressRing f={f} size={34} stroke={4} /><div><b>{t(stage || 'Preparing')}</b> <span class="mono small">{Math.round(f * 100)}%{eta !== null ? ` · ~${eta < 90 ? Math.round(eta) + ' ' + t('s') : Math.round(eta / 60) + ' ' + t('min')}` : ''}</span><div class="small muted">{t('Runs in the background; you can keep working.')}</div></div></div>
         : <>
           {!compact && <div class="muted small">{t('Removes the voices from the original sound and keeps music, steps and ambience, so only your voice-over is heard. The model downloads once (about 20–40 MB). Quality depends on the film; some voice residue or music loss is possible.')}</div>}
           <div style={{ marginTop: compact ? 0 : '10px' }}><Btn kind={compact ? '' : 'primary'} data-testid="voice-removal-run" onClick={run}>{t('Remove the original voices')}</Btn></div>
@@ -263,13 +274,29 @@ export function RecordHint() {
   return (
     <div class="rec-hint" data-testid="rec-hint">
       <span class="rec-hint-step"><b>1</b> {t('Pick a line in the list')}</span>
-      <span class="rec-hint-step"><b>2</b> {t('Press')} <span class="kbd rec">●</span> {t('or the R key')}</span>
+      <span class="rec-hint-step"><b>2</b> {t('Press')} <span class="kbd rec">●</span> {t('or the key')} <span class="kbd">{keyName(getKeys().record)}</span></span>
       <span class="rec-hint-step"><b>3</b> {t('Speak with the video; the countdown helps you start')}</span>
-      <span class="rec-hint-step"><b>4</b> {t('Stop with')} <span class="kbd">■</span> / Esc</span>
+      <span class="rec-hint-step"><b>4</b> {t('Stop with')} <span class="kbd">■</span> / {keyName(getKeys().stop)}</span>
       <span class="spacer" />
       {p.takes.length > 0 && <Btn small kind="primary" onClick={() => store.set({ workspace: 'export' })}>{t('Finished?')} {t('Get the video')} →</Btn>}
       <Btn small icon title={t('Hide')} onClick={close}>✕</Btn>
     </div>
+  );
+}
+
+/** Where the video goes decides how loud it should be (EBU R128 for TV, about -14 LUFS online). */
+function LoudnessChoice() {
+  const p = useStore(s => s.project)!;
+  const on = p.settings.normalizeExport !== false;
+  const opts: [string, string][] = [['streaming', t('YouTube / internet (−14 LUFS)')], ['ebu-r128', t('TV / cinema, EBU R128 (−23 LUFS)')], ['education', t('Course / e-learning (−18 LUFS)')], ['podcast', t('Podcast (−16 LUFS)')], ['off', t('Do not change the loudness')]];
+  const val = on ? p.settings.loudnessProfile : 'off';
+  return (
+    <label class="row small" style={{ gap: '8px', marginTop: '8px' }}>
+      🔊 {t('Loudness for')}
+      <select data-testid="loudness-choice" value={val} onChange={e => { const v = (e.target as HTMLSelectElement).value; edit('Export loudness', d => { if (v === 'off') d.settings.normalizeExport = false; else { d.settings.normalizeExport = true; d.settings.loudnessProfile = v as typeof d.settings.loudnessProfile; } }); }}>
+        {opts.map(([k, l]) => <option value={k}>{l}</option>)}
+      </select>
+    </label>
   );
 }
 
@@ -290,7 +317,8 @@ export function SimpleExport() {
       const r = await exportVideo({ burn: 'none', signal: ac.signal, fileName: `${safe}_dub.mp4`, onProgress: (x, l) => { setF(x); setLabel(l); } });
       if (!r.savedAs) downloadBytes(r.bytes, `${safe}_dub.mp4`, 'video/mp4');
       const how = r.mode === 'copy' ? ` ${t('The picture was copied without quality loss')} (${(r.ms / 1000).toFixed(0)} ${t('s')}).` : '';
-      setDone((r.verified ? t('The video is saved.') : t('The video is saved, but the automatic check found a problem — open it to make sure.')) + (r.savedAs ? ` → ${r.savedAs}.` : '') + how);
+      const lu = r.loudness ? ` ${t('Loudness')}: ${r.loudness.after.toFixed(1)} LUFS (${t('target')} ${r.loudness.target}), ${t('peak')} ${r.loudness.truePeakDb.toFixed(1)} dBTP ✓` : '';
+      setDone((r.verified ? t('The video is saved.') : t('The video is saved, but the automatic check found a problem — open it to make sure.')) + (r.savedAs ? ` → ${r.savedAs}.` : '') + how + lu);
     } catch (e) { if ((e as Error).name !== 'AbortError') toast((e as Error).message, 'error'); }
     finally { setCtl(null); setF(null); }
   };
@@ -310,6 +338,7 @@ export function SimpleExport() {
           {ctl && <Btn kind="danger" onClick={() => ctl.abort()}>{t('Cancel')}</Btn>}
         </div> : <>
           <Btn kind="primary" class="big-btn" data-testid="simple-export-video" disabled={!!unsupported || !p.video} onClick={video}>⤓ {t('Save the video with my voice-over')}</Btn>
+          <LoudnessChoice />
           {unsupported && <div class="small muted">{unsupported}</div>}
           <div class="row" style={{ justifyContent: 'center', marginTop: '10px' }}>
             <Btn onClick={audio}>🎵 {t('Only the sound (WAV)')}</Btn>
