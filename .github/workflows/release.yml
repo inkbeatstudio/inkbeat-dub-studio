@@ -69,12 +69,22 @@ jobs:
           $dir = 'C:\InkbeatTest'
           Start-Process $exe -ArgumentList '/S', "/D=$dir" -Wait
           if (!(Test-Path "$dir\INKBEAT DUB STUDIO.exe")) { throw "not installed into $dir" }
+          # Launch the installed app: every module must load (an error dialog would hang it until the timeout).
+          function Test-Launch($label) {
+            $env:INKBEAT_SELFTEST = 'start'
+            $p = Start-Process "$dir\INKBEAT DUB STUDIO.exe" -PassThru
+            if (!$p.WaitForExit(90000)) { $p.Kill(); throw "${label}: the installed app did not start (hung, probably an error dialog)" }
+            if ($p.ExitCode -ne 0) { throw "${label}: the installed app exited with $($p.ExitCode)" }
+            Remove-Item Env:INKBEAT_SELFTEST
+          }
+          Test-Launch 'fresh install'
           New-Item -ItemType Directory -Force "$dir\models\hf" | Out-Null; Set-Content "$dir\models\hf\keep.txt" 'x'
           Start-Process $exe -ArgumentList '--updated', '/S', "/D=$dir" -Wait
           Start-Sleep -Seconds 3
           if (!(Test-Path "$dir\INKBEAT DUB STUDIO.exe")) { throw 'app missing after update' }
           if (!(Test-Path "$dir\models\hf\keep.txt")) { throw 'models were removed by the update' }
-          Write-Host "::notice title=Installer test::installed into $dir; downloaded models kept across an update"
+          Test-Launch 'after update'
+          Write-Host "::notice title=Installer test::installed into $dir; the installed app starts; downloaded models kept across an update"
       - name: Upload to release
         if: env.RELEASE == 'true'
         shell: bash
@@ -96,6 +106,13 @@ jobs:
         working-directory: desktop
         env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
         run: npm ci && npm run check && npx electron-builder --mac dmg zip --x64 --arm64 --publish never
+      - name: Launch the packaged app (Apple Silicon)
+        working-directory: desktop/release
+        timeout-minutes: 3
+        run: |
+          app=$(ls -d mac-arm64/*.app | head -1)
+          INKBEAT_SELFTEST=start "$app/Contents/MacOS/INKBEAT DUB STUDIO"
+          echo "::notice title=macOS launch::the packaged app starts"
       - name: Upload to release
         if: env.RELEASE == 'true'
         working-directory: desktop/release
@@ -122,7 +139,10 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb poppler-utils fonts-dejavu-core >/dev/null
           node scripts/make_actor_script.mjs "$RUNNER_TEMP/script.html"
           cd desktop
-          INKBEAT_SELFTEST_PDF="$RUNNER_TEMP/script.html::$RUNNER_TEMP/script.pdf" xvfb-run -a npx electron . --no-sandbox
+          # The packaged app (not the sources) must start and render the PDF.
+          bin=release/linux-unpacked/inkbeat-dub-studio
+          INKBEAT_SELFTEST=start timeout 90 xvfb-run -a "$bin" --no-sandbox
+          INKBEAT_SELFTEST_PDF="$RUNNER_TEMP/script.html::$RUNNER_TEMP/script.pdf" timeout 90 xvfb-run -a "$bin" --no-sandbox
           head -c 5 "$RUNNER_TEMP/script.pdf"; echo
           pdfinfo "$RUNNER_TEMP/script.pdf" | grep -E "Pages|Page size"
           pdftotext "$RUNNER_TEMP/script.pdf" - | tee "$RUNNER_TEMP/script.txt"

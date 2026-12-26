@@ -13,7 +13,10 @@ function canWrite(dir) {
 }
 
 /** Where models are stored: next to the executable if possible. */
-function modelsDir(exePath, userData) {
+function modelsDir(exePath, userData, platform = process.platform) {
+  // macOS: the executable lives inside the .app bundle, which an update replaces as a whole, so models
+  // go to Application Support. Linux AppImage runs from a read-only mount and falls back by itself.
+  if (platform === 'darwin' || /\.app[\/]Contents[\/]/.test(exePath)) return { dir: path.join(userData, 'models'), nextToApp: false };
   const nextToApp = path.join(path.dirname(exePath), 'models');
   return canWrite(nextToApp) ? { dir: nextToApp, nextToApp: true } : { dir: path.join(userData, 'models'), nextToApp: false };
 }

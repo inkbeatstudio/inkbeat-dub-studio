@@ -82,7 +82,7 @@ function createWindow() {
   win.once('ready-to-show', () => win.show());
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(ORIGIN)) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url); } });
-  win.webContents.on('did-finish-load', () => setTimeout(check, 1500));
+  if (!SELFTEST) win.webContents.on('did-finish-load', () => setTimeout(check, 1500));
   // Closing the window while the app reports unsaved/ongoing work is guarded inside the web app (beforeunload).
   win.webContents.on('will-prevent-unload', (e) => {
     const choice = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Залишитись', 'Закрити'], defaultId: 0, cancelId: 0, title: 'INKBEAT DUB STUDIO', message: 'Іде запис або обробка. Закрити застосунок?' });
@@ -94,6 +94,7 @@ function createWindow() {
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 
 let MODELS = null;
+const SELFTEST = process.env.INKBEAT_SELFTEST === 'start';
 ipcMain.handle('inkbeat:models-info', () => MODELS && { dir: MODELS.dir, nextToApp: MODELS.nextToApp, bytes: dirSize(MODELS.dir) });
 // Actor script PDF: an offscreen, sandboxed window without scripts or network renders the HTML the app built.
 async function renderPdf(html) {
@@ -138,6 +139,20 @@ app.whenReady().then(async () => {
     // Keep standard Edit shortcuts (copy/paste) and Quit on macOS.
     Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]));
   } else Menu.setApplicationMenu(null);
+  if (SELFTEST) {
+    // CI self-test of the installed app: the normal start-up, no updater; quits once the studio UI has rendered.
+    setTimeout(() => { console.error('selftest: UI did not render in 60 s'); app.exit(3); }, 60000);
+    createWindow();
+    win.webContents.on('did-fail-load', (_e, code, desc) => { console.error('selftest: load failed', code, desc); app.exit(2); });
+    win.webContents.on('did-finish-load', async () => {
+      for (let i = 0; i < 100; i++) {
+        const ok = await win.webContents.executeJavaScript("!!document.querySelector('#app *')").catch(() => false);
+        if (ok) { console.log('selftest ok: UI rendered; models folder', MODELS.dir); app.exit(0); return; }
+        await new Promise(r => setTimeout(r, 300));
+      }
+    });
+    return;
+  }
   setupUpdater();
   createWindow();
   setInterval(check, 30 * 60 * 1000);
