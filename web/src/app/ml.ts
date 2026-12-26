@@ -101,6 +101,17 @@ function cueAudio(p: Project, cueId: string, long?: { x16: Float32Array; offset:
   return resampleTo(mixToMono(pcm).slice(oc.srcOffset + a - oc.start, oc.srcOffset + b - oc.start), p.sampleRate, 16000);
 }
 
+/** CI self-test of the desktop app: speech recognition and translation through the app's model folder.
+ * The audio is a synthetic 2 s signal: it checks that the whole pipeline (feature extractor, encoder, decoder)
+ * runs, not recognition quality (that is measured in the browser ML test with real speech). */
+export async function mlSelftest(): Promise<{ asrText: string; translation: string }> {
+  const asr = MODEL_REGISTRY.find(m => m.id === 'whisper-tiny')!, mt = MODEL_REGISTRY.find(m => m.id === 'opus-mt-en-uk')!;
+  const pcm = new Float32Array(32000).map((_, i) => 0.3 * Math.sin(2 * Math.PI * 220 * i / 16000) * Math.sin(Math.PI * i / 32000));
+  const a = await call({ type: 'asr', model: asr.hf, device: 'wasm', dtype: asr.dtype, language: 'en', items: [{ id: 'x', pcm }] }, [pcm.buffer]);
+  const t = await call({ type: 'translate', model: mt.hf, device: 'wasm', dtype: mt.dtype, items: [{ id: 'y', text: 'Good morning, my friend.' }] });
+  return { asrText: String(a.items[0]?.text ?? ''), translation: String(t.items[0]?.text ?? '') };
+}
+
 export async function transcribeCues(entry: ModelEntry, language: string, onProgress?: (s: string, f: number) => void): Promise<number> {
   await ensure(entry);
   const p = store.state.project!; const items: { id: string; pcm: Float32Array }[] = [];
