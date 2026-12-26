@@ -36,6 +36,26 @@ function mapModelUrl(url, root) {
 async function serveModel(req, root, fetchImpl) {
   const m = mapModelUrl(req.url, root);
   if (!m) return new Response('Forbidden', { status: 403 });
+  // Range requests (transformers.js asks for byte 0 to learn whether a file exists and its size): answered from
+  // the stored file, or passed to Hugging Face without storing anything.
+  const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers?.get?.('range') || '');
+  if (range) {
+    try {
+      const st = await fs.promises.stat(m.local);
+      if (st.isFile() && st.size > 0) {
+        const a = Number(range[1]), b = Math.min(st.size - 1, range[2] ? Number(range[2]) : st.size - 1);
+        if (a > b) return new Response('', { status: 416, headers: { 'Content-Range': `bytes */${st.size}` } });
+        const buf = Buffer.alloc(b - a + 1);
+        const fh = await fs.promises.open(m.local, 'r');
+        try { await fh.read(buf, 0, buf.length, a); } finally { await fh.close(); }
+        return new Response(buf, { status: 206, headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(buf.length), 'Content-Range': `bytes ${a}-${b}/${st.size}`, 'Access-Control-Allow-Origin': '*' } });
+      }
+    } catch { /* not stored yet */ }
+    const r = await fetchImpl(m.remote, { headers: { Range: range[0] } });
+    const headers = { 'Access-Control-Allow-Origin': '*' };
+    for (const h of ['content-type', 'content-length', 'content-range']) { const v = r.headers.get(h); if (v) headers[h] = v; }
+    return new Response(r.ok ? await r.arrayBuffer() : `Model request failed: HTTP ${r.status}`, { status: r.status, headers });
+  }
   try {
     const st = await fs.promises.stat(m.local);
     if (st.isFile() && st.size > 0) {
