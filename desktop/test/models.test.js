@@ -36,3 +36,10 @@ test('models go next to the app when writable', () => {
   fs.mkdirSync(path.dirname(exe), { recursive: true });
   assert.deepStrictEqual(modelsDir(exe, path.join(root, 'ud')), { dir: path.join(root, 'app', 'models'), nextToApp: true });
 });
+
+test('macOS keeps models outside the .app bundle (an update replaces the bundle)', () => {
+  const ud = path.join(os.tmpdir(), 'ib-ud');
+  const exe = '/Applications/INKBEAT DUB STUDIO.app/Contents/MacOS/INKBEAT DUB STUDIO';
+  assert.deepStrictEqual(modelsDir(exe, ud, 'darwin'), { dir: path.join(ud, 'models'), nextToApp: false });
+  assert.deepStrictEqual(modelsDir(exe, ud, 'linux'), { dir: path.join(ud, 'models'), nextToApp: false });
+});
