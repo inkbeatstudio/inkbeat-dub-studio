@@ -111,6 +111,8 @@ ipcMain.handle('inkbeat:models-open', () => MODELS && shell.openPath(MODELS.dir)
 
 app.whenReady().then(async () => {
   // CI self-test: INKBEAT_SELFTEST_PDF=<in.html>:<out.pdf> renders through the same code path as the app and quits.
+  // CI self-test of the installed/packaged app: every module loaded and the models folder resolved, then quit.
+  if (process.env.INKBEAT_SELFTEST === 'start') { console.log('selftest ok, models:', modelsDir()); app.exit(0); return; }
   const st = process.env.INKBEAT_SELFTEST_PDF;
   if (st) {
     const [inp, out] = st.split('::');
