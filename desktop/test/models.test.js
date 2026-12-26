@@ -43,3 +43,21 @@ test('macOS keeps models outside the .app bundle (an update replaces the bundle)
   assert.deepStrictEqual(modelsDir(exe, ud, 'darwin'), { dir: path.join(ud, 'models'), nextToApp: false });
   assert.deepStrictEqual(modelsDir(exe, ud, 'linux'), { dir: path.join(ud, 'models'), nextToApp: false });
 });
+
+test('Range requests: from the stored file, or passed to the hub without storing (existence check of transformers.js)', async () => {
+  const url = 'app://studio/__hf/x/model/resolve/main/m.onnx';   // stored by the test above
+  const req = (u) => ({ url: u, headers: new Headers({ Range: 'bytes=0-0' }) });
+  const r1 = await serveModel(req(url), root, async () => { throw new Error('network must not be used'); });
+  assert.strictEqual(r1.status, 206);
+  assert.strictEqual(r1.headers.get('content-range'), 'bytes 0-0/300000');
+  assert.deepStrictEqual([...new Uint8Array(await r1.arrayBuffer())], [0]);
+  let seen = null;
+  const hub = async (u, init) => { seen = init?.headers?.Range; return u.endsWith('preprocessor_config.json')
+    ? new Response('{', { status: 206, headers: { 'content-range': 'bytes 0-0/356', 'content-length': '1' } })
+    : new Response('Entry not found', { status: 404 }); };
+  const r2 = await serveModel(req('app://studio/__hf/onnx-community/whisper-tiny/resolve/main/preprocessor_config.json'), root, hub);
+  assert.strictEqual(r2.status, 206); assert.strictEqual(seen, 'bytes=0-0'); assert.strictEqual(r2.headers.get('content-range'), 'bytes 0-0/356');
+  assert.strictEqual(fs.existsSync(path.join(root, 'hf', 'onnx-community', 'whisper-tiny', 'resolve', 'main', 'preprocessor_config.json')), false);
+  const r3 = await serveModel(req('app://studio/__hf/onnx-community/whisper-tiny/resolve/main/processor_config.json'), root, hub);
+  assert.strictEqual(r3.status, 404);
+});
