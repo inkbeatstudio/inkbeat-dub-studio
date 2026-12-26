@@ -5,6 +5,7 @@ import { createZip, readZip, crc32, ZipEntryIn } from './zip';
 import { toSRT, toCSV } from './subtitles';
 import { subtitlesFromCues } from './edit';
 import { samplesToTimecode, FPS } from './time';
+import { actorScriptHtml, ScriptLabels, EN_LABELS } from './actorscript';
 
 export const ARCHIVE_FORMAT = 'inkbeat-project';
 export const ARCHIVE_VERSION = 1;
@@ -63,7 +64,7 @@ export async function parseArchive(zip: Uint8Array): Promise<ParsedArchive> {
 }
 
 /** Offline actor package: script, cue sheet, subtitles, optional reference media. */
-export function buildActorPackage(p: Project, characterId: string | undefined, refMedia: Map<string, Uint8Array>): Uint8Array {
+export function buildActorPackage(p: Project, characterId: string | undefined, refMedia: Map<string, Uint8Array>, labels: ScriptLabels = EN_LABELS, lang = 'en'): Uint8Array {
   const f = FPS[p.fps];
   const ch = byId(p.characters, characterId);
   const cues = p.cues.filter(c => !characterId || c.characterId === characterId);
@@ -72,9 +73,10 @@ export function buildActorPackage(p: Project, characterId: string | undefined, r
   const script = cues.map(c => `#${String(c.number).padStart(3, '0')}  ${samplesToTimecode(c.start, p.sampleRate, f)}  ${byId(p.characters, c.characterId)?.name ?? '—'}\n${cueText(c)}${c.emotion ? `\n(${c.emotion})` : ''}${c.notes ? `\nNote: ${c.notes}` : ''}\n`).join('\n');
   const sub = { ...p, cues };
   const entries: ZipEntryIn[] = [
-    { name: 'README.txt', data: `INKBEAT actor package\nProject: ${p.name}\nCharacter: ${ch?.name ?? 'all'}\nCues: ${cues.length}\nRecord each cue as a separate WAV named <number>_<cue_id>.wav (48 kHz, 24-bit) and return the folder as a ZIP.\nStable cue IDs allow re-import into the project.\n` },
+    { name: 'README.txt', data: `INKBEAT actor package\nProject: ${p.name}\nCharacter: ${ch?.name ?? 'all'}\nCues: ${cues.length}\nscript.html opens in any browser; print it or save it as PDF.\nRecord each cue as a separate WAV named <number>_<cue_id>.wav (48 kHz, 24-bit) and return the folder as a ZIP.\nStable cue IDs allow re-import into the project.\n` },
     { name: 'cues.csv', data: toCSV(rows) },
     { name: 'script.txt', data: script },
+    { name: 'script.html', data: actorScriptHtml(p, characterId, labels, lang) },
     { name: 'cues.srt', data: toSRT(subtitlesFromCues(sub as Project), p.sampleRate, true) },
     { name: 'package.json', data: JSON.stringify({ format: 'inkbeat-actor-package', version: 1, projectId: p.id, characterId, cueIds: cues.map(c => c.id), sampleRate: p.sampleRate, fps: p.fps }) },
   ];

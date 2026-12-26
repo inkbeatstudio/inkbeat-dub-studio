@@ -1,13 +1,15 @@
 'use strict';
-// INKBEAT DUB STUDIO — Windows desktop shell.
-// Update policy (product decision D-018): check GitHub Releases on every launch and every 30 min,
-// show a notification in the app, download ONLY after the user clicks "Update", install ONLY after
-// the user clicks "Restart and install". Never downloads or restarts on its own, so recording or
-// processing is never interrupted.
-const { app, BrowserWindow, protocol, ipcMain, shell, session, Menu, dialog, systemPreferences } = require('electron');
+// INKBEAT DUB STUDIO — desktop shell (Windows, macOS, Linux).
+// Update policy (D-022, replaces D-018): at launch, when nothing is being worked on yet, an available
+// update is downloaded and installed right away (the web app shows a full-screen progress and can
+// postpone it). While the app is running, a newer release only shows a notification (in the app and,
+// if the window is in the background, a system notification); it installs after the user clicks, never
+// in the middle of recording or processing.
+const { app, BrowserWindow, protocol, ipcMain, shell, session, Menu, dialog, systemPreferences, net, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { resolveAppUrl, mimeFor } = require('./paths');
+const { modelsDir, serveModel, dirSize } = require('./models');
 
 const ORIGIN = 'app://studio';
 const RELEASES_URL = 'https://github.com/inkbeatstudio/inkbeat-dub-studio/releases/latest';
@@ -34,7 +36,16 @@ function setupUpdater() {
   updater.autoInstallOnAppQuit = false;    // never install on quit without a click
   updater.allowPrerelease = false;
   updater.on('checking-for-update', () => send({ type: 'checking' }));
-  updater.on('update-available', (i) => { updateState = 'available'; send({ type: 'available', version: i.version, notes: typeof i.releaseNotes === 'string' ? i.releaseNotes.replace(/<[^>]+>/g, '') : '' }); });
+  updater.on('update-available', (i) => {
+    updateState = 'available';
+    send({ type: 'available', version: i.version, notes: typeof i.releaseNotes === 'string' ? i.releaseNotes.replace(/<[^>]+>/g, '') : '' });
+    // In the background: tell the user with a system notification (clicking it brings the window up).
+    if (win && !win.isDestroyed() && !win.isFocused() && Notification.isSupported()) {
+      const n = new Notification({ title: 'INKBEAT DUB STUDIO', body: `Доступна нова версія ${i.version}. Відкрийте програму, щоб оновити.` });
+      n.on('click', () => { if (win.isMinimized()) win.restore(); win.show(); win.focus(); });
+      n.show();
+    }
+  });
   updater.on('update-not-available', () => send({ type: 'none' }));
   updater.on('download-progress', (p) => send({ type: 'progress', percent: p.percent }));
   updater.on('update-downloaded', () => { updateState = 'ready'; send({ type: 'downloaded' }); });
@@ -54,9 +65,11 @@ ipcMain.handle('inkbeat:update-download', async () => {
   try { await updater.downloadUpdate(); }
   catch (e) { updateState = 'available'; send({ type: 'error', message: String(e.message || e), fallbackUrl: RELEASES_URL }); }
 });
-ipcMain.handle('inkbeat:update-install', () => {
+ipcMain.handle('inkbeat:update-install', (_e, silent) => {
   if (!updater || updateState !== 'ready') return;
-  setImmediate(() => updater.quitAndInstall(false, true));   // interactive installer, relaunch after
+  // Launch-time automatic update: silent installer into the same folder; otherwise the usual installer
+  // window. The app starts again afterwards either way.
+  setImmediate(() => updater.quitAndInstall(!!silent, true));
 });
 
 function createWindow() {
@@ -80,8 +93,34 @@ function createWindow() {
 
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 
-app.whenReady().then(() => {
+let MODELS = null;
+ipcMain.handle('inkbeat:models-info', () => MODELS && { dir: MODELS.dir, nextToApp: MODELS.nextToApp, bytes: dirSize(MODELS.dir) });
+// Actor script PDF: an offscreen, sandboxed window without scripts or network renders the HTML the app built.
+async function renderPdf(html) {
+  if (typeof html !== 'string' || html.length > 20e6) return null;
+  const w = new BrowserWindow({ show: false, webPreferences: { partition: 'inkbeat-print', javascript: false, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  try {
+    w.webContents.session.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_d, cb) => cb({ cancel: true }));
+    await w.loadURL('data:text/html;charset=utf-8;base64,' + Buffer.from(html, 'utf8').toString('base64'));
+    const pdf = await w.webContents.printToPDF({ pageSize: 'A4', printBackground: true, preferCSSPageSize: true });
+    return new Uint8Array(pdf);
+  } catch { return null; } finally { w.destroy(); }
+}
+ipcMain.handle('inkbeat:print-pdf', (_e, html) => renderPdf(html));
+ipcMain.handle('inkbeat:models-open', () => MODELS && shell.openPath(MODELS.dir));
+
+app.whenReady().then(async () => {
+  // CI self-test: INKBEAT_SELFTEST_PDF=<in.html>:<out.pdf> renders through the same code path as the app and quits.
+  const st = process.env.INKBEAT_SELFTEST_PDF;
+  if (st) {
+    const [inp, out] = st.split('::');
+    const pdf = await renderPdf(fs.readFileSync(inp, 'utf8'));
+    if (pdf) fs.writeFileSync(out, Buffer.from(pdf));
+    app.exit(pdf ? 0 : 1); return;
+  }
+  MODELS = modelsDir(app.getPath('exe'), app.getPath('userData'));
   protocol.handle('app', async (req) => {
+    if (new URL(req.url).pathname.startsWith('/__hf/')) return serveModel(req, MODELS.dir, (u) => net.fetch(u));
     const file = resolveAppUrl(WEB_ROOT, req.url);
     if (!file) return new Response('Forbidden', { status: 403 });
     try {

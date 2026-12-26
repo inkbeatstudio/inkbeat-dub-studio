@@ -94,6 +94,8 @@ export function Analysis() {
             <Toggle label={t('Declick')} value={ap.declick} onChange={v => setAp('declick', v)} />
             <Toggle label={t('Denoise using the recorded pre-roll (only if noisy)')} value={ap.denoise} onChange={v => setAp('denoise', v)} />
             <Toggle label={t('Align speech onset to cue start (≤ 0.5 s)')} value={ap.align} onChange={v => setAp('align', v)} />
+            <Toggle label={t('Fit the take length to the line (±15 %, pitch kept)')} value={ap.fit} onChange={v => setAp('fit', v)} />
+            <Toggle label={t('Room match: add the reverb of the scene to the dry recording')} value={ap.room} onChange={v => setAp('room', v)} />
             <Toggle label={t('Match EQ to original')} value={ap.matchEq} onChange={v => setAp('matchEq', v)} />
             <Toggle label={t('Normalize peak to −1 dBFS (clip gain)')} value={ap.normalize} onChange={v => setAp('normalize', v)} />
             <Toggle label={t('Duck Original under takes')} value={ap.duck} onChange={v => setAp('duck', v)} />
@@ -133,8 +135,8 @@ function MlActions() {
         <div style={{ width: '160px' }}><Select label="asr" value={asr} options={asrModels.map(m => [m.id, m.id + (has(m.id) ? ' ✓' : '')] as [string, string])} onChange={setAsr} /></div>
         <div style={{ width: '130px' }}><Select label="lang" value={lang} options={[['', t('auto language')], ['en', 'English'], ['ja', '日本語'], ['uk', 'Українська'], ['ko', '한국어'], ['zh', '中文'], ['es', 'Español'], ['de', 'Deutsch'], ['fr', 'Français'], ['pl', 'Polski']]} onChange={setLang} /></div>
         <Btn data-testid="ml-asr" disabled={!!busy} title={has(asr) ? '' : t('Download the model in Models first')} onClick={() => run('Transcribe cues', () => transcribeCues(MODEL_REGISTRY.find(m => m.id === asr)!, lang, (s, f) => setBusy(`${s} ${Math.round(f * 100)}%`)))}>🗣 {t('Transcribe cues')}{has(asr) ? '' : ' 🔒'}</Btn>
-        <Btn disabled={!!busy} onClick={() => run('Translate cues', () => translateCues(mt, (s, f) => setBusy(`${s} ${Math.round(f * 100)}%`)))}>🌐 {t('Translate cues')}{has(mt.id) ? '' : ' 🔒'}</Btn>
-        <Btn disabled={!!busy} onClick={() => run('Regroup voices', () => regroupVoices(sp, 0, (s, f) => setBusy(`${s} ${Math.round(f * 100)}%`)))}>👥 {t('Regroup voices (embeddings)')}{has(sp.id) ? '' : ' 🔒'}</Btn>
+        <Btn data-testid="ml-translate" disabled={!!busy} onClick={() => run('Translate cues', () => translateCues(mt, (s, f) => setBusy(`${s} ${Math.round(f * 100)}%`)))}>🌐 {t('Translate cues')}{has(mt.id) ? '' : ' 🔒'}</Btn>
+        <Btn data-testid="ml-regroup" disabled={!!busy} onClick={() => run('Regroup voices', () => regroupVoices(sp, 0, (s, f) => setBusy(`${s} ${Math.round(f * 100)}%`)))}>👥 {t('Regroup voices (embeddings)')}{has(sp.id) ? '' : ' 🔒'}</Btn>
         <VoiceRemoval compact />
         {busy && <><Spinner size={14} /><span class="small mono">{busy}</span><Btn small kind="danger" onClick={cancelMl}>{t('Cancel')}</Btn></>}
       </div>

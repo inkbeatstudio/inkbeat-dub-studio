@@ -131,8 +131,33 @@ struct Buffer {
   int frames = 0; bool owned = false;
 };
 
+// A breakpoint curve (sample position, value), linear between points, held before the first and after the last.
+struct Lane {
+  double* pos = nullptr; float* val = nullptr; int n = 0;
+  void clear() { if (pos) { dealloc(pos); dealloc(val); } pos = nullptr; val = nullptr; n = 0; }
+  bool set(const double* p, const float* v, int count, float lo, float hi) {
+    clear();
+    if (count <= 0) return true;
+    for (int i = 1; i < count; ++i) if (p[i] < p[i - 1]) return false;
+    pos = allocArray<double>(count); val = allocArray<float>(count);
+    if (!pos || !val) { clear(); return false; }
+    for (int i = 0; i < count; ++i) { pos[i] = p[i]; val[i] = clampf(v[i], lo, hi); }
+    n = count; return true;
+  }
+  float at(double x) const {
+    if (x <= pos[0]) return val[0];
+    if (x >= pos[n - 1]) return val[n - 1];
+    int lo = 0, hi = n - 1;
+    while (hi - lo > 1) { const int m = (lo + hi) >> 1; if (pos[m] <= x) lo = m; else hi = m; }
+    const double f = pos[hi] > pos[lo] ? (x - pos[lo]) / (pos[hi] - pos[lo]) : 1.0;
+    return (float)(val[lo] + (val[hi] - val[lo]) * f);
+  }
+};
+
 struct Track {
   float gain = 1, pan = 0;  // pan -1..1
+  // Pan automation (absolute pan -1..1). Evaluated at the end of each block; the per-block gain ramp smooths it.
+  Lane panLane;
   int mute = 0, solo = 0, phase = 0, active = 0, fresh = 1;
   float send[2] = {0, 0}, curSend[2] = {0, 0};  // post-fader aux sends (linear)  // fresh: jump gains (no ramp) on first block
   float curGainL = 1, curGainR = 1;  // smoothed
@@ -185,7 +210,7 @@ struct Engine {
     for (auto& b : buses) { b.fx.init(sr); b.l = allocArray<float>(maxBlock); b.r = allocArray<float>(maxBlock); }
   }
   void destroy() {
-    for (auto& t : tracks) { t.fx.destroy(); t.clearAutomation(); }
+    for (auto& t : tracks) { t.fx.destroy(); t.clearAutomation(); t.panLane.clear(); }
     master.destroy();
     for (auto& b : buses) { b.fx.destroy(); dealloc(b.l); dealloc(b.r); }
     for (auto& b : buffers) freeBuffer(b);
@@ -256,7 +281,7 @@ struct Engine {
       }
       const bool audible = !t.mute && (!anySolo || t.solo);
       // Constant-power pan law (-3 dB centre), smoothed per block.
-      const double a = (clampf(t.pan, -1, 1) + 1) * kPi / 4;
+      const double a = (clampf(t.panLane.n > 0 ? t.panLane.at(pos + n) : t.pan, -1, 1) + 1) * kPi / 4;
       float tgL = audible ? (float)(t.gain * ib::cos(a) * 1.41421356) : 0.f;
       float tgR = audible ? (float)(t.gain * ib::sin(a) * 1.41421356) : 0.f;
       if (t.phase) { tgL = -tgL; tgR = -tgR; }

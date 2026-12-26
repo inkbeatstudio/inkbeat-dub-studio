@@ -124,20 +124,29 @@ export class Runtime {
     this.last = { pos, frame: this.ctx!.currentTime * this.ctx!.sampleRate, playing: true };
     this.node!.port.postMessage({ type: 'play', pos, stopAt });
   }
-  stop() { this.node?.port.postMessage({ type: 'stop' }); this.last = { ...this.last, pos: this.position, playing: false }; this.video?.pause(); }
+  stop() { this.node?.port.postMessage({ type: 'stop' }); this.last = { ...this.last, pos: this.position, playing: false }; this.video?.pause(); this.alt?.pause(); }
   seek(pos: number) { this.last = { ...this.last, pos: Math.max(0, Math.round(pos)) }; this.node?.port.postMessage({ type: 'seek', pos: this.last.pos }); if (!this.last.playing) this.seekVideo(); }
   setLoop(loop: { start: number; end: number } | null) { this.node?.port.postMessage({ type: 'loop', loop }); }
   get playing() { return this.last.playing; }
 
   // ---- video slaving -----------------------------------------------------
-  attachVideo(v: HTMLVideoElement | null, offset = 0) { this.video = v; this.videoOffset = offset; if (v) { v.muted = true; this.seekVideo(); } }
+  /** `audible`: long films play their own sound from the video element (it is not in the engine). */
+  attachVideo(v: HTMLVideoElement | null, offset = 0, audible = false, volume = 1) {
+    this.video = v; this.videoOffset = offset;
+    if (v) { v.muted = !audible; v.volume = Math.max(0, Math.min(1, volume)); this.seekVideo(); }
+  }
+  /** Extra audio element slaved like the video (e.g. the background without voices of a long film). */
+  alt: HTMLAudioElement | null = null;
+  attachAltAudio(a: HTMLAudioElement | null, volume = 1) { this.alt = a; if (a) { a.volume = Math.max(0, Math.min(1, volume)); this.seekVideo(); } }
   private seekVideo() {
-    const v = this.video; if (!v || !Number.isFinite(v.duration)) return;
     const t = (this.last.pos - this.videoOffset) / this.rate;
-    v.currentTime = Math.max(0, Math.min(v.duration, t));
+    for (const v of [this.video, this.alt]) if (v && Number.isFinite(v.duration)) v.currentTime = Math.max(0, Math.min(v.duration, t));
   }
   private syncVideo() {
-    const v = this.video;
+    this.syncElement(this.alt, false);
+    this.syncElement(this.video, true);
+  }
+  private syncElement(v: HTMLMediaElement | null, stats: boolean) {
     if (!v || !Number.isFinite(v.duration) || v.readyState < 2) return;
     if (!this.last.playing) { if (!v.paused) v.pause(); return; }
     const target = (this.audiblePosition - this.videoOffset) / this.rate;
@@ -145,8 +154,9 @@ export class Runtime {
     if (v.paused) { v.currentTime = target; v.play().catch(() => {}); return; }
     const diff = v.currentTime - target;
     const ad = Math.abs(diff);
-    if (ad > 0.08) { v.currentTime = target; this.drift.hardSeeks++; v.playbackRate = 1; return; }
+    if (ad > 0.08) { v.currentTime = target; if (stats) this.drift.hardSeeks++; v.playbackRate = 1; return; }
     v.playbackRate = Math.max(0.95, Math.min(1.05, 1 - diff * 0.8));
+    if (!stats) return;
     this.drift.samples++; this.driftSum += ad * 1000;
     this.drift.meanMs = this.driftSum / this.drift.samples;
     if (this.drift.samples > 30) this.drift.maxMs = Math.max(this.drift.maxMs, ad * 1000);

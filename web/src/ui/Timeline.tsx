@@ -126,6 +126,16 @@ export function Timeline({ compact = false }: { compact?: boolean }) {
         g.fillStyle = col('--warn');
         for (const pt of tr.automation) { const x = xOf(pt.pos); if (x >= -4 && x <= size.w + 4) g.fillRect(x - 2, yOf(pt.db) - 2, 4, 4); }
       }
+      if (tr.panAutomation?.length) {
+        // Pan curve: dashed, left at the top of the row, right at the bottom, centre in the middle.
+        const pa = tr.panAutomation, yOf = (v: number) => y + h / 2 + Math.max(-1, Math.min(1, v)) * (h / 2 - 7);
+        g.save(); g.setLineDash([4, 3]); g.strokeStyle = col('--accent'); g.lineWidth = 1.5; g.beginPath();
+        g.moveTo(0, yOf(pa[0].pan));
+        for (const pt of pa) g.lineTo(xOf(pt.pos), yOf(pt.pan));
+        g.lineTo(size.w, yOf(pa[pa.length - 1].pan));
+        g.stroke(); g.restore();
+        g.fillStyle = col('--accent'); g.font = '9px ' + col('--font'); g.fillText('L', 2, y + 12); g.fillText('R', 2, y + h - 4);
+      }
     }
   }, [p, zoom, scroll, size.w, height, sel, theme, compact, peaksV]);
 

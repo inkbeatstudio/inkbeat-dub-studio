@@ -3,12 +3,13 @@
 #include "ib_engine.h"
 #include "ib_restore.h"
 #include "ib_resample.h"
+#include "ib_timestretch.h"
 
 #define IB_API extern "C" __attribute__((visibility("default"), used))
 
 using namespace ib;
 
-static constexpr int kAbiVersion = 5;
+static constexpr int kAbiVersion = 6;  // 6: pan automation
 
 IB_API int ib_abi_version() { return kAbiVersion; }
 IB_API int ib_fx_param_count() { return P_COUNT; }
@@ -67,6 +68,10 @@ IB_API int ib_engine_add_clip(Engine* e, int track, int buffer, double start, do
 IB_API int ib_engine_set_automation(Engine* e, int track, const double* pos, const float* db, int n) {
   if (!e || track < 0 || track >= Engine::kMaxTracks) return -1;
   return e->tracks[track].setAutomation(pos, db, n) ? 0 : -2;
+}
+IB_API int ib_engine_set_pan_automation(Engine* e, int track, const double* pos, const float* pan, int n) {
+  if (!e || track < 0 || track >= Engine::kMaxTracks) return -1;
+  return e->tracks[track].panLane.set(pos, pan, n, -1.f, 1.f) ? 0 : -2;
 }
 IB_API void ib_engine_set_sends(Engine* e, int track, float aDb, float bDb) {
   if (!e || track < 0 || track >= Engine::kMaxTracks) return;
@@ -148,6 +153,11 @@ IB_API int ib_declick(float* x, int n, float threshold, int maxWidth) { return d
 IB_API int ib_time_stretch(const float* x, int n, float* y, int m, int win) { return timeStretch(x, n, y, m, win); }
 IB_API int ib_pitch_shift(const float* x, int n, float* y, double semitones, int win) { return pitchShift(x, n, y, semitones, win); }
 IB_API int ib_resample(const float* x, int n, float* y, int m) { resampleCubic(x, n, y, m); return 0; }
+/** Time-stretch (pitch preserved) of 1 or 2 planar channels. Returns output length. */
+IB_API int ib_stretch_stereo(const float* l, const float* r, int n, double rate, double factor, float* ol, float* orr, int m) {
+  const float* in[2] = { l, r ? r : l }; float* out[2] = { ol, orr ? orr : ol };
+  return timeStretchSpeech(in, r ? 2 : 1, n, rate, factor, out, m);
+}
 IB_API int ib_resample_sinc(const float* x, int n, double from, double to, double start, float* y, int m) { return resampleSinc(x, n, from, to, y, m, start); }
 IB_API int ib_spectrogram(const float* x, int n, int fftSize, int hop, float* out, int maxFrames) { return spectrogram(x, n, fftSize, hop, out, maxFrames); }
 IB_API int ib_match_eq(float* x, int n, const float* ref, int nRef, double fs, float maxDb, float* curveOut) { return matchEq(x, n, ref, nRef, fs, maxDb, curveOut); }

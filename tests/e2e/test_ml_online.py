@@ -32,6 +32,12 @@ async def download(page, model_id: str, timeout_s: int = 900):
         await asyncio.sleep(2)
     raise TimeoutError(f"{model_id} download timed out")
 
+async def no_toast(page, prefix: str, timeout_s: int = 60):
+    t0 = time.time()
+    while time.time() - t0 < timeout_s:
+        if not any(t.startswith(prefix) for t in await page.locator(".toast").all_inner_texts()): return
+        await asyncio.sleep(1)
+
 async def wait_toast(page, prefix: str, timeout_s: int = 900) -> str:
     t0 = time.time()
     while time.time() - t0 < timeout_s:
@@ -71,6 +77,52 @@ async def main():
         report["mean_recall"] = sum(rec) / len(rec)
         cyr = all(re.search("[А-Яа-яІіЇїЄєҐґ]", c["translation"] or "") for c in cues[:4])
         report["translations_cyrillic"] = cyr
+        # Larger model + automatic language: clear the text and transcribe again with whisper-base, language "auto".
+        try:
+            await page.click("[data-testid=tab-models]")
+            report["download_s"]["whisper-base"] = await download(page, "whisper-base")
+            await page.click("[data-testid=tab-analysis]")
+            await page.evaluate("window.__inkbeat.store.state.project.cues.forEach(c => { c.original = '' })")
+            await page.select_option("select[aria-label=asr]", "whisper-base")
+            await page.select_option("select[aria-label=lang]", "")
+            await no_toast(page, "Transcribe cues")
+            t0 = time.time(); await page.click("[data-testid=ml-asr]")
+            report["base_toast"] = await wait_toast(page, "Transcribe cues"); report["base_asr_s"] = round(time.time() - t0, 1)
+            bc = await page.evaluate("window.__inkbeat.store.state.project.cues.slice().sort((a,b)=>a.start-b.start).map(c => c.original)")
+            report["base_cues"] = bc
+            report["base_word_recall"] = [recall(TRUTH[i], bc[i]) for i in range(4)]
+            report["base_mean_recall"] = sum(report["base_word_recall"]) / 4
+        except Exception as e:
+            report["base_error"] = str(e)[:300]
+        # Most accurate model offered on strong devices.
+        try:
+            await page.click("[data-testid=tab-models]")
+            report["download_s"]["whisper-small"] = await download(page, "whisper-small", 1500)
+            await page.click("[data-testid=tab-analysis]")
+            await page.evaluate("window.__inkbeat.store.state.project.cues.forEach(c => { c.original = '' })")
+            await page.select_option("select[aria-label=asr]", "whisper-small")
+            await page.select_option("select[aria-label=lang]", "")
+            await no_toast(page, "Transcribe cues")
+            t0 = time.time(); await page.click("[data-testid=ml-asr]")
+            report["small_toast"] = await wait_toast(page, "Transcribe cues", 1500); report["small_asr_s"] = round(time.time() - t0, 1)
+            smc = await page.evaluate("window.__inkbeat.store.state.project.cues.slice().sort((a,b)=>a.start-b.start).map(c => c.original)")
+            report["small_cues"] = smc
+            report["small_word_recall"] = [recall(TRUTH[i], smc[i]) for i in range(4)]
+            report["small_mean_recall"] = sum(report["small_word_recall"]) / 4
+        except Exception as e:
+            report["small_error"] = str(e)[:300]
+        # Speaker embeddings: Aki = lines 1 and 3, Mei = lines 2 and 4.
+        try:
+            await page.click("[data-testid=tab-models]")
+            report["download_s"]["wavlm-sv"] = await download(page, "wavlm-sv")
+            await page.click("[data-testid=tab-analysis]")
+            t0 = time.time(); await page.click("[data-testid=ml-regroup]")
+            report["speaker_toast"] = await wait_toast(page, "Regroup voices"); report["speaker_s"] = round(time.time() - t0, 1)
+            ch = await page.evaluate("(() => { const p = window.__inkbeat.store.state.project; return p.cues.slice().sort((a,b)=>a.start-b.start).map(c => (p.characters.find(x => x.id === c.characterId) || {}).name || '') })()")
+            report["speaker_names"] = ch
+            report["speaker_ok"] = len(ch) >= 4 and ch[0] == ch[2] and ch[1] == ch[3] and ch[0] != ch[1]
+        except Exception as e:
+            report["speaker_error"] = str(e)[:300]
         # Simple mode, as a new user: one button downloads the models and fills the lines.
         ctx2 = await b.new_context()
         sp = await ctx2.new_page()
@@ -108,6 +160,40 @@ async def main():
         sep_ok = min(drops) >= 8 and abs(report["music_change_db"]) <= 4 and sep["originalMuted"]
         report["separation_ok"] = sep_ok
         report["ok"] = report["mean_recall"] >= 0.6 and cyr and simple_ok and sep_ok
+        # Long film (21 min, sound stays in the file): voice removal in parts + export with the background.
+        import os, subprocess, base64
+        long_film = os.environ.get("LONG_FILM")
+        if long_film:
+            ctx3 = await b.new_context(accept_downloads=True)
+            lp = await ctx3.new_page()
+            lp.on("console", lambda m: print("long:", m.text[:200]) if m.type == "error" else None)
+            await lp.goto(URL + "?lang=uk&tour=0&debug=1")
+            async with lp.expect_file_chooser() as fc:
+                await lp.click("[data-testid=choose-video]")
+            await (await fc.value).set_files(long_film)
+            await lp.wait_for_selector("[data-testid=voice-removal-run]", timeout=900000)
+            t0 = time.time(); await lp.click("[data-testid=voice-removal-run]")
+            await lp.wait_for_selector(".toast:has-text('голоси оригіналу прибрано')", timeout=3600000)
+            report["long_separation_s"] = round(time.time() - t0, 1)
+            await lp.click("[data-testid=step-export]")
+            # This check measures voice removal, so loudness normalisation (which changes all levels) is turned off.
+            await lp.select_option("[data-testid=loudness-choice]", "off")
+            t0 = time.time()
+            async with lp.expect_download(timeout=1800000) as dl:
+                await lp.click("[data-testid=simple-export-video]")
+            outp = str(ROOT / "long_out.mp4"); await (await dl.value).save_as(outp)
+            report["long_export_s"] = round(time.time() - t0, 1)
+            def mean_db(path, start, dur):
+                r = subprocess.run(["ffmpeg", "-hide_banner", "-ss", str(start), "-t", str(dur), "-i", path, "-vn", "-af", "volumedetect", "-f", "null", "-"], capture_output=True, text=True)
+                m = re.search(r"mean_volume: (-?[\d.]+) dB", r.stderr); return float(m.group(1)) if m else None
+            win = {"speech60": (60.5, 2.0), "speech600": (600.5, 2.0), "speech1200": (1200.5, 1.8), "music300": (305, 20)}
+            report["long_levels"] = {k: {"original": mean_db(long_film, *v), "export": mean_db(outp, *v)} for k, v in win.items()}
+            drops = [report["long_levels"][k]["original"] - report["long_levels"][k]["export"] for k in ("speech60", "speech600", "speech1200")]
+            report["long_voice_drop_db"] = drops
+            report["long_music_change_db"] = report["long_levels"]["music300"]["original"] - report["long_levels"]["music300"]["export"]
+            report["long_ok"] = min(drops) >= 8 and abs(report["long_music_change_db"]) <= 4
+            report["ok"] = report["ok"] and report["long_ok"]
+            await ctx3.close()
         await b.close()
     (ROOT / "ml_online_report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
     print(json.dumps(report, ensure_ascii=False, indent=2))

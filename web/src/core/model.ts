@@ -26,6 +26,7 @@ export interface Track {
   gainDb: number; pan: number; mute: boolean; solo: boolean; arm: boolean; phase: boolean; locked: boolean;
   fx: number[]; characterId?: ID; height?: number;
   automation?: { pos: number; db: number }[];  // volume envelope (samples, dB)
+  panAutomation?: { pos: number; pan: number }[];  // pan curve (samples, -1 left … 1 right); overrides the static pan
   sends?: [number, number];  // post-fader send levels to bus A/B in dB (-120 = off)
 }
 
@@ -65,14 +66,20 @@ export interface Marker { id: ID; pos: number; name: string; color: string }
 export interface VideoRef {
   mediaId: ID; offset: number; // samples: timeline position where video t=0 sits
   audioMode: 'engine' | 'element';
+  /** 'element' mode (long films): level of the film's own sound, 0..1 (default 1). */
+  volume?: number;
+  /** 'element' mode: compressed audio file (media id) played instead of the film's sound, e.g. the background without voices. */
+  altAudioId?: ID;
 }
 
 export interface ProjectSettings {
+  /** Bring exports to the loudness profile target with a true-peak limiter (default on). */
+  normalizeExport?: boolean;
   preRollMs: number; postRollMs: number; beeps: boolean; countdown: boolean;
   latencyMs: number; autoNext: boolean; snap: boolean; loopCue: boolean;
   loudnessProfile: string; recordFormat: 'wav16' | 'wav24' | 'wav32f';
   autoAnalyze?: boolean;  // run auto-preparation after importing a video (default true)
-  autoProcess?: Partial<{ enabled: boolean; declick: boolean; denoise: boolean; align: boolean; matchEq: boolean; normalize: boolean; duck: boolean }>;
+  autoProcess?: Partial<{ enabled: boolean; declick: boolean; denoise: boolean; align: boolean; matchEq: boolean; normalize: boolean; duck: boolean; fit: boolean; room: boolean }>;
 }
 
 export interface Project {

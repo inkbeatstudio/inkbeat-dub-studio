@@ -13,6 +13,7 @@ import { msToSamples } from '../core/time';
 import { firstOnset } from '../core/vad';
 import { FpsId } from '../core/time';
 import { t as tr } from '../ui/i18n';
+import { nextToRecord } from '../core/actorscript';
 
 export type Workspace = 'home' | 'projects' | 'analysis' | 'studio' | 'script' | 'timeline' | 'mixer' | 'subtitles' | 'characters' | 'actions' | 'media' | 'qc' | 'export' | 'models' | 'settings' | 'lab' | 'help';
 export type Lang = 'uk' | 'en';
@@ -38,6 +39,8 @@ export interface AppState {
   importing?: boolean;
   /** Simple mode (few steps, everything automatic) or the full studio with every tool. */
   ui: 'simple' | 'expert';
+  /** "Record all lines of a character": after each take the next unrecorded line of this character is selected. */
+  recordFor?: string;
   /** Keyboard shortcuts overlay visible. */
   shortcuts?: boolean;
   /** First-run welcome tour visible. */
@@ -52,6 +55,8 @@ export interface AppState {
   embed: boolean;
   peaksV: number;
   autoEdit: boolean;
+  /** Per-track volume automation write mode in the Mixer (touch / latch / write). */
+  autoModes?: Record<string, import('../core/autowrite').AutoMode>;
 }
 
 export type StepId = 'import' | 'decode' | 'speech' | 'voices' | 'scenes' | 'cues';
@@ -114,6 +119,7 @@ export function savePrefs() {
   try { localStorage.setItem('inkbeat.prefs', JSON.stringify({ lang, theme, textScale, ui, toured })); } catch { /* private mode */ }
 }
 
+export function closeToast(id: number) { store.set({ toasts: store.state.toasts.filter(x => x.id !== id) }); }
 let toastId = 0;
 export function toast(text: string, kind: Toast['kind'] = 'info', ms = 4500) {
   const t = { id: ++toastId, kind, text: tr(text) };
@@ -268,7 +274,7 @@ export async function getMediaBlob(id: string): Promise<Blob | undefined> {
 }
 /** Copy the file into app storage so the project reopens on its own. When the disk/quota is full the
  *  import still works for this session; the user relinks the file next time instead of losing it. */
-async function storeMedia(asset: MediaAsset, blob: Blob): Promise<boolean> {
+export async function storeMedia(asset: MediaAsset, blob: Blob): Promise<boolean> {
   sessionBlobs.set(asset.id, blob);
   if (!db) return false;
   try { await db.putMedia(asset.id, blob); return true; }
@@ -391,21 +397,30 @@ export async function commitTake(cueId: ID, channels: Float32Array[], recordStar
     try {
       const { assessAndPick } = await import('./autoprep');
       const { issueText } = await import('../ui/takeIssues');
-      const q = await assessAndPick(takeId);
+      let q = await assessAndPick(takeId);
+      // Speech a little too long/short or off the start: fit it to the line automatically (±15 %, pitch kept).
+      let fitNote = '';
+      const ap = (await import('./autoprep'));
+      if (q && ap.autoProcessSettings(store.state.project!.settings).fit && q.issues.some(i => ['long', 'short', 'late', 'early'].includes(i.code))) {
+        const f = await ap.fitTakeToCue(takeId);
+        if (f) { q = await assessAndPick(takeId); fitNote = ` · ↔ ${tr('fitted to the line')} ×${f.factor.toFixed(2)}${f.clamped ? ' (' + tr('max') + ')' : ''}`; }
+      }
       if (q) {
         const worst = [...q.issues].sort((a, b) => b.severity - a.severity)[0];
         const tk = byId(store.state.project?.takes ?? [], takeId);
-        toast(`${tr('Take')} ${tk?.number ?? ''}: ${q.score}/100 · ${worst ? issueText(worst) : tr('fits the line, clean sound')}${q.best && (store.state.project?.takes.filter(x => x.cueId === cueId).length ?? 0) > 1 ? ' · ★ ' + tr('best take so far') : ''}`, q.score >= 80 ? 'ok' : q.score >= 55 ? 'info' : 'warn', 8000);
+        toast(`${tr('Take')} ${tk?.number ?? ''}: ${q.score}/100 · ${worst ? issueText(worst) : tr('fits the line, clean sound')}${fitNote}${q.best && (store.state.project?.takes.filter(x => x.cueId === cueId).length ?? 0) > 1 ? ' · ★ ' + tr('best take so far') : ''}`, q.score >= 80 ? 'ok' : q.score >= 55 ? 'info' : 'warn', 8000);
       }
     } catch (e) { console.warn('take QC failed', e); }
     finally { store.set({ bgTask: undefined }); }
     // Simple mode: move on to the next line that has no take yet (recording is never started by itself).
     const q = store.state.project;
-    if (store.state.ui === 'simple' && q && cue) {
-      const done = new Set(q.takes.map(x => x.cueId));
-      const next = [...q.cues].sort((a, b) => a.start - b.start).find(c => c.start > cue.start && !done.has(c.id));
+    const forCh = store.state.recordFor && byId(q?.characters ?? [], store.state.recordFor) ? store.state.recordFor : undefined;
+    if ((store.state.ui === 'simple' || forCh) && q && cue) {
+      const next = nextToRecord(q, cue.start, forCh);
+      const name = byId(q.characters, forCh)?.name ?? '';
       if (next) { store.set({ sel: { ...store.state.sel, cueId: next.id } }); seek(Math.max(0, next.start - Math.round(q.settings.preRollMs * q.sampleRate / 1000))); }
-      else if (q.cues.every(c => done.has(c.id))) toast(tr('All lines are recorded! Step 3 saves the finished video.'), 'ok', 9000);
+      else if (forCh) toast(tr('All lines of {name} are recorded').replace('{name}', name), 'ok', 9000);
+      else toast(tr('All lines are recorded! Step 3 saves the finished video.'), 'ok', 9000);
     }
   }
   return ok;

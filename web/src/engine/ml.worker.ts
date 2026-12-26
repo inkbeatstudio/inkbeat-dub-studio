@@ -30,6 +30,7 @@ self.onmessage = async (ev: MessageEvent) => {
   const m = ev.data;
   try {
     if (m.type === 'cancel') { cancelled = true; return; }
+    if (m.type === 'config') { if (m.remoteHost) { env.remoteHost = m.remoteHost; env.useBrowserCache = false; } return; }
     if (m.type === 'load') { await load(m.task, m.model, m.device, m.dtype); post({ type: 'loaded', model: m.model }); return; }
     cancelled = false;
     if (m.type === 'asr') {
