@@ -108,6 +108,7 @@ jobs:
         run: npm ci && npm run check && npx electron-builder --mac dmg zip --x64 --arm64 --publish never
       - name: Launch the packaged app (Apple Silicon)
         working-directory: desktop/release
+        timeout-minutes: 3
         run: |
           app=$(ls -d mac-arm64/*.app | head -1)
           INKBEAT_SELFTEST=start "$app/Contents/MacOS/INKBEAT DUB STUDIO"
