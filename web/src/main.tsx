@@ -6,6 +6,8 @@ import { boot, store, runtime, openProject, getMediaBlob } from './app/store';
 // Read-only state access for automated tests and benchmarks (?debug=1 only).
 if (new URLSearchParams(location.search).has('debug')) (window as unknown as { __inkbeat: unknown }).__inkbeat = { store, runtime, openProject, getMediaBlob };
 
+if (new URLSearchParams(location.search).has('selftest')) (window as unknown as { __inkbeatMlSelftest: unknown }).__inkbeatMlSelftest = () => import('./app/ml').then(m => m.mlSelftest());
+
 render(<App />, document.getElementById('app')!);
 boot();
 

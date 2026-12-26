@@ -2,6 +2,7 @@
 // the Hugging Face hub only after explicit user consent and cached by the
 // browser (Cache Storage). Runs single-threaded WASM or WebGPU when available.
 import { pipeline, env, AutoProcessor, AutoModel, RawAudio } from '@huggingface/transformers';
+import { redirectingFetch } from '../core/modelhost';
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
@@ -30,7 +31,7 @@ self.onmessage = async (ev: MessageEvent) => {
   const m = ev.data;
   try {
     if (m.type === 'cancel') { cancelled = true; return; }
-    if (m.type === 'config') { if (m.remoteHost) { env.remoteHost = m.remoteHost; env.useBrowserCache = false; } return; }
+    if (m.type === 'config') { if (m.remoteHost) { env.fetch = redirectingFetch(env.fetch, m.remoteHost); env.useBrowserCache = false; } return; }
     if (m.type === 'load') { await load(m.task, m.model, m.device, m.dtype); post({ type: 'loaded', model: m.model }); return; }
     cancelled = false;
     if (m.type === 'asr') {

@@ -88,13 +88,13 @@ function createWindow() {
     const choice = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Залишитись', 'Закрити'], defaultId: 0, cancelId: 0, title: 'INKBEAT DUB STUDIO', message: 'Іде запис або обробка. Закрити застосунок?' });
     if (choice === 1) e.preventDefault();
   });
-  win.loadURL(ORIGIN + '/index.html');
+  win.loadURL(ORIGIN + '/index.html' + (SELFTEST ? '?selftest=1' : ''));
 }
 
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 
 let MODELS = null;
-const SELFTEST = process.env.INKBEAT_SELFTEST === 'start';
+const SELFTEST = ['start', 'ml'].includes(process.env.INKBEAT_SELFTEST || '');
 ipcMain.handle('inkbeat:models-info', () => MODELS && { dir: MODELS.dir, nextToApp: MODELS.nextToApp, bytes: dirSize(MODELS.dir) });
 // Actor script PDF: an offscreen, sandboxed window without scripts or network renders the HTML the app built.
 async function renderPdf(html) {
@@ -121,7 +121,7 @@ app.whenReady().then(async () => {
   }
   MODELS = modelsDir(app.getPath('exe'), app.getPath('userData'));
   protocol.handle('app', async (req) => {
-    if (new URL(req.url).pathname.startsWith('/__hf/')) return serveModel(req, MODELS.dir, (u) => net.fetch(u));
+    if (new URL(req.url).pathname.startsWith('/__hf/')) return serveModel(req, MODELS.dir, (u, init) => net.fetch(u, init));
     const file = resolveAppUrl(WEB_ROOT, req.url);
     if (!file) return new Response('Forbidden', { status: 403 });
     try {
@@ -141,12 +141,23 @@ app.whenReady().then(async () => {
   } else Menu.setApplicationMenu(null);
   if (SELFTEST) {
     // CI self-test of the installed app: the normal start-up, no updater; quits once the studio UI has rendered.
-    setTimeout(() => { console.error('selftest: UI did not render in 60 s'); app.exit(3); }, 60000);
+    const ML = process.env.INKBEAT_SELFTEST === 'ml';
+    setTimeout(() => { console.error('selftest: timed out'); app.exit(3); }, ML ? 15 * 60000 : 60000);
     createWindow();
     win.webContents.on('did-fail-load', (_e, code, desc) => { console.error('selftest: load failed', code, desc); app.exit(2); });
     win.webContents.on('did-finish-load', async () => {
       for (let i = 0; i < 100; i++) {
         const ok = await win.webContents.executeJavaScript("!!document.querySelector('#app *')").catch(() => false);
+        if (ok && ML) {
+          // Speech recognition + translation through app://studio/__hf/ (models stored in MODELS.dir).
+          try {
+            const r = await win.webContents.executeJavaScript('window.__inkbeatMlSelftest()');
+            const stored = dirSize(MODELS.dir);
+            console.log('selftest ml:', JSON.stringify(r), 'stored bytes', stored);
+            app.exit(/[а-яіїєґ]/i.test(r.translation) && stored > 50e6 ? 0 : 4);
+          } catch (e) { console.error('selftest ml failed:', e && e.message || e); app.exit(5); }
+          return;
+        }
         if (ok) { console.log('selftest ok: UI rendered; models folder', MODELS.dir); app.exit(0); return; }
         await new Promise(r => setTimeout(r, 300));
       }
