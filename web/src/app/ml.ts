@@ -24,7 +24,11 @@ export const MODEL_REGISTRY: ModelEntry[] = [
 ];
 
 /** Default speech-recognition model for a device class: fast on weak devices, more accurate on strong ones. */
-export function defaultAsr(tier: 'lite' | 'standard' | 'pro'): string { return tier === 'pro' ? 'whisper-small' : tier === 'standard' ? 'whisper-base' : 'whisper-tiny'; }
+/** Measured on real speech (ML online CI, 4 lines): base with line packing 2.4 s and 80 % of words, tiny line by
+ * line 3.4 s and 63 %, so base is the default even on weak devices; small (92 %) on powerful ones. */
+export function defaultAsr(tier: 'lite' | 'standard' | 'pro'): string { return tier === 'pro' ? 'whisper-small' : 'whisper-base'; }
+/** Line packing loses a little accuracy with the smallest model (CI: 63 % → 58 %), so tiny goes line by line. */
+export const packFor = (id: string) => id !== 'whisper-tiny';
 
 let worker: Worker | null = null;
 const listeners = new Set<(m: any) => void>();
@@ -146,7 +150,7 @@ export async function transcribeCues(entry: ModelEntry, language: string, onProg
   const long = p.clips.some(c => byId(p.tracks, c.trackId)?.kind === 'original') ? null : await longFilmAudio(p);
   for (const c of p.cues) if (!c.original.trim()) { const a = cueAudio(p, c.id, long); if (a && a.length > 1600) items.push({ id: c.id, pcm: a }); }
   if (!items.length) { toast('No cues without original text (with Original audio) to transcribe', 'info'); return 0; }
-  const r = await call({ type: 'asr', model: entry.hf, device: await preferredDevice(), dtype: entry.dtype, language, items, pack: opts.pack !== false }, items.map(i => i.pcm.buffer), onProgress);
+  const r = await call({ type: 'asr', model: entry.hf, device: await preferredDevice(), dtype: entry.dtype, language, items, pack: opts.pack ?? packFor(entry.id) }, items.map(i => i.pcm.buffer), onProgress);
   lastAsrStats = r.stats ?? null;
   let n = 0;
   edit('ASR: transcribe cues', d => { n = applyTexts(d, r.items.map((x: any) => ({ cueId: x.id, text: cleanTranscript(x.text) })), 'original', `ASR (${entry.id}) — review`); });
