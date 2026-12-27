@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# 21-minute test film (longer than the 20-min in-memory limit): speech at 60 s, 600 s, 1200 s,
-# a music chord 300-330 s. Needs ffmpeg + espeak-ng. Usage: make_long_film.sh out.mp4
 set -euo pipefail
 OUT="$1"; TMP="$(mktemp -d)"
 espeak-ng -v en+m3 -w "$TMP/p1.wav" "Hello, this is the first spoken line of the long film test."

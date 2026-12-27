@@ -1,5 +1,3 @@
-// Project archive (.inkbeat.zip) and offline actor package.
-// Manifest records schema version, file list, sizes and CRC32 for integrity.
 import { Project, migrateProject, byId, cueText } from './model';
 import { createZip, readZip, crc32, ZipEntryIn } from './zip';
 import { toSRT, toCSV } from './subtitles';
@@ -26,7 +24,7 @@ export function buildArchive(p: Project, media: Map<string, Uint8Array>, extra: 
   files.push({ path: 'project.json', size: projectJson.length, crc32: crc32(projectJson) });
   for (const m of p.media) {
     const data = media.get(m.id);
-    if (!data) continue; // missing media are recorded as absent; relink later
+    if (!data) continue;
     const path = mediaPath(m.id, m.name);
     entries.push({ name: path, data });
     files.push({ path, size: data.length, crc32: crc32(data), mediaId: m.id });
@@ -63,7 +61,6 @@ export async function parseArchive(zip: Uint8Array): Promise<ParsedArchive> {
   return { project, media, missing, manifest };
 }
 
-/** Offline actor package: script, cue sheet, subtitles, optional reference media. */
 export function buildActorPackage(p: Project, characterId: string | undefined, refMedia: Map<string, Uint8Array>, labels: ScriptLabels = EN_LABELS, lang = 'en'): Uint8Array {
   const f = FPS[p.fps];
   const ch = byId(p.characters, characterId);
@@ -84,7 +81,6 @@ export function buildActorPackage(p: Project, characterId: string | undefined, r
   return createZip(entries);
 }
 
-/** Match returned actor takes "<number>_<cueId>.wav" to cues by stable ID. */
 export function matchReturnedTakes(p: Project, names: string[]): { name: string; cueId?: string }[] {
   return names.map(n => {
     const base = n.split('/').pop() ?? n;

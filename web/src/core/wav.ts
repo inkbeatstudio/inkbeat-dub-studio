@@ -1,7 +1,3 @@
-// RIFF/WAVE codec: PCM 8/16/24/32 and IEEE float 32/64 (incl. EXTENSIBLE).
-// Encoder writes optional BWF `bext` (TimeReference = timeline position).
-// Decoder tolerates truncated files / bogus data sizes (crash-recovered takes).
-
 export interface WavData { sampleRate: number; channels: Float32Array[]; bitDepth: number; float: boolean; repaired: boolean; bext?: BextInfo }
 export interface BextInfo { description: string; originator: string; originatorRef: string; date: string; time: string; timeReference: number }
 export type WavFormat = 'pcm16' | 'pcm24' | 'float32';
@@ -44,7 +40,7 @@ export function encodeWav(channels: Float32Array[], sampleRate: number, format: 
     writeStr(v, b + 330, bext.time ?? now.toISOString().slice(11, 19).replace(/:/g, ':'), 8);
     const tr = Math.max(0, Math.floor(bext.timeReference ?? 0));
     v.setUint32(b + 338, tr % 0x100000000, true); v.setUint32(b + 342, Math.floor(tr / 0x100000000), true);
-    v.setUint16(b + 346, 1, true); // version
+    v.setUint16(b + 346, 1, true);
     o += 8 + bextLen;
   }
   writeStr(v, o, 'data'); v.setUint32(o + 4, dataLen, true); o += 8;
@@ -57,7 +53,7 @@ export function encodeWav(channels: Float32Array[], sampleRate: number, format: 
       if (isFloat) { v.setFloat32(o, x, true); o += 4; continue; }
       x = Math.max(-1, Math.min(1, x));
       if (bytes === 2) {
-        let s = x * 32768 + (dither ? (rnd() - rnd()) : 0);  // TPDF +-1 LSB
+        let s = x * 32768 + (dither ? (rnd() - rnd()) : 0);
         s = Math.max(-32768, Math.min(32767, Math.round(s)));
         v.setInt16(o, s, true); o += 2;
       } else {
@@ -82,7 +78,7 @@ export function decodeWav(input: ArrayBuffer | Uint8Array): WavData {
     if (id === 'fmt ') {
       let tag = v.getUint16(body, true);
       const ch = v.getUint16(body + 2, true), rate = v.getUint32(body + 4, true), align = v.getUint16(body + 12, true), bits = v.getUint16(body + 14, true);
-      if (tag === 0xfffe && len >= 40) tag = v.getUint16(body + 24, true); // EXTENSIBLE subformat
+      if (tag === 0xfffe && len >= 40) tag = v.getUint16(body + 24, true);
       fmt = { tag, ch, rate, bits, align };
     } else if (id === 'bext' && len >= 346) {
       const rd = (a: number, n: number) => { let s = ''; for (let i = 0; i < n && u8[a + i]; i++) s += String.fromCharCode(u8[a + i]); return s; };
@@ -125,7 +121,6 @@ export function decodeWav(input: ArrayBuffer | Uint8Array): WavData {
   return { sampleRate: rate, channels: out, bitDepth: bits, float: isFloat, repaired, bext };
 }
 
-/** Quick header inspection used for export verification. */
 export function inspectWav(u8: Uint8Array): { sampleRate: number; channels: number; bitDepth: number; frames: number; float: boolean } {
   const d = decodeWav(u8);
   return { sampleRate: d.sampleRate, channels: d.channels.length, bitDepth: d.bitDepth, frames: d.channels[0]?.length ?? 0, float: d.float };

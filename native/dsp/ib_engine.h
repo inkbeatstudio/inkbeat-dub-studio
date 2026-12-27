@@ -1,14 +1,8 @@
-// INKBEAT DUB STUDIO — FX chain and timeline mixer engine.
-// Positions are integer samples (carried as double across the C ABI so they
-// are exact up to 2^53). The same engine renders realtime blocks (AudioWorklet)
-// and offline exports, so preview == export for the processing chain.
 #pragma once
 #include "ib_analysis.h"
 
 namespace ib {
 
-// Flat float parameter block shared with JS (Float32Array view). Index map is
-// part of the ABI: keep web/src/engine/fxparams.ts in sync (checked by tests).
 enum FxParam {
   P_HP_ON = 0, P_HP_FREQ,
   P_LP_ON, P_LP_FREQ,
@@ -56,7 +50,6 @@ struct FxChain {
     commit();
   }
   void destroy() { dly.destroy(); rev.destroy(); lim.destroy(); }
-  // Clamp parameters into safe ranges and recompute coefficients.
   void commit() {
     float* p = params;
     for (int i = 0; i < P_COUNT; ++i) if (!(p[i] == p[i])) p[i] = 0;
@@ -81,7 +74,7 @@ struct FxChain {
     sat.drive = (p[P_SAT_DRIVE] = clampf(p[P_SAT_DRIVE], 0, 36)); sat.mix = (p[P_SAT_MIX] = clampf(p[P_SAT_MIX], 0, 1));
     dly.timeMs = (p[P_DLY_TIME] = clampf(p[P_DLY_TIME], 1, 1990)); dly.feedback = (p[P_DLY_FB] = clampf(p[P_DLY_FB], 0, 0.95f)); dly.mix = (p[P_DLY_MIX] = clampf(p[P_DLY_MIX], 0, 1));
     rev.size = (p[P_REV_SIZE] = clampf(p[P_REV_SIZE], 0, 1)); rev.damp = (p[P_REV_DAMP] = clampf(p[P_REV_DAMP], 0, 1)); rev.mix = (p[P_REV_MIX] = clampf(p[P_REV_MIX], 0, 1)); rev.predelayMs = (p[P_REV_PRE] = clampf(p[P_REV_PRE], 0, 240));
-    if (on(P_DLY_ON)) dly.ensure();   // allocate outside the audio callback
+    if (on(P_DLY_ON)) dly.ensure();
     if (on(P_REV_ON)) rev.ensure();
     lim.ceilingDb = (p[P_LIM_CEIL] = clampf(p[P_LIM_CEIL], -24, 0)); lim.releaseMs = (p[P_LIM_REL] = clampf(p[P_LIM_REL], 5, 2000));
     p[P_OUT_GAIN] = clampf(p[P_OUT_GAIN], -60, 24);
@@ -108,7 +101,6 @@ struct FxChain {
     if (og != 1.0f) for (int i = 0; i < n; ++i) { L[i] *= og; R[i] *= og; }
     if (on(P_LIM_ON)) lim.process(L, R, n);
   }
-  // Static EQ response (HP/LP/EQ bands) in dB at frequency f.
   double responseDb(double f) const {
     double db = 0;
     if (on(P_HP_ON)) db += biquadMagDb(hp.c, fs, f);
@@ -120,18 +112,17 @@ struct FxChain {
 
 struct Clip {
   int track, buffer;
-  double start, srcOffset, length;  // samples
-  float gain;                       // linear
-  int fadeIn, fadeOut;              // samples
+  double start, srcOffset, length;
+  float gain;
+  int fadeIn, fadeOut;
   int muted;
 };
 
 struct Buffer {
-  float* L = nullptr; float* R = nullptr;  // R may equal L (mono)
+  float* L = nullptr; float* R = nullptr;
   int frames = 0; bool owned = false;
 };
 
-// A breakpoint curve (sample position, value), linear between points, held before the first and after the last.
 struct Lane {
   double* pos = nullptr; float* val = nullptr; int n = 0;
   void clear() { if (pos) { dealloc(pos); dealloc(val); } pos = nullptr; val = nullptr; n = 0; }
@@ -155,21 +146,19 @@ struct Lane {
 };
 
 struct Track {
-  float gain = 1, pan = 0;  // pan -1..1
-  // Pan automation (absolute pan -1..1). Evaluated at the end of each block; the per-block gain ramp smooths it.
+  float gain = 1, pan = 0;
   Lane panLane;
   int mute = 0, solo = 0, phase = 0, active = 0, fresh = 1;
-  float send[2] = {0, 0}, curSend[2] = {0, 0};  // post-fader aux sends (linear)  // fresh: jump gains (no ramp) on first block
-  float curGainL = 1, curGainR = 1;  // smoothed
+  float send[2] = {0, 0}, curSend[2] = {0, 0};
+  float curGainL = 1, curGainR = 1;
   FxChain fx;
   float peakL = 0, peakR = 0, rms = 0;
-  // Volume automation: points (sample position, dB), linear in dB between points.
   double* autoPos = nullptr; float* autoDb = nullptr; int autoN = 0;
   void clearAutomation() { if (autoPos) { dealloc(autoPos); dealloc(autoDb); } autoPos = nullptr; autoDb = nullptr; autoN = 0; }
   bool setAutomation(const double* pos, const float* db, int n) {
     clearAutomation();
     if (n <= 0) return true;
-    for (int i = 1; i < n; ++i) if (pos[i] < pos[i - 1]) return false;   // must be sorted
+    for (int i = 1; i < n; ++i) if (pos[i] < pos[i - 1]) return false;
     autoPos = allocArray<double>(n); autoDb = allocArray<float>(n);
     if (!autoPos || !autoDb) { clearAutomation(); return false; }
     for (int i = 0; i < n; ++i) { autoPos[i] = pos[i]; autoDb[i] = clampf(db[i], -96, 24); }
@@ -234,7 +223,6 @@ struct Engine {
     if (clipCount >= kMaxClips || c.track < 0 || c.track >= kMaxTracks || c.buffer < 0 || c.buffer >= kMaxBuffers) return -1;
     clips[clipCount] = c; tracks[c.track].active = 1; return clipCount++;
   }
-  // Render [pos, pos+n) into outL/outR. n may exceed maxBlock (chunked).
   void render(double pos, int n, float* outL, float* outR) {
     if (pos != expectedPos) resetState();
     int done = 0;
@@ -264,7 +252,7 @@ struct Engine {
         const int i0 = cs > pos ? (int)(cs - pos) : 0;
         const int i1 = ce < pos + n ? (int)(ce - pos) : n;
         for (int i = i0; i < i1; ++i) {
-          const double rel = pos + i - cs;           // offset inside clip
+          const double rel = pos + i - cs;
           const long long src = (long long)(rel + c.srcOffset);
           if (src < 0 || src >= b.frames) continue;
           float g = c.gain;
@@ -280,7 +268,6 @@ struct Engine {
         for (int i = 0; i < n; ++i) { const float g = dbToLin(t.automationDb(pos + i, seg)); tl[i] *= g; tr[i] *= g; }
       }
       const bool audible = !t.mute && (!anySolo || t.solo);
-      // Constant-power pan law (-3 dB centre), smoothed per block.
       const double a = (clampf(t.panLane.n > 0 ? t.panLane.at(pos + n) : t.pan, -1, 1) + 1) * kPi / 4;
       float tgL = audible ? (float)(t.gain * ib::cos(a) * 1.41421356) : 0.f;
       float tgR = audible ? (float)(t.gain * ib::sin(a) * 1.41421356) : 0.f;
@@ -321,4 +308,4 @@ struct Engine {
   }
 };
 
-}  // namespace ib
+}

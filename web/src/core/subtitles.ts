@@ -1,6 +1,3 @@
-// Subtitle formats: SRT, WebVTT, ASS/SSA (Dialogue events), CSV cue sheets.
-// Times are converted to integer samples at `rate`. Parsers are tolerant
-// (BOM, CRLF, comma/dot ms) and report skipped blocks instead of throwing.
 import { SubtitleCue, uid } from './model';
 
 export interface ParseResult { cues: SubtitleCue[]; errors: string[]; format: 'srt' | 'vtt' | 'ass' | 'unknown' }
@@ -9,7 +6,6 @@ const msToS = (ms: number, rate: number) => Math.round((ms * rate) / 1000);
 const sToMs = (s: number, rate: number) => Math.round((s * 1000) / rate);
 
 function parseClock(t: string): number | null {
-  // h:mm:ss,mmm | mm:ss.mmm | h:mm:ss.cc (ASS centiseconds)
   const m = /^\s*(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?\s*$/.exec(t);
   if (!m) return null;
   const h = Number(m[1] ?? 0), mi = Number(m[2]), s = Number(m[3]);
@@ -45,7 +41,6 @@ export function parseSubtitles(text: string, rate: number, detectSpeakers = fals
 }
 
 function splitSpeaker(text: string): { text: string; speaker?: string } {
-  // "NAME: line" convention (single upper/capitalized token or [Name])
   const m = /^\s*(?:\[([^\]]{1,40})\]|([A-ZА-ЯІЇЄҐ][\p{L}\-' ]{0,30}):)\s+(.+)$/su.exec(text);
   if (m && !/^\d/.test(m[1] ?? m[2])) return { speaker: (m[1] ?? m[2]).trim(), text: m[3] };
   return { text };
@@ -147,7 +142,6 @@ export function toASS(cues: SubtitleCue[], rate: number, title = 'INKBEAT export
   return head + ev + '\n';
 }
 
-// ---- editing ---------------------------------------------------------------
 export function shiftCues(cues: SubtitleCue[], deltaSamples: number): SubtitleCue[] {
   return cues.map(c => ({ ...c, start: Math.max(0, c.start + deltaSamples), end: Math.max(1, c.end + deltaSamples) }));
 }
@@ -169,7 +163,6 @@ export function mergeCues(a: SubtitleCue, b: SubtitleCue): SubtitleCue {
   return { ...x, end: Math.max(x.end, y.end), text: `${x.text}\n${y.text}`.trim() };
 }
 
-// ---- checks ----------------------------------------------------------------
 export interface SubIssue { cueId: string; kind: 'cps' | 'overlap' | 'short' | 'long-line' | 'lines' | 'empty' | 'gap'; message: string; severity: 'warning' | 'error' }
 export interface SubRules { maxCps: number; minDurMs: number; maxLineLen: number; maxLines: number; minGapMs: number }
 export const DEFAULT_SUB_RULES: SubRules = { maxCps: 17, minDurMs: 833, maxLineLen: 42, maxLines: 2, minGapMs: 80 };
@@ -209,7 +202,6 @@ export function searchReplace(cues: SubtitleCue[], find: string, replace: string
   return { cues: out, count };
 }
 
-// ---- CSV -------------------------------------------------------------------
 export function csvEscape(v: unknown): string {
   const s = String(v ?? '');
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;

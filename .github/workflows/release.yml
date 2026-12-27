@@ -1,9 +1,3 @@
-# Builds the desktop apps (Windows installer, macOS dmg, Linux AppImage/deb) and the Android APK.
-#  - every push to main / feature/**: builds everything to prove it still builds (installers are not
-#    kept, to stay inside the Actions storage quota; only the small APK is kept for 3 days);
-#  - pushing a tag vX.Y.Z, or "Run workflow" with release=true: also publishes GitHub release vX.Y.Z
-#    (version from version.json). The release stays a draft until every file is uploaded, so installed
-#    apps never see a half-made release.
 name: Release
 on:
   push:
@@ -77,7 +71,6 @@ jobs:
           $dir = 'C:\InkbeatTest'
           Start-Process $exe -ArgumentList '/S', "/D=$dir" -Wait
           if (!(Test-Path "$dir\INKBEAT DUB STUDIO.exe")) { throw "not installed into $dir" }
-          # Launch the installed app: every module must load (an error dialog would hang it until the timeout).
           function Test-Launch($label) {
             $env:INKBEAT_SELFTEST = 'start'
             $p = Start-Process "$dir\INKBEAT DUB STUDIO.exe" -PassThru
@@ -163,7 +156,6 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb poppler-utils fonts-dejavu-core >/dev/null
           node scripts/make_actor_script.mjs "$RUNNER_TEMP/script.html"
           cd desktop
-          # The packaged app (not the sources) must start and render the PDF.
           bin=release/linux-unpacked/inkbeat-dub-studio
           INKBEAT_SELFTEST=start timeout 90 xvfb-run -a "$bin" --no-sandbox
           INKBEAT_SELFTEST_PDF="$RUNNER_TEMP/script.html::$RUNNER_TEMP/script.pdf" timeout 90 xvfb-run -a "$bin" --no-sandbox
@@ -248,8 +240,6 @@ jobs:
         run: gh release upload "$TAG" "$RUNNER_TEMP"/INKBEAT-DUB-STUDIO-*.apk --clobber
 
   publish:
-    # macOS runners are sometimes unavailable for a long time (GitHub capacity); the release is published as soon as
-    # Windows, Linux and Android are ready, and the macOS files are added to it when that job finishes.
     needs: [web, windows, linux, android]
     if: github.ref_type == 'tag' || github.event.inputs.release == 'true'
     runs-on: ubuntu-latest

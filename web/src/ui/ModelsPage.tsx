@@ -68,7 +68,6 @@ export function ModelsPage() {
   );
 }
 
-/** Desktop app: where the optional models are stored (the install folder, chosen in the installer). */
 function ModelsFolder() {
   const d = window.inkbeatDesktop;
   const [info, setInfo] = useState<{ dir: string; nextToApp: boolean; bytes: number } | null>(null);

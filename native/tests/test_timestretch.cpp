@@ -3,7 +3,6 @@
 using namespace ib;
 
 static double pitchHz(const std::vector<float>& y, double fs, int a, int b) {
-  // zero-crossing rate on a clean tone
   int zc = 0; for (int i = a + 1; i < b; ++i) if ((y[i - 1] < 0) != (y[i] < 0)) ++zc;
   return zc / 2.0 / ((b - a) / fs);
 }
@@ -19,7 +18,7 @@ TEST(stretch_changes_length_not_pitch) {
     CHECK(std::abs(m - (int)(n * f)) <= 1);
     CHECK_NEAR(pitchHz(y, fs, 4800, m - 4800), 200.0, 3.0);
     double e = 0; for (int i = 4800; i < m - 4800; ++i) e += y[i] * y[i];
-    CHECK_NEAR(ibt::db(std::sqrt(e / (m - 9600)) / (0.5 / std::sqrt(2.0))), 0.0, 1.0);   // level kept
+    CHECK_NEAR(ibt::db(std::sqrt(e / (m - 9600)) / (0.5 / std::sqrt(2.0))), 0.0, 1.0);
   }
 }
 

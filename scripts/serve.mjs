@@ -1,4 +1,3 @@
-// Minimal static server for dist/ (dev/CI alternative to serve.ps1). Binds 127.0.0.1 only.
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { join, normalize, extname, dirname } from 'node:path';

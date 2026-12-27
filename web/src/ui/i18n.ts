@@ -1,4 +1,3 @@
-// UI strings are written in English in code; Ukrainian translations live in ua.ts.
 import { store } from '../app/store';
 import { UA } from './ua';
 

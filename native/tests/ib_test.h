@@ -1,4 +1,3 @@
-// Minimal self-contained test harness (no external deps).
 #pragma once
 #include <cmath>
 #include <cstdio>
@@ -37,7 +36,7 @@ inline std::vector<float> noise(double amp, int n, unsigned seed = 1) {
 inline double peak(const float* x, int a, int b) { double p = 0; for (int i = a; i < b; ++i) p = std::fmax(p, std::fabs(x[i])); return p; }
 inline double rms(const float* x, int a, int b) { double s = 0; for (int i = a; i < b; ++i) s += (double)x[i] * x[i]; return std::sqrt(s / (b - a)); }
 inline double db(double lin) { return 20 * std::log10(lin + 1e-30); }
-}  // namespace ibt
+}
 
 #define TEST(name) static void name(); static ibt::Reg reg_##name(#name, name); static void name()
 #define CHECK(cond) do { if (!(cond)) { std::printf("  check failed: %s (%s:%d)\n", #cond, __FILE__, __LINE__); ibt::failures()++; } } while (0)

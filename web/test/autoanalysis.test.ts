@@ -6,7 +6,6 @@ const voice = (f0: number, sec: number, seed = 1) => {
   let s = seed; const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647 - 0.5);
   return Float32Array.from({ length: Math.round(sec * R) }, (_, i) => {
     const t = i / R, vib = 1 + 0.01 * Math.sin(2 * Math.PI * 5 * t);
-    // harmonic-rich "voice": fundamental + 3 harmonics + a little noise
     return 0.3 * (Math.sin(2 * Math.PI * f0 * vib * t) + 0.5 * Math.sin(4 * Math.PI * f0 * vib * t) + 0.3 * Math.sin(6 * Math.PI * f0 * vib * t)) + 0.01 * rnd();
   });
 };

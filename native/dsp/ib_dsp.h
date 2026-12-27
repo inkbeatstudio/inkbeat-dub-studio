@@ -1,18 +1,14 @@
-// INKBEAT DUB STUDIO — shared DSP building blocks (own implementation).
-// All processors are stereo-aware, allocation-free after init(), NaN-protected.
 #pragma once
 #include "ib_platform.h"
 
 namespace ib {
 
-// ---------------------------------------------------------------- Biquad ----
 enum FilterType { kPeak = 0, kLowShelf = 1, kHighShelf = 2, kLowPass = 3, kHighPass = 4, kNotch = 5, kBandPass = 6 };
 
 struct BiquadCoefs {
   double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
 };
 
-// RBJ Audio EQ Cookbook formulas.
 inline BiquadCoefs designBiquad(int type, double fs, double f0, double gainDb, double q) {
   BiquadCoefs c;
   if (fs <= 0) return c;
@@ -56,7 +52,7 @@ inline BiquadCoefs designBiquad(int type, double fs, double f0, double gainDb, d
       b0 = 1; b1 = -2 * cw; b2 = 1;
       a0 = 1 + alpha; a1 = -2 * cw; a2 = 1 - alpha;
       break;
-    case kBandPass:  // constant 0 dB peak gain
+    case kBandPass:
       b0 = alpha; b1 = 0; b2 = -alpha;
       a0 = 1 + alpha; a1 = -2 * cw; a2 = 1 - alpha;
       break;
@@ -70,7 +66,6 @@ inline BiquadCoefs designBiquad(int type, double fs, double f0, double gainDb, d
   return c;
 }
 
-// Magnitude response in dB of a biquad at frequency f.
 inline double biquadMagDb(const BiquadCoefs& c, double fs, double f) {
   const double w = 2.0 * kPi * f / fs;
   const double cw = ib::cos(w), sw = ib::sin(w), c2 = ib::cos(2 * w), s2 = ib::sin(2 * w);
@@ -80,7 +75,7 @@ inline double biquadMagDb(const BiquadCoefs& c, double fs, double f) {
   return 10.0 * ib::log(mag2 + 1e-30) / 2.302585092994046;
 }
 
-struct Biquad {  // Transposed Direct Form II, double state, 2 channels
+struct Biquad {
   BiquadCoefs c;
   double z1[2] = {0, 0}, z2[2] = {0, 0};
   void reset() { z1[0] = z1[1] = z2[0] = z2[1] = 0; }
@@ -93,7 +88,6 @@ struct Biquad {  // Transposed Direct Form II, double state, 2 channels
   }
 };
 
-// One-pole DC blocker: y = x - x1 + R*y1
 struct DcBlocker {
   float x1[2] = {0, 0}, y1[2] = {0, 0}, R = 0.9995f;
   void init(double fs) { R = (float)(1.0 - (2.0 * kPi * 10.0 / fs)); }
@@ -110,12 +104,10 @@ inline float timeCoef(double fs, double ms) {
   return (float)ib::exp(-1.0 / (fs * ms * 0.001));
 }
 
-// ----------------------------------------------------------- Compressor ----
-// Feed-forward, stereo-linked peak detector, soft knee, gain smoothing in dB.
 struct Compressor {
   double fs = 48000;
   float threshold = -18, ratio = 3, knee = 6, makeup = 0;
-  float aAtt = 0, aRel = 0, env = 0;  // env: current gain change in dB (<=0)
+  float aAtt = 0, aRel = 0, env = 0;
   float lastGr = 0;
   void init(double sr) { fs = sr; setTimes(10, 120); }
   void setTimes(float attackMs, float releaseMs) { aAtt = timeCoef(fs, attackMs); aRel = timeCoef(fs, releaseMs); }
@@ -147,7 +139,6 @@ struct Compressor {
   }
 };
 
-// --------------------------------------------------------------- Gate ----
 struct Gate {
   double fs = 48000;
   float threshold = -50, rangeDb = -40;
@@ -173,8 +164,6 @@ struct Gate {
   }
 };
 
-// ------------------------------------------------------------ De-esser ----
-// Wideband de-esser: band-passed sidechain drives gain reduction.
 struct DeEsser {
   double fs = 48000;
   float freq = 6500, threshold = -28, ratio = 4;
@@ -200,8 +189,6 @@ struct DeEsser {
   }
 };
 
-// ------------------------------------------------------------- Limiter ----
-// Look-ahead peak limiter with a hard safety clip at the ceiling.
 struct Limiter {
   double fs = 48000;
   float ceilingDb = -1.0f, releaseMs = 80;
@@ -225,11 +212,10 @@ struct Limiter {
     for (int i = 0; i < n; ++i) {
       const float inPeak = maxf((float)fabs(L[i]), (float)fabs(R[i]));
       peakBuf[pos] = inPeak;
-      // peak over look-ahead window (window is small: O(look))
       float wmax = 0;
       for (int k = 0; k < look; ++k) wmax = peakBuf[k] > wmax ? peakBuf[k] : wmax;
       const float target = wmax > ceil ? ceil / wmax : 1.0f;
-      if (target < gain) gain = target;  // instant attack on look-ahead peak
+      if (target < gain) gain = target;
       else gain = aRel * gain + (1 - aRel) * target;
       const float dl = buf[0][pos], dr = buf[1][pos];
       buf[0][pos] = L[i]; buf[1][pos] = R[i];
@@ -243,9 +229,8 @@ struct Limiter {
   int latency() const { return look; }
 };
 
-// --------------------------------------------------------- Saturation ----
 struct Saturation {
-  float drive = 0, mix = 1;  // drive dB
+  float drive = 0, mix = 1;
   void process(float* L, float* R, int n) {
     const float g = dbToLin(drive);
     const float norm = 1.0f / (float)tanh_(g);
@@ -261,7 +246,6 @@ struct Saturation {
   }
 };
 
-// -------------------------------------------------------------- Delay ----
 struct Delay {
   double fs = 48000;
   float timeMs = 250, feedback = 0.3f, mix = 0.2f;
@@ -288,8 +272,6 @@ struct Delay {
   }
 };
 
-// ------------------------------------------------------------- Reverb ----
-// Schroeder/Moorer-style: 8 damped combs + 4 allpasses per channel.
 struct Reverb {
   static constexpr int kCombs = 8, kAll = 4;
   double fs = 48000;
@@ -365,8 +347,6 @@ struct Reverb {
   }
 };
 
-// ---------------------------------------------------------------- FFT ----
-// In-place iterative radix-2 complex FFT. n must be a power of two.
 inline void fft(float* re, float* im, int n, bool inverse) {
   for (int i = 1, j = 0; i < n; ++i) {
     int bit = n >> 1;
@@ -391,4 +371,4 @@ inline void fft(float* re, float* im, int n, bool inverse) {
   if (inverse) for (int i = 0; i < n; ++i) { re[i] /= n; im[i] /= n; }
 }
 
-}  // namespace ib
+}

@@ -1,5 +1,3 @@
-// Simple mode: three steps (Video → Voice-over → Finished video), everything else automatic.
-// A first-time user only has to drop a video; projects, analysis, cues and voices are created for them.
 import { useEffect, useState } from 'preact/hooks';
 import { store, useStore, importFiles, openProject, finishTour, setUi, AnalysisStep, Workspace, toast, runAutoPrepare, edit } from '../app/store';
 import { pickFiles, downloadBytes } from '../app/media';
@@ -13,7 +11,6 @@ import { getKeys, keyName } from '../app/keymap';
 const ACCEPT = 'video/*,audio/*,.srt,.vtt,.ass,.ssa,.mkv,.mov';
 const chooseAndImport = async () => { const f = await pickFiles(ACCEPT, true); if (f.length) await importFiles(f); };
 
-// ---------- stepper (replaces the 16 tabs in simple mode) ----------
 const STEPS: [Workspace, string, string][] = [['home', '1', 'Video'], ['studio', '2', 'Voice-over'], ['export', '3', 'Finished video']];
 export function Stepper() {
   const ws = useStore(s => s.workspace);
@@ -37,7 +34,6 @@ export function Stepper() {
   );
 }
 
-// ---------- first-run tour ----------
 const TOUR: [string, string, string][] = [
   ['🎬', 'Add a video', 'Drop a film or episode into the window. The program finds the lines, the voices and the scene changes by itself.'],
   ['🎙', 'Record your voice', 'Pick a line and press the red button. Speak while the video plays; the text runs on the band below it.'],
@@ -68,7 +64,6 @@ export function Tour() {
   );
 }
 
-// ---------- analysis checklist ----------
 const STEP_LABEL: Record<AnalysisStep['id'], string> = {
   import: 'Opening the video', decode: 'Unpacking the sound', speech: 'Finding speech', voices: 'Telling voices apart', scenes: 'Finding scene changes', cues: 'Creating lines to record',
 };
@@ -86,7 +81,6 @@ export function StepList({ steps }: { steps: AnalysisStep[] }) {
   );
 }
 
-// ---------- step 1: video ----------
 export function SimpleHome() {
   const p = useStore(s => s.project);
   const projects = useStore(s => s.projects);
@@ -168,7 +162,6 @@ export function SimpleHome() {
   );
 }
 
-// ---------- optional: text of the lines (speech recognition + translation), one click ----------
 type TStep = { label: string; state: 'wait' | 'run' | 'done' | 'error'; f?: number };
 function TextAssist() {
   const p = useStore(s => s.project)!;
@@ -222,7 +215,6 @@ function TextAssist() {
   );
 }
 
-// ---------- optional: background without the original voices ----------
 export function VoiceRemoval({ compact = false }: { compact?: boolean }) {
   const p = useStore(s => s.project)!;
   const [f, setF] = useState<number | null>(null);
@@ -265,12 +257,11 @@ function overall(steps: AnalysisStep[]): number {
   return counted.reduce((a, s) => a + (s.state === 'done' ? 1 : s.state === 'run' ? (s.f ?? 0.3) : 0), 0) / counted.length;
 }
 
-// ---------- recording helper strip over the studio ----------
 export function RecordHint() {
   const [hide, setHide] = useState(() => { try { return localStorage.getItem('inkbeat.recHint') === '0'; } catch { return false; } });
   const p = useStore(s => s.project);
   if (hide || !p) return null;
-  const close = () => { setHide(true); try { localStorage.setItem('inkbeat.recHint', '0'); } catch { /* private mode */ } };
+  const close = () => { setHide(true); try { localStorage.setItem('inkbeat.recHint', '0'); } catch { } };
   return (
     <div class="rec-hint" data-testid="rec-hint">
       <span class="rec-hint-step"><b>1</b> {t('Pick a line in the list')}</span>
@@ -284,7 +275,6 @@ export function RecordHint() {
   );
 }
 
-/** Where the video goes decides how loud it should be (EBU R128 for TV, about -14 LUFS online). */
 function LoudnessChoice() {
   const p = useStore(s => s.project)!;
   const on = p.settings.normalizeExport !== false;
@@ -300,7 +290,6 @@ function LoudnessChoice() {
   );
 }
 
-// ---------- step 3: finished video ----------
 export function SimpleExport() {
   const p = useStore(s => s.project)!;
   const [f, setF] = useState<number | null>(null);

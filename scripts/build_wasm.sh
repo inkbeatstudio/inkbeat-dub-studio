@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Build the shared C++ engine to freestanding wasm32 (no Emscripten needed).
-# Requires clang >= 15 with the wasm32 target and wasm-ld (LLVM).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$ROOT/web/public/ib_engine.wasm}"

@@ -373,7 +373,6 @@ export function Help() {
 
 export { Toggle };
 
-/** Update behaviour: install automatically at launch (default) — while running only a notification. */
 function UpdatesPanel() {
   const [on, setOn] = useState(autoAtLaunchAllowed());
   const st = getUpdateStatus();

@@ -61,7 +61,6 @@ describe('wasm engine (shared C++)', () => {
     expect(f.verified).toBe(true);
     const d = decodeWav(f.bytes);
     expect(d.channels[0].length).toBe(10000);
-    // solo/stem option silences others
     const t2 = E.addTrack(p, 'Other');
     E.addClip(p, { trackId: t2.id, mediaId: 'm1', name: 'c2', start: 0, srcOffset: 0, length: 4800, gainDb: 0, fadeIn: 0, fadeOut: 0, muted: false });
     const stem = renderProject(w, p, () => [pcm], 0, 10000, { soloTrackId: t.id });
@@ -118,7 +117,7 @@ describe('automation + ducking', () => {
     E.addMedia(p, { id: 'v', name: 'v', kind: 'audio', mime: '', size: 0, sampleRate: 48000, channels: 1, frames: 48000, durationSec: 1, source: 'fixture', createdAt: '' });
     E.addClip(p, { trackId: orig.id, mediaId: 'o', name: 'o', start: 0, srcOffset: 0, length: 48000 * 4, gainDb: 0, fadeIn: 0, fadeOut: 0, muted: false });
     E.addClip(p, { trackId: dlg.id, mediaId: 'v', name: 'v', start: 96000, srcOffset: 0, length: 48000, gainDb: 0, fadeIn: 0, fadeOut: 0, muted: true });
-    expect(E.duckingPoints(p, orig.id)).toEqual([]);          // muted dialogue -> no ducking
+    expect(E.duckingPoints(p, orig.id)).toEqual([]);
     p.clips[1].muted = false;
     const pts = E.duckingPoints(p, orig.id, { depthDb: -12, attackMs: 100, releaseMs: 200, padMs: 0 });
     expect(pts).toEqual([{ pos: 91200, db: 0 }, { pos: 96000, db: -12 }, { pos: 144000, db: -12 }, { pos: 153600, db: 0 }]);
@@ -146,7 +145,7 @@ describe('ABI v5: buses + restoration via wasm', () => {
   });
   it('dehum / declick / stretch / pitch / spectrogram bindings', () => {
     const n = 48000;
-    const hum = Float32Array.from({ length: 2 * n }, (_, i) => 0.3 * Math.sin(2 * Math.PI * 60 * i / 48000));  // narrow notch needs ~1 s to settle
+    const hum = Float32Array.from({ length: 2 * n }, (_, i) => 0.3 * Math.sin(2 * Math.PI * 60 * i / 48000));
     const d = w.dehum(hum, 48000, 60);
     expect(d.notches).toBe(8);
     expect(d.out.slice(72000).reduce((m, v) => Math.max(m, Math.abs(v)), 0)).toBeLessThan(0.01);

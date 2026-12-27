@@ -1,5 +1,3 @@
-// Android (Capacitor) export: write the file to the app cache in chunks, then open the system
-// share sheet so the user can save it to Files/Drive or send it. Loaded only inside the native app.
 import { registerPlugin } from '@capacitor/core';
 import { toast } from './store';
 
@@ -11,7 +9,7 @@ interface SharePlugin { share(o: { title?: string; dialogTitle?: string; files?:
 const Filesystem = registerPlugin<FsPlugin>('Filesystem');
 const Share = registerPlugin<SharePlugin>('Share');
 
-const CHUNK = 3 * 1024 * 1024;   // multiple of 3 so each base64 chunk is padding-free
+const CHUNK = 3 * 1024 * 1024;
 
 export function toBase64(bytes: Uint8Array): string {
   let bin = '';

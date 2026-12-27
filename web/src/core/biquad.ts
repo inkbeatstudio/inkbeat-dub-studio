@@ -1,5 +1,3 @@
-// Display-only RBJ biquad magnitude (mirrors ib::designBiquad); cross-checked
-// against the wasm engine response in unit tests.
 import { FX } from '../engine/fxparams';
 
 export function designBiquad(type: number, fs: number, f0: number, gainDb: number, q: number) {
@@ -25,7 +23,6 @@ export function magDb(c: ReturnType<typeof designBiquad>, fs: number, f: number)
   return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di + 1e-30) + 1e-30);
 }
 
-/** Combined static response (HP, LP, 4 EQ bands) of an FX parameter block. */
 export function chainResponseDb(p: number[], fs: number, f: number): number {
   let db = 0;
   if (p[FX.HP_ON] > 0.5) db += magDb(designBiquad(4, fs, p[FX.HP_FREQ], 0, 0.707), fs, f);

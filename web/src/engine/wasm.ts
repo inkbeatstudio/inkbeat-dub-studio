@@ -1,5 +1,3 @@
-// Typed wrapper over ib_engine.wasm (shared C++ engine). Works in browsers,
-// AudioWorkletGlobalScope and Node (unit tests).
 import { FX_COUNT } from './fxparams';
 
 export const ABI_VERSION = 6;
@@ -52,13 +50,11 @@ export class IbWasm {
       : (await WebAssembly.instantiate(bytes, mathImports)).instance;
     return new IbWasm((inst as WebAssembly.Instance).exports as unknown as IbExports);
   }
-  get f32() { return new Float32Array(this.x.memory.buffer); }  // re-create after any allocation
+  get f32() { return new Float32Array(this.x.memory.buffer); }
   alloc(floats: number): number { const p = this.x.ib_malloc(floats * 4); if (!p) throw new Error('wasm out of memory'); return p; }
   free(p: number) { this.x.ib_free(p); }
   write(ptr: number, data: Float32Array) { this.f32.set(data, ptr >> 2); }
   read(ptr: number, n: number): Float32Array { return this.f32.slice(ptr >> 2, (ptr >> 2) + n); }
-  /** Anti-aliased resample (C++ polyphase sinc, SIMD). Long audio is processed in chunks so wasm
-   *  memory stays small (a 2-hour film never needs more than ~2 x 30 s of samples inside wasm). */
   resampleTo(x: Float32Array, from: number, to: number, onProgress?: (f: number) => void): Float32Array {
     if (from === to) return x;
     const ratio = from / to, total = Math.floor(x.length / ratio + 1e-9);
@@ -78,7 +74,6 @@ export class IbWasm {
     } finally { this.free(px); this.free(py); }
     return y;
   }
-  /** Speech time-stretch, pitch preserved; both channels share frame positions (stereo stays coherent). */
   stretchStereo(l: Float32Array, r: Float32Array | null, rate: number, factor: number): Float32Array[] {
     const n = l.length, m = Math.round(n * factor) + 8;
     const pl = this.alloc(n), pr = r ? this.alloc(n) : 0, ol = this.alloc(m), or = r ? this.alloc(m) : 0;
@@ -88,7 +83,6 @@ export class IbWasm {
       return r ? [this.read(ol, got), this.read(or, got)] : [this.read(ol, got)];
     } finally { this.free(pl); this.free(ol); if (r) { this.free(pr); this.free(or); } }
   }
-  /** Resample `count` outputs of x where output i sits at input position start + i * from / to. */
   resampleWindow(x: Float32Array, from: number, to: number, start: number, count: number): Float32Array {
     const px = this.alloc(x.length || 1), py = this.alloc(count || 1);
     try { this.write(px, x); const got = this.x.ib_resample_sinc(px, x.length, from, to, start, py, count); return this.read(py, got); }
@@ -168,7 +162,6 @@ export class IbWasm {
   createEngine(rate: number, block = 128): IbEngine { return new IbEngine(this, rate, block); }
 }
 
-/** Handle to one native Engine instance. */
 export class IbEngine {
   readonly ptr: number;
   private outL = 0; private outR = 0; private outCap = 0;
@@ -179,7 +172,6 @@ export class IbEngine {
     this.meterPtr = w.alloc(w.x.ib_max_tracks() * 4 + 4 + 4);
   }
   destroy() { const x = this.w.x; x.ib_engine_destroy(this.ptr); if (this.outL) { x.ib_free(this.outL); x.ib_free(this.outR); } x.ib_free(this.meterPtr); }
-  /** Copy PCM into an engine-owned buffer; returns buffer id. */
   loadBuffer(chs: Float32Array[]): number {
     const x = this.w.x;
     const id = x.ib_engine_buffer_alloc(this.ptr, chs[0].length, chs.length > 1 ? 2 : 1);
@@ -231,7 +223,6 @@ export class IbEngine {
     if (this.outL) { x.ib_free(this.outL); x.ib_free(this.outR); }
     this.outL = this.w.alloc(n); this.outR = this.w.alloc(n); this.outCap = n;
   }
-  /** Render into provided arrays (no allocation on the JS side when reused). */
   renderInto(pos: number, L: Float32Array, R: Float32Array) {
     const n = L.length;
     this.ensureOut(n);

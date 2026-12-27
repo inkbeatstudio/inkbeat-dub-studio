@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import { assessTake, bestTake, lengthCheck, speakSeconds, syllables } from '../src/core/takeqc';
 
 const R = 48000;
-/** clip: `pre` s of room noise, then speech-like tone burst of `len` s at `amp`, then `post` s noise */
 function take(pre: number, len: number, post: number, amp = 0.3, noise = 0.0005) {
   const n = Math.round((pre + len + post) * R), x = new Float32Array(n);
   let seed = 1; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5);

@@ -1,4 +1,3 @@
-// Keyboard shortcuts overlay ("?" key or the button in Help/top bar).
 import { useEffect, useState } from 'preact/hooks';
 import { getKeys, setKey, resetKeys, keyName, KEY_LABELS, KeyAction } from '../app/keymap';
 import { store, useStore } from '../app/store';
@@ -14,8 +13,6 @@ export function Shortcuts() {
   const open = useStore(s => s.shortcuts);
   const [, bump] = useState(0);
   const [wait, setWaitState] = useState<KeyAction | null>(null);
-  // The capture listener is permanent and reads the waiting action from a module variable, so a key
-  // pressed right after clicking "Change" is never missed (effects run after paint).
   const setWait = (a: KeyAction | null) => { waiting = a; setWaitState(a); };
   useEffect(() => {
     const grab = (e: KeyboardEvent) => {

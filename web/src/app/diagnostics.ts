@@ -1,5 +1,3 @@
-// Diagnostic report the user can save and send on purpose (nothing is sent automatically).
-// Contains versions, device class, timings and recent errors — no media, no texts, no file names.
 import { store, runtime } from './store';
 import { APP_VERSION, detectPlatform } from './updates';
 
@@ -7,7 +5,6 @@ const errors: { at: string; msg: string }[] = [];
 const timings: { at: string; what: string; ms: number; detail?: string }[] = [];
 export function noteTiming(what: string, ms: number, detail?: string) { timings.push({ at: new Date().toISOString(), what, ms: Math.round(ms), detail }); if (timings.length > 50) timings.shift(); }
 
-/** Keep the last 30 errors (messages only). */
 export function installErrorLog() {
   const push = (msg: string) => { errors.push({ at: new Date().toISOString(), msg: msg.replace(/[\w.-]+\.(mp4|mov|mkv|webm|wav|srt|vtt)/gi, '<file>').slice(0, 300) }); if (errors.length > 30) errors.shift(); };
   addEventListener('error', e => push(String(e.message)));

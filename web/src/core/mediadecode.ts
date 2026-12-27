@@ -1,7 +1,3 @@
-// Fast media analysis with WebCodecs (hardware decoders where available), usable in workers:
-//  - scene cuts from keyframes only (each keyframe decodes on its own), refined inside a GOP
-//    only where a change was found;
-//  - streaming audio decode to 16 kHz mono for speech analysis, with bounded memory.
 import { DemuxTrack, DemuxSample, readSamples } from './demux';
 import type { IbWasm } from '../engine/wasm';
 
@@ -10,7 +6,6 @@ export interface Stop { cancelled: boolean; paused?: boolean }
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 async function gate(stop?: Stop) { while (stop?.paused && !stop.cancelled) await sleep(150); return !!stop?.cancelled; }
 
-// ---------- video ----------
 const SIG_W = 8, SIG_H = 4;
 type Canvas2D = OffscreenCanvasRenderingContext2D;
 function signer() {
@@ -31,11 +26,10 @@ export async function videoConfig(t: DemuxTrack): Promise<VideoDecoderConfig | n
     if ((await VideoDecoder.isConfigSupported(cfg)).supported) return cfg;
     const sw = { ...cfg, hardwareAcceleration: 'no-preference' as const };
     if ((await VideoDecoder.isConfigSupported(sw)).supported) return sw;
-  } catch { /* unsupported codec string */ }
+  } catch { }
   return null;
 }
 
-/** Decode the given samples (decode order) and return frame signatures in presentation order. */
 async function decodeSignatures(blob: Blob, t: DemuxTrack, cfg: VideoDecoderConfig, samples: DemuxSample[], onDone?: (n: number) => void, stop?: Stop): Promise<{ sigs: Float32Array[]; times: number[] }> {
   const sign = signer();
   const got: { t: number; s: Float32Array }[] = [];
@@ -57,8 +51,6 @@ async function decodeSignatures(blob: Blob, t: DemuxTrack, cfg: VideoDecoderConf
 
 export const sigDiff = (a: Float32Array, b: Float32Array) => { let d = 0; for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]); return d / a.length; };
 
-/** Scene cuts (seconds). `detect` turns a signature sequence into cut times (same detector as the
- *  playback scan). Candidate changes between two keyframes are refined by decoding that GOP. */
 export async function keyframeSceneCuts(blob: Blob, t: DemuxTrack, detect: (sigs: Float32Array[], times: number[]) => number[], onProgress?: (f: number) => void, stop?: Stop): Promise<number[] | null> {
   const cfg = await videoConfig(t);
   if (!cfg) return null;
@@ -75,9 +67,7 @@ export async function keyframeSceneCuts(blob: Blob, t: DemuxTrack, detect: (sigs
     const k = keyTimes.findIndex(x => x >= c - 1e-3);
     if (k <= 0) { cuts.push(c); continue; }
     const gap = keyTimes[k] - keyTimes[k - 1];
-    // Encoders put an extra keyframe at a scene change: a short, irregular GOP ending at the change.
     if (gap < 0.8 * medianGap) { cuts.push(keyTimes[k]); continue; }
-    // Otherwise decode that GOP (from the earlier keyframe to the later one) and find the exact frame.
     const i0 = t.samples.indexOf(keys[k - 1]), i1 = t.samples.indexOf(keys[k]);
     const g = await decodeSignatures(blob, t, cfg, t.samples.slice(i0, i1 + 1), undefined, stop);
     let best = -1, at = keyTimes[k];
@@ -89,14 +79,11 @@ export async function keyframeSceneCuts(blob: Blob, t: DemuxTrack, detect: (sigs
   return cuts;
 }
 
-// ---------- audio ----------
-/** Streaming resampler on top of the C++ sinc kernel: memory stays at a few seconds of audio. */
 export class StreamResampler {
   private pend = new Float32Array(0); private inBase = 0; private g = 0; private parts: Float32Array[] = []; private total = 0;
   private queue: Float32Array[] = []; private queued = 0;
   private readonly ratio: number;
   constructor(private w: IbWasm, private from: number, private to = 16000) { this.ratio = from / to; }
-  /** Cheap: chunks are only collected; one concatenation per ~10 s of audio. */
   push(x: Float32Array) {
     this.queue.push(x); this.queued += x.length;
     if (this.queued > this.from * 10) this.run(false);
@@ -123,13 +110,9 @@ export class StreamResampler {
     for (const [i, p] of this.parts.entries()) { const from = i === 0 ? this.partOff : 0; out.set(p.subarray(from), o); o += p.length - from; }
     return out;
   }
-  // incremental reading (export): parts are consumed from the front
   private readPos = 0; private partOff = 0;
-  /** Samples resampled and not read yet. */
   available() { return this.total - this.readPos; }
-  /** Flush the tail at the end of the input (then everything is available). */
   end() { this.run(true); }
-  /** Read up to n samples (fewer only at the very end). */
   read(n: number): Float32Array {
     const out = new Float32Array(Math.min(n, this.available())); let o = 0;
     while (o < out.length) {
@@ -142,7 +125,6 @@ export class StreamResampler {
   }
 }
 
-/** Streaming stereo decode of an audio track at `rate`, read block by block (bounded memory). */
 export function audioStream(blob: Blob, t: DemuxTrack, w: IbWasm, rate: number) {
   const cfg: AudioDecoderConfig = { codec: t.codec, sampleRate: t.sampleRate ?? 48000, numberOfChannels: t.channels ?? 2, description: t.description };
   const rs = [new StreamResampler(w, cfg.sampleRate, rate), new StreamResampler(w, cfg.sampleRate, rate)];
@@ -158,7 +140,6 @@ export function audioStream(blob: Blob, t: DemuxTrack, w: IbWasm, rate: number) 
   });
   dec.configure(cfg);
   const it = readSamples(blob, t.samples);
-  /** Feed the decoder until at least `need` output samples are ready (or the input ends). */
   const fill = async (need: number) => {
     while (!ended && rs[0].available() < need) {
       if (error) throw error;
@@ -169,18 +150,16 @@ export function audioStream(blob: Blob, t: DemuxTrack, w: IbWasm, rate: number) 
     }
   };
   return {
-    /** Next n samples per channel (zero-padded after the end of the audio). */
     async read(n: number): Promise<[Float32Array, Float32Array]> {
       await fill(n);
       const out: [Float32Array, Float32Array] = [new Float32Array(n), new Float32Array(n)];
       out[0].set(rs[0].read(n)); out[1].set(rs[1].read(n));
       return out;
     },
-    close() { try { dec.close(); } catch { /* already closed */ } },
+    close() { try { dec.close(); } catch { } },
   };
 }
 
-/** Decode the audio track to 16 kHz mono (for speech analysis), streaming. */
 export async function decodeAudio16k(blob: Blob, t: DemuxTrack, w: IbWasm, onProgress?: (f: number) => void, stop?: Stop): Promise<Float32Array | null> {
   const cfg: AudioDecoderConfig = { codec: t.codec, sampleRate: t.sampleRate ?? 48000, numberOfChannels: t.channels ?? 2, description: t.description };
   try { if (!(await AudioDecoder.isConfigSupported(cfg)).supported) return null; } catch { return null; }
@@ -199,7 +178,6 @@ export async function decodeAudio16k(blob: Blob, t: DemuxTrack, w: IbWasm, onPro
   const total = t.samples.length;
   for await (const { s, data } of readSamples(blob, t.samples)) {
     if (await gate(stop)) break;
-    // Back-pressure without timers: wait for the decoder to produce output.
     while (dec.decodeQueueSize > 256 && !error) await new Promise<void>(r => { wake = r; setTimeout(r, 50); });
     if (error) throw error;
     dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: Math.round(s.time * 1e6), duration: Math.round(s.dur * 1e6), data }));
@@ -212,7 +190,6 @@ export async function decodeAudio16k(blob: Blob, t: DemuxTrack, w: IbWasm, onPro
   return rs.finish();
 }
 
-/** Small JPEG thumbnails at (the keyframe nearest before) each time. One decode per distinct keyframe. */
 export async function keyframeThumbs(blob: Blob, t: DemuxTrack, times: number[], w = 96, h = 54): Promise<{ time: number; jpeg: Blob }[]> {
   const cfg = await videoConfig(t);
   if (!cfg) return [];

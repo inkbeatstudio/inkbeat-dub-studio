@@ -1,4 +1,3 @@
-// Build the web workbench into ../dist (static files, served from 127.0.0.1).
 import { build } from '../web/node_modules/esbuild/lib/main.js';
 import { cpSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -15,14 +14,10 @@ const common = { define: { __APP_VERSION__: JSON.stringify(pkg.version) }, bundl
 await build({ ...common, entryPoints: [join(web, 'src/main.tsx')], outfile: join(out, 'app.js'), format: 'esm' });
 await build({ ...common, entryPoints: [join(web, 'src/engine/worklet.ts')], outfile: join(out, 'worklet.js'), format: 'iife' });
 await build({ ...common, entryPoints: [join(web, 'src/engine/analysis.worker.ts')], outfile: join(out, 'analysis-worker.js'), format: 'esm' });
-// Optional ML worker (transformers.js); its ONNX runtime wasm is fetched on first use with the model.
 await build({ ...common, entryPoints: [join(web, 'src/engine/ml.worker.ts')], outfile: join(out, 'ml-worker.js'), format: 'esm', platform: 'browser', external: ['onnxruntime-node', 'sharp', 'fs', 'path', 'url'] });
-// onnxruntime-web single-threaded SIMD runtime (MIT) for Silero VAD; loaded only by the analysis worker.
 const ortDist = join(web, 'node_modules/onnxruntime-web/dist');
 mkdirSync(join(out, 'ort'), { recursive: true });
 for (const f of ['ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']) cpSync(join(ortDist, f), join(out, 'ort', f));
-// The ONNX runtime that transformers.js itself uses (its own pinned onnxruntime-web build, MIT): shipped with the
-// app so speech recognition and translation work offline (the library would load it from a CDN otherwise).
 const tfOrt = join(web, 'node_modules/@huggingface/transformers/node_modules/onnxruntime-web/dist');
 const tfOrtDir = existsSync(tfOrt) ? tfOrt : ortDist;
 mkdirSync(join(out, 'ort-ml'), { recursive: true });

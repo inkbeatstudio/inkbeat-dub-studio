@@ -1,6 +1,3 @@
-// Project data model (schema-versioned). Positions/lengths are integer samples
-// at project.sampleRate. Media payloads live outside the document (IndexedDB /
-// archive), referenced by stable IDs; originals are never modified.
 import { DEFAULT_RATE, FpsId } from './time';
 import { fxDefaults, FX } from '../engine/fxparams';
 
@@ -15,7 +12,7 @@ export const uid = (): ID =>
 export type MediaSource = 'import' | 'recording' | 'render' | 'process' | 'recovered' | 'fixture';
 export interface MediaAsset {
   id: ID; name: string; kind: 'audio' | 'video'; mime: string; size: number;
-  sampleRate: number; channels: number; frames: number; // decoded audio (0 if none)
+  sampleRate: number; channels: number; frames: number;
   durationSec: number; width?: number; height?: number;
   source: MediaSource; parentId?: ID; createdAt: string; checksum?: string; note?: string;
 }
@@ -25,16 +22,16 @@ export interface Track {
   id: ID; name: string; kind: TrackKind; color: string;
   gainDb: number; pan: number; mute: boolean; solo: boolean; arm: boolean; phase: boolean; locked: boolean;
   fx: number[]; characterId?: ID; height?: number;
-  automation?: { pos: number; db: number }[];  // volume envelope (samples, dB)
-  panAutomation?: { pos: number; pan: number }[];  // pan curve (samples, -1 left … 1 right); overrides the static pan
-  sends?: [number, number];  // post-fader send levels to bus A/B in dB (-120 = off)
+  automation?: { pos: number; db: number }[];
+  panAutomation?: { pos: number; pan: number }[];
+  sends?: [number, number];
 }
 
 export interface AuxBus { name: string; gainDb: number; fx: number[] }
 
 export interface Clip {
   id: ID; trackId: ID; mediaId: ID; name: string;
-  start: number; srcOffset: number; length: number; // samples
+  start: number; srcOffset: number; length: number;
   gainDb: number; fadeIn: number; fadeOut: number; muted: boolean;
   takeId?: ID; color?: string;
 }
@@ -51,7 +48,6 @@ export type TakeStatus = 'new' | 'good' | 'approved' | 'rejected';
 export interface Take {
   id: ID; cueId: ID; mediaId: ID; clipId?: ID; number: number; createdAt: string;
   rating: number; status: TakeStatus; latencyMs: number; note: string; input: 'microphone' | 'simulated' | 'import' | 'recovered';
-  /** Automatic quality check (core/takeqc): 0..100 and plain-language issue codes. */
   qc?: { score: number; issues: { code: string; severity: number; value?: number }[] };
 }
 
@@ -64,21 +60,18 @@ export interface SubtitleCue { id: ID; start: number; end: number; text: string;
 export interface Marker { id: ID; pos: number; name: string; color: string }
 
 export interface VideoRef {
-  mediaId: ID; offset: number; // samples: timeline position where video t=0 sits
+  mediaId: ID; offset: number;
   audioMode: 'engine' | 'element';
-  /** 'element' mode (long films): level of the film's own sound, 0..1 (default 1). */
   volume?: number;
-  /** 'element' mode: compressed audio file (media id) played instead of the film's sound, e.g. the background without voices. */
   altAudioId?: ID;
 }
 
 export interface ProjectSettings {
-  /** Bring exports to the loudness profile target with a true-peak limiter (default on). */
   normalizeExport?: boolean;
   preRollMs: number; postRollMs: number; beeps: boolean; countdown: boolean;
   latencyMs: number; autoNext: boolean; snap: boolean; loopCue: boolean;
   loudnessProfile: string; recordFormat: 'wav16' | 'wav24' | 'wav32f';
-  autoAnalyze?: boolean;  // run auto-preparation after importing a video (default true)
+  autoAnalyze?: boolean;
   autoProcess?: Partial<{ enabled: boolean; declick: boolean; denoise: boolean; align: boolean; matchEq: boolean; normalize: boolean; duck: boolean; fit: boolean; room: boolean }>;
 }
 
@@ -124,7 +117,6 @@ export function createProject(name: string, fps: FpsId = '25'): Project {
 
 export class ProjectFormatError extends Error {}
 
-/** Migrate any supported older document to SCHEMA_VERSION and validate. */
 export function migrateProject(raw: unknown): Project {
   if (!raw || typeof raw !== 'object') throw new ProjectFormatError('Project is not an object');
   const p = structuredClone(raw) as any;
@@ -132,20 +124,17 @@ export function migrateProject(raw: unknown): Project {
   if (!Number.isFinite(v) || v < 1) throw new ProjectFormatError('Unknown schema version');
   if (v > SCHEMA_VERSION) throw new ProjectFormatError(`Project schema ${v} is newer than this app (${SCHEMA_VERSION})`);
   if (v < 2) {
-    // v1: times were stored in seconds (float). Convert to integer samples.
     const r = p.sampleRate || DEFAULT_RATE;
     for (const c of p.clips ?? []) { c.start = Math.round(c.start * r); c.length = Math.round(c.length * r); c.srcOffset = Math.round((c.srcOffset ?? 0) * r); }
     for (const c of p.cues ?? []) { c.start = Math.round(c.start * r); c.end = Math.round(c.end * r); }
     p.schema = 2;
   }
   if (p.schema < 3) {
-    // v2 -> v3: takes gained `input`, settings gained loudnessProfile/recordFormat, cues gained origin.
     for (const t of p.takes ?? []) t.input ??= 'microphone';
     p.settings = { ...defaultSettings(), ...(p.settings ?? {}) };
     p.schema = 3;
   }
   if (p.schema < 4) {
-    // v3 -> v4: aux buses + per-track sends
     p.buses = defaultBuses();
     for (const t of p.tracks ?? []) t.sends ??= [-120, -120];
     p.schema = 4;
@@ -177,7 +166,6 @@ export function serializeProject(p: Project): string {
   return JSON.stringify(p);
 }
 
-// ---- lookups ---------------------------------------------------------------
 export const byId = <T extends { id: ID }>(arr: T[], id?: ID) => (id ? arr.find(x => x.id === id) : undefined);
 export const projectEnd = (p: Project) => {
   let end = 0;

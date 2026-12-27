@@ -1,6 +1,3 @@
-// Browser audio runtime: AudioContext + worklets (shared wasm engine),
-// transport clock, video slaving, microphone recording with crash journal,
-// beeps/countdown and loopback latency calibration.
 import { IbWasm } from '../engine/wasm';
 import type { Graph } from '../engine/graph';
 
@@ -48,7 +45,6 @@ export class Runtime {
     if (!this.raf && typeof requestAnimationFrame !== 'undefined') this.loop();
   }
 
-  /** Create/resume the AudioContext. Must be called from a user gesture the first time. */
   async ensureContext(): Promise<AudioContext> {
     if (!this.ctx) {
       const ctx = new AudioContext({ sampleRate: this.rate, latencyHint: 'interactive' });
@@ -85,13 +81,11 @@ export class Runtime {
     } else if (m.type === 'error') this.onError?.(m.message);
   }
 
-  /** Current transport position estimate (render position). */
   get position(): number {
     if (!this.ctx || !this.last.playing) return this.last.pos;
     const nowFrame = this.ctx.currentTime * this.ctx.sampleRate;
     return Math.max(0, this.last.pos + (nowFrame - this.last.frame));
   }
-  /** Position the listener is hearing (render position minus output latency). */
   get audiblePosition(): number {
     const p = this.position;
     return this.last.playing ? Math.max(0, p - this.outputLatencySec * this.rate) : p;
@@ -106,7 +100,6 @@ export class Runtime {
     for (const l of this.listeners) l(this.state);
   };
 
-  // ---- PCM / graph -------------------------------------------------------
   setPcm(mediaId: string, chs: Float32Array[]) { this.pcm.set(mediaId, chs); if (this.node) this.pushPcm(mediaId, chs); }
   private pushPcm(mediaId: string, chs: Float32Array[]) {
     this.node!.port.postMessage({ type: 'load', mediaId, channels: chs.map(c => c.slice()) });
@@ -117,7 +110,6 @@ export class Runtime {
   private pendingGraph: Graph | null = null;
   setGraph(g: Graph) { this.pendingGraph = g; this.node?.port.postMessage({ type: 'graph', graph: g }); }
 
-  // ---- transport ---------------------------------------------------------
   async play(pos: number, stopAt?: number) {
     await this.ensureContext();
     this.drift = { samples: 0, meanMs: 0, maxMs: 0, hardSeeks: 0 }; this.driftSum = 0;
@@ -129,13 +121,10 @@ export class Runtime {
   setLoop(loop: { start: number; end: number } | null) { this.node?.port.postMessage({ type: 'loop', loop }); }
   get playing() { return this.last.playing; }
 
-  // ---- video slaving -----------------------------------------------------
-  /** `audible`: long films play their own sound from the video element (it is not in the engine). */
   attachVideo(v: HTMLVideoElement | null, offset = 0, audible = false, volume = 1) {
     this.video = v; this.videoOffset = offset;
     if (v) { v.muted = !audible; v.volume = Math.max(0, Math.min(1, volume)); this.seekVideo(); }
   }
-  /** Extra audio element slaved like the video (e.g. the background without voices of a long film). */
   alt: HTMLAudioElement | null = null;
   attachAltAudio(a: HTMLAudioElement | null, volume = 1) { this.alt = a; if (a) { a.volume = Math.max(0, Math.min(1, volume)); this.seekVideo(); } }
   private seekVideo() {
@@ -162,7 +151,6 @@ export class Runtime {
     if (this.drift.samples > 30) this.drift.maxMs = Math.max(this.drift.maxMs, ad * 1000);
   }
 
-  // ---- microphone / recording ------------------------------------------
   async listInputs(): Promise<MediaDeviceInfo[]> {
     if (!navigator.mediaDevices?.enumerateDevices) return [];
     return (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
@@ -190,7 +178,6 @@ export class Runtime {
   private waitRec(): Promise<any> { return new Promise(res => this.recWaiters.push(res)); }
   private waitStarted(): Promise<{ pos: number; frame: number }> { return new Promise(res => this.startedWaiters.push(res)); }
 
-  /** Start capture and playback from `fromPos`. Beeps at cueStart-3s/-2s/-1s. */
   async startRecording(fromPos: number, opts: { beepsAt?: number; stopAt?: number }): Promise<void> {
     if (!this.recNode) throw new Error('Microphone not open');
     this.recChunks = []; this.seq = 0;
@@ -214,7 +201,6 @@ export class Runtime {
       o.start(t); o.stop(t + 0.1);
     }
   }
-  /** Stop and return captured PCM plus timeline position of its first sample. */
   async stopRecording(): Promise<{ channels: Float32Array[]; recordStart: number; clipped: number }> {
     if (!this.recNode) throw new Error('Microphone not open');
     const stopP = this.waitRec();
@@ -234,10 +220,6 @@ export class Runtime {
     return { channels: out, recordStart, clipped: stopped.clipped ?? 0 };
   }
 
-  /**
-   * Loopback calibration: plays clicks and measures their arrival in the input
-   * (round-trip latency). Needs speakers+mic in a quiet room or a loopback cable.
-   */
   async calibrateLatency(): Promise<{ latencyMs: number | null; confidence: number; detail: string }> {
     const ctx = await this.ensureContext();
     if (!this.recNode) throw new Error('Open the microphone first');

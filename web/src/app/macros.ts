@@ -1,6 +1,3 @@
-// Macro execution: per target clip, chain all audio steps in memory, store one
-// processed media per clip, then apply every project change in a single edit
-// (one undo step). Audio steps run in the shared C++ engine (wasm).
 import { store, runtime, edit, saveNow, getDb, computePeaks } from './store';
 import { Macro, planMacro } from '../core/macros';
 import { byId, uid, MediaAsset } from '../core/model';

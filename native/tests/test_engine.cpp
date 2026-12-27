@@ -57,9 +57,8 @@ TEST(src_offset_gain_and_fades) {
   ib_engine_add_clip(e, 0, id, 0, 500, 400, 0, 100, 100, 0);
   std::vector<float> L(600), R(600);
   ib_engine_render(e, 0, 600, L.data(), R.data());
-  // sample 200: src 700 -> 0.7, no fade, -6.02 dB -> 0.35
   CHECK_NEAR(L[200], 0.35, 1e-3);
-  CHECK_NEAR(L[350], 0.5 * 0.85 * 0.5, 2e-3);  // fade-out: toEnd=50 -> 0.5
+  CHECK_NEAR(L[350], 0.5 * 0.85 * 0.5, 2e-3);
   CHECK(L[400] == 0.f);
   ib_engine_destroy(e);
 }
@@ -68,14 +67,14 @@ TEST(mute_solo_pan) {
   Engine* e = ib_engine_create(FS, 128);
   int a = ones(e, 4800, 0.5f), b = ones(e, 4800, 0.25f);
   ib_engine_set_track(e, 0, 0, 0, 0, 0, 0);
-  ib_engine_set_track(e, 1, 0, 0, 0, 1, 0);  // solo track 1
+  ib_engine_set_track(e, 1, 0, 0, 0, 1, 0);
   ib_engine_add_clip(e, 0, a, 0, 0, 4800, 0, 0, 0, 0);
   ib_engine_add_clip(e, 1, b, 0, 0, 4800, 0, 0, 0, 0);
   std::vector<float> L(4800), R(4800);
   ib_engine_render(e, 0, 4800, L.data(), R.data());
   CHECK_NEAR(L[2000], 0.25, 1e-4);
-  ib_engine_set_track(e, 1, 0, -1, 0, 0, 0);  // unsolo, hard left
-  ib_engine_set_track(e, 0, 0, 0, 1, 0, 0);   // mute track 0
+  ib_engine_set_track(e, 1, 0, -1, 0, 0, 0);
+  ib_engine_set_track(e, 0, 0, 0, 1, 0, 0);
   ib_engine_render(e, 4800, 4800 - 1, L.data(), R.data());
   ib_engine_render(e, 0, 4800, L.data(), R.data());
   CHECK_NEAR(L[2000], 0.25 * std::sqrt(2.0), 1e-3);
@@ -83,7 +82,6 @@ TEST(mute_solo_pan) {
   ib_engine_destroy(e);
 }
 
-// Preview == export: output must not depend on block partitioning.
 TEST(render_is_partition_invariant_with_fx) {
   const int n = 48000;
   std::vector<float> ref(n), refR(n), got(n), gotR(n);
@@ -142,7 +140,7 @@ TEST(pan_automation_moves_the_sound_with_constant_power) {
   Engine* e = ib_engine_create(FS, 128);
   const int N = 48000;
   int a = ones(e, N);
-  ib_engine_set_track(e, 0, 0, 0, 0, 0, 0);  // static pan centre is overridden by the curve
+  ib_engine_set_track(e, 0, 0, 0, 0, 0, 0);
   ib_engine_add_clip(e, 0, a, 0, 0, N, 0, 0, 0, 0);
   const double pos[3] = {0, 12000, 36000}; const float pan[3] = {-1, -1, 1};
   CHECK(ib_engine_set_pan_automation(e, 0, pos, pan, 3) == 0);
@@ -150,13 +148,13 @@ TEST(pan_automation_moves_the_sound_with_constant_power) {
   CHECK(ib_engine_set_pan_automation(e, 1, bad, bp, 2) == -2);
   std::vector<float> L(N), R(N);
   for (int p = 0; p < N; p += 128) ib_engine_render(e, p, 128, L.data() + p, R.data() + p);
-  CHECK_NEAR(L[6000], 1.41421356, 1e-3); CHECK_NEAR(R[6000], 0.0, 1e-3);     // hard left
-  CHECK_NEAR(L[24000], 1.0, 0.02); CHECK_NEAR(R[24000], 1.0, 0.02);          // centre: -3 dB law
-  CHECK_NEAR(L[47000], 0.0, 1e-3); CHECK_NEAR(R[47000], 1.41421356, 1e-3);   // hard right
-  double worst = 0;                                                         // power stays constant
+  CHECK_NEAR(L[6000], 1.41421356, 1e-3); CHECK_NEAR(R[6000], 0.0, 1e-3);
+  CHECK_NEAR(L[24000], 1.0, 0.02); CHECK_NEAR(R[24000], 1.0, 0.02);
+  CHECK_NEAR(L[47000], 0.0, 1e-3); CHECK_NEAR(R[47000], 1.41421356, 1e-3);
+  double worst = 0;
   for (int i = 0; i < N; i += 97) worst = std::fmax(worst, std::fabs(L[i] * L[i] + R[i] * R[i] - 2.0));
   CHECK(worst < 0.02);
-  CHECK(ib_engine_set_pan_automation(e, 0, pos, pan, 0) == 0);              // clearing returns to the static pan
+  CHECK(ib_engine_set_pan_automation(e, 0, pos, pan, 0) == 0);
   ib_engine_render(e, 0, 128, L.data(), R.data()); ib_engine_render(e, 0, 128, L.data(), R.data());
   CHECK_NEAR(L[100], 1.0, 1e-3); CHECK_NEAR(R[100], 1.0, 1e-3);
   ib_engine_destroy(e);
@@ -201,9 +199,9 @@ TEST(aux_bus_send_reverb_tail) {
     else for (int p = 0; p < n; p += 333) ib_engine_render(e, p, std::min(333, n - p), chk.data() + p, chkR.data() + p);
     ib_engine_destroy(e);
   }
-  CHECK(ibt::peak(dryL.data(), 2000, n) == 0.0);          // no send: nothing after the impulse
-  CHECK(ibt::rms(wetL.data(), 3000, 20000) > 1e-4);        // send: reverb tail on the bus
-  CHECK_NEAR(wetL[1000], 1.0 + 0.0, 0.05);                 // dry impulse still present
+  CHECK(ibt::peak(dryL.data(), 2000, n) == 0.0);
+  CHECK(ibt::rms(wetL.data(), 3000, 20000) > 1e-4);
+  CHECK_NEAR(wetL[1000], 1.0 + 0.0, 0.05);
   double d = 0; for (int i = 0; i < n; ++i) d = std::fmax(d, std::fabs(wetL[i] - chk[i]));
   CHECK(d < 1e-6);
 }
@@ -233,7 +231,7 @@ TEST(offline_clip_fx_api) {
 TEST(long_timeline_positions_beyond_int32) {
   Engine* e = ib_engine_create(FS, 128);
   int a = ones(e, 256);
-  const double start = 3.0e9;  // ~17 hours at 48 kHz, exceeds 2^31 samples
+  const double start = 3.0e9;
   ib_engine_set_track(e, 0, 0, 0, 0, 0, 0);
   ib_engine_add_clip(e, 0, a, start, 0, 256, 0, 0, 0, 0);
   std::vector<float> L(512), R(512);

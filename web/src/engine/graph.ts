@@ -1,6 +1,3 @@
-// Project -> engine graph description. The same description drives the
-// realtime AudioWorklet engine and offline renders, so both run identical
-// C++ processing.
 import type { Project } from '../core/model';
 
 export interface GraphTrack { index: number; id: string; gainDb: number; pan: number; mute: boolean; solo: boolean; phase: boolean; fx: number[]; automation: { pos: number; db: number }[]; panAutomation: { pos: number; pan: number }[]; sends: [number, number] }
@@ -27,7 +24,6 @@ export function buildGraph(p: Project, opt: GraphOptions = {}): Graph {
   return { tracks, clips, master: { gainDb: p.master.gainDb, fx: opt.ignoreMasterFx ? fx.map((v, i) => (i === 57 ? 1 : v)) : fx }, buses: (p.buses ?? []).slice(0, 2).map(b => ({ gainDb: opt.ignoreMasterFx || opt.soloTrackId ? -120 : b.gainDb, fx: b.fx })) };
 }
 
-/** Engine-like interface implemented by IbEngine (main thread) and the worklet. */
 export interface EngineSink {
   clearClips(): void;
   setTrack(t: number, gainDb: number, pan: number, mute: boolean, solo: boolean, phase: boolean): void;
@@ -40,10 +36,8 @@ export interface EngineSink {
   setMasterGain(db: number): void;
 }
 
-/** Push a graph into an engine. `bufferFor` maps mediaId -> loaded buffer id. */
 export function applyGraph(e: EngineSink, g: Graph, bufferFor: (mediaId: string) => number | undefined, maxTracks = 24) {
   e.clearClips();
-  // reset all tracks first so removed tracks fall silent
   for (let i = 0; i < maxTracks; i++) { e.setTrack(i, -120, 0, true, false, false); e.setAutomation(i, []); e.setPanAutomation(i, []); e.setSends(i, -120, -120); }
   for (const t of g.tracks) { e.setTrack(t.index, t.gainDb, t.pan, t.mute, t.solo, t.phase); e.setFx(t.index, t.fx); if (t.automation?.length) e.setAutomation(t.index, t.automation); if (t.panAutomation?.length) e.setPanAutomation(t.index, t.panAutomation); e.setSends(t.index, t.sends[0], t.sends[1]); }
   for (const c of g.clips) {

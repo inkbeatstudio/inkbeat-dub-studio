@@ -42,7 +42,6 @@ export function Timeline({ compact = false }: { compact?: boolean }) {
   const xOf = (pos: number) => ((pos - scroll) / rate) * zoom;
   const posOf = (x: number) => scroll + (x / zoom) * rate;
 
-  // static layer
   useEffect(() => {
     const c = cv.current; if (!c || !size.w) return;
     const dpr = devicePixelRatio || 1;
@@ -50,7 +49,6 @@ export function Timeline({ compact = false }: { compact?: boolean }) {
     const g = c.getContext('2d')!; g.setTransform(dpr, 0, 0, dpr, 0, 0);
     const css = getComputedStyle(c); const col = (n: string) => css.getPropertyValue(n).trim();
     g.fillStyle = col('--surface'); g.fillRect(0, 0, size.w, height);
-    // ruler
     const f = FPS[p.fps];
     const secPerPx = 1 / zoom;
     const steps = [0.04, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
@@ -63,9 +61,7 @@ export function Timeline({ compact = false }: { compact?: boolean }) {
       g.fillStyle = col('--border'); g.fillRect(x, 0, 1, height);
       g.fillStyle = col('--text2'); g.fillText(step < 1 ? samplesToTimecode(Math.round(s * rate), rate, f) : formatClock(Math.round(s * rate), rate).replace(/\.000$/, ''), x + 4, RULER / 2);
     }
-    // grid between tracks
     g.fillStyle = col('--grid');
-    // cue lane
     g.fillStyle = col('--bg'); g.fillRect(0, RULER, size.w, CUELANE);
     for (const cue of p.cues) {
       const a = xOf(cue.start), b = xOf(cue.end);
@@ -80,7 +76,6 @@ export function Timeline({ compact = false }: { compact?: boolean }) {
       if (sel.cueId === cue.id) { g.strokeStyle = col('--accent'); g.lineWidth = 2; g.strokeRect(a + 1, RULER + 3, b - a - 2, CUELANE - 6); }
     }
     for (const m of p.markers) { const x = xOf(m.pos); g.fillStyle = m.color; g.fillRect(x, 0, 2, height); g.fillText(m.name, x + 4, 8); }
-    // tracks
     const spp = rate / zoom;
     for (const { tr, y, h } of rows) {
       g.fillStyle = sel.trackId === tr.id ? col('--elevated') : col('--surface'); g.fillRect(0, y, size.w, h);
@@ -107,7 +102,6 @@ export function Timeline({ compact = false }: { compact?: boolean }) {
             g.fillRect(x, top, 1, Math.max(1, bot - top));
           }
         }
-        // fades
         g.strokeStyle = col('--text'); g.lineWidth = 1;
         if (c.fadeIn > 0) { g.beginPath(); g.moveTo(a, y + h - 4); g.lineTo(xOf(c.start + c.fadeIn), y + 5); g.stroke(); }
         if (c.fadeOut > 0) { g.beginPath(); g.moveTo(xOf(c.start + c.length - c.fadeOut), y + 5); g.lineTo(b, y + h - 4); g.stroke(); }
@@ -127,7 +121,6 @@ export function Timeline({ compact = false }: { compact?: boolean }) {
         for (const pt of tr.automation) { const x = xOf(pt.pos); if (x >= -4 && x <= size.w + 4) g.fillRect(x - 2, yOf(pt.db) - 2, 4, 4); }
       }
       if (tr.panAutomation?.length) {
-        // Pan curve: dashed, left at the top of the row, right at the bottom, centre in the middle.
         const pa = tr.panAutomation, yOf = (v: number) => y + h / 2 + Math.max(-1, Math.min(1, v)) * (h / 2 - 7);
         g.save(); g.setLineDash([4, 3]); g.strokeStyle = col('--accent'); g.lineWidth = 1.5; g.beginPath();
         g.moveTo(0, yOf(pa[0].pan));
@@ -139,7 +132,6 @@ export function Timeline({ compact = false }: { compact?: boolean }) {
     }
   }, [p, zoom, scroll, size.w, height, sel, theme, compact, peaksV]);
 
-  // playhead layer
   useEffect(() => runtime.subscribe(s => {
     const c = ov.current; if (!c || !size.w) return;
     const dpr = devicePixelRatio || 1;
@@ -149,7 +141,6 @@ export function Timeline({ compact = false }: { compact?: boolean }) {
     const st = store.state;
     const x = ((s.pos - st.scroll) / rate) * st.zoom;
     g.fillStyle = s.recording ? '#d75b60' : '#f1f3f5'; g.fillRect(Math.round(x), 0, 2, height);
-    // auto-follow while playing
     if (s.playing && (x > size.w * 0.9 || x < 0)) store.set({ scroll: Math.max(0, s.pos - (size.w * 0.1 / st.zoom) * rate) });
   }), [size.w, height, rate]);
 
@@ -408,7 +399,7 @@ function Spectrogram({ clip }: { clip: Clip }) {
     c.width = sp.frames; c.height = 256;
     const g = c.getContext('2d')!; const img = g.createImageData(sp.frames, 256);
     for (let x = 0; x < sp.frames; x++) for (let y = 0; y < 256; y++) {
-      const bin = Math.floor(Math.pow(sp.bins, (255 - y) / 255)) - 1;  // log frequency axis
+      const bin = Math.floor(Math.pow(sp.bins, (255 - y) / 255)) - 1;
       const db = sp.data[x * sp.bins + Math.max(0, bin)];
       const v = Math.max(0, Math.min(1, (db + 100) / 90));
       const o = (y * sp.frames + x) * 4;
