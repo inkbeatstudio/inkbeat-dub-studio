@@ -175,7 +175,7 @@ function TextAssist() {
   const lang = useStore(s => s.lang);
   const [translate, setTranslate] = useState(lang === 'uk');
   const [model, setModel] = useState('whisper-tiny');
-  useEffect(() => { Promise.all([import('../app/device'), import('../app/ml')]).then(([d, ml]) => d.detectDevice().then(x => setModel(ml.defaultAsr(x.tier)))).catch(() => {}); }, []);
+  useEffect(() => { Promise.all([import('../app/device'), import('../app/ml'), import('../app/appprefs')]).then(([d, ml, ap]) => { const a = ap.getAppPrefs(); setTranslate(t => t && a.translateAfterAsr); if (a.asrModel !== 'auto') setModel(a.asrModel); else d.detectDevice().then(x => setModel(ml.defaultAsr(x.tier))); }).catch(() => {}); }, []);
   const [steps, setSteps] = useState<TStep[] | null>(null);
   const [err, setErr] = useState('');
   const empty = p.cues.length > 0 && p.cues.every(c => !c.original.trim() && !c.translation.trim());

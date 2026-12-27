@@ -365,16 +365,19 @@ async def main():
 
         # 15. models / device tier / ML gating (no model download possible in CI)
         await page.set_viewport_size({"width": 1440, "height": 900})
-        await page.goto(URL + "?lang=en&ws=models")
+        await page.goto(URL + "?lang=en&ws=models&debug=1")
         await page.wait_for_selector("[data-testid=device-profile]", timeout=10000)
         prof = await page.inner_text("[data-testid=device-profile]")
         mrows = await page.locator("[data-testid=model-table] tbody tr").count()
         record("Models: device tier detected and model manager lists built-in + optional models", "Tier:" in prof and mrows >= 6, prof.splitlines()[0] + f"; {mrows} models")
         await page.click("[data-testid=tab-analysis]")
+        await page.evaluate("window.__inkbeat.store.state.project.cues.forEach(c => { c.original = '' })")
+        before_txt = await page.evaluate("JSON.stringify(window.__inkbeat.store.state.project.cues.map(c => c.original))")
         await page.click("[data-testid=ml-asr]")
-        await page.wait_for_selector(".toast.error", timeout=10000)
+        await page.wait_for_selector(".toast.error", timeout=60000)
         gate = await page.locator(".toast.error").last.inner_text()
-        record("ASR without a downloaded model reports it honestly (no fake transcript)", "not downloaded" in gate, gate[:120])
+        after_txt = await page.evaluate("JSON.stringify(window.__inkbeat.store.state.project.cues.map(c => c.original))")
+        record("ASR without internet and without the model reports the error honestly (no fake transcript)", ("no internet" in gate or "немає інтернету" in gate) and before_txt == after_txt, gate[:140])
 
         # 15b. automatic analysis runs in the background: UI not blocked, Cancel works
         await page.goto(URL + "?lang=en&ui=expert")
@@ -480,6 +483,31 @@ async def main():
         remembered = await sp.locator("[data-testid=tour]").count() == 0
         record("simple mode: tour, auto-created project from a dropped video, step checklist, result, record hint, one-button export, expert switch remembered",
                "відео" in tour_ok.lower() and no_tabs and saw_progress and stats.split()[0] == "4" and tabs_back and remembered, f"{tour_ok} | {stats.replace(chr(10), ' ')}")
+        # 17b. settings window and update button in every mode (expert now, simple below)
+        await sp.click("[data-testid=open-settings]")
+        await sp.wait_for_selector("[data-testid=settings-window]", timeout=5000)
+        secs_ok = True
+        for sec in ["general", "audio", "recording", "text", "export", "modules", "performance", "keys", "storage", "updates", "about"]:
+            await sp.click(f"[data-testid=set-{sec}]")
+            secs_ok = secs_ok and await sp.locator(f"[data-testid=settings-{sec}]").count() == 1
+        await sp.click("[data-testid=set-text]")
+        await sp.select_option("select[aria-label=asr-default]", "whisper-base")
+        await sp.keyboard.press("Escape")
+        esc_closed = await sp.locator("[data-testid=settings-window]").count() == 0
+        await sp.click("[data-testid=ui-mode]")             # back to simple mode
+        await sp.wait_for_selector("[data-testid=open-settings]", timeout=5000)
+        await sp.click("[data-testid=update-button]")
+        await sp.wait_for_selector("[data-testid=settings-updates]", timeout=5000)
+        ver = (await sp.inner_text("[data-testid=settings-version]")).strip()
+        await sp.click("[data-testid=set-modules]")
+        nmods = await sp.locator("[data-testid=modules-table] tr").count()
+        await sp.click("[data-testid=settings-close]")
+        x_closed = await sp.locator("[data-testid=settings-window]").count() == 0
+        await sp.reload(); await sp.wait_for_selector("[data-testid=open-settings]", timeout=15000)
+        kept = await sp.evaluate("JSON.parse(localStorage.getItem('inkbeat.appPrefs') || '{}').asrModel")
+        record("settings window: opens from the header in both modes, 11 sections, Esc and ✕ close it, app preference kept after reload; update button opens Updates",
+               secs_ok and esc_closed and x_closed and kept == "whisper-base" and nmods == 6 and ver != "", f"version {ver}, modules {nmods}, asr {kept}")
+        await sp.screenshot(path=str(PREV / "16_settings_header.png"))
         await ctx2.close()
 
         # 18. desktop app at launch: an available update installs by itself (bridge simulated), can be postponed

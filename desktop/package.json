@@ -1,7 +1,7 @@
 {
   "name": "inkbeat-dub-studio-desktop",
   "productName": "INKBEAT DUB STUDIO",
-  "version": "0.9.2",
+  "version": "0.10.0",
   "description": "INKBEAT DUB STUDIO desktop app",
   "author": {
     "name": "INKBEAT Studio",
@@ -46,6 +46,14 @@
         "to": "web",
         "filter": [
           "**/*"
+        ]
+      },
+      {
+        "from": "bundled-models",
+        "to": "models-bundled",
+        "filter": [
+          "**/*",
+          "!**/*.part"
         ]
       }
     ],

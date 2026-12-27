@@ -18,3 +18,12 @@ describe('desktop model host', () => {
     expect(calls[0][1].headers.Range).toBe('bytes=0-0');
   });
 });
+
+import { friendlyMlError } from '../src/app/ml';
+describe('module download errors', () => {
+  it('network failures become an actionable message, other errors stay as they are', () => {
+    expect(friendlyMlError('Failed to fetch')).toMatch(/no internet|немає інтернету/);
+    expect(friendlyMlError('Model request failed: HTTP 403')).toMatch(/no internet|немає інтернету/);
+    expect(friendlyMlError('Invalid audio')).toBe('Invalid audio');
+  });
+});

@@ -58,6 +58,14 @@ jobs:
       - name: Build web app (each job builds it; no artifact storage needed)
         shell: bash
         run: (cd web && npm ci --ignore-scripts) && node scripts/build.mjs
+      - name: Cache the models shipped with the installer
+        uses: actions/cache@v4
+        with:
+          path: desktop/bundled-models
+          key: bundled-models-${{ hashFiles('web/src/core/model-files.json', 'scripts/fetch_models.mjs') }}
+      - name: Models shipped with the installer (speech recognition, translation)
+        shell: bash
+        run: node scripts/fetch_models.mjs desktop/bundled-models
       - name: Build installer
         working-directory: desktop
         shell: bash
@@ -102,6 +110,14 @@ jobs:
       - name: Build web app (each job builds it; no artifact storage needed)
         shell: bash
         run: (cd web && npm ci --ignore-scripts) && node scripts/build.mjs
+      - name: Cache the models shipped with the installer
+        uses: actions/cache@v4
+        with:
+          path: desktop/bundled-models
+          key: bundled-models-${{ hashFiles('web/src/core/model-files.json', 'scripts/fetch_models.mjs') }}
+      - name: Models shipped with the installer (speech recognition, translation)
+        shell: bash
+        run: node scripts/fetch_models.mjs desktop/bundled-models
       - name: Build dmg + zip (Intel and Apple Silicon)
         working-directory: desktop
         env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
@@ -131,6 +147,14 @@ jobs:
       - name: Build web app (each job builds it; no artifact storage needed)
         shell: bash
         run: (cd web && npm ci --ignore-scripts) && node scripts/build.mjs
+      - name: Cache the models shipped with the installer
+        uses: actions/cache@v4
+        with:
+          path: desktop/bundled-models
+          key: bundled-models-${{ hashFiles('web/src/core/model-files.json', 'scripts/fetch_models.mjs') }}
+      - name: Models shipped with the installer (speech recognition, translation)
+        shell: bash
+        run: node scripts/fetch_models.mjs desktop/bundled-models
       - name: Build AppImage + deb
         working-directory: desktop
         run: npm ci && npm run check && npx electron-builder --linux AppImage deb --x64 --publish never
@@ -150,14 +174,26 @@ jobs:
           grep -q "Пошепки" "$RUNNER_TEMP/script.txt"
           pdfinfo "$RUNNER_TEMP/script.pdf" | grep -q "(A4)"
           echo "::notice::Actor script PDF OK: Cyrillic text extracted, A4"
-      - name: Self-test speech recognition and translation in the packaged app (models through app://)
+      - name: Offline self-test — the bundled models alone (no network for models)
+        working-directory: desktop
+        timeout-minutes: 20
+        run: |
+          du -sh release/linux-unpacked/resources/models-bundled
+          INKBEAT_OFFLINE=1 INKBEAT_SELFTEST=ml INKBEAT_SELFTEST_ASR=whisper-tiny,whisper-base,whisper-small \
+            xvfb-run -a release/linux-unpacked/inkbeat-dub-studio --no-sandbox 2>&1 | tee "$RUNNER_TEMP/offline.log" | grep -E "selftest|Error" || true
+          grep -q "selftest ml:" "$RUNNER_TEMP/offline.log"
+          INKBEAT_OFFLINE=1 INKBEAT_SELFTEST=ml INKBEAT_SELFTEST_ASR=whisper-tiny,whisper-base,whisper-small \
+            xvfb-run -a release/linux-unpacked/inkbeat-dub-studio --no-sandbox > /dev/null 2>&1
+          test ! -d release/linux-unpacked/models/hf || test -z "$(ls -A release/linux-unpacked/models/hf 2>/dev/null)"
+          echo "::notice title=Bundled models offline::$(grep 'selftest ml:' "$RUNNER_TEMP/offline.log" | head -1 | cut -c1-240)"
+      - name: Self-test automatic module installation in the packaged app (modules not in the installer)
         working-directory: desktop
         timeout-minutes: 16
         run: |
-          INKBEAT_SELFTEST=ml xvfb-run -a release/linux-unpacked/inkbeat-dub-studio --no-sandbox 2>&1 | tee "$RUNNER_TEMP/ml.log" | grep -E "selftest|Error" || true
-          grep -q "selftest ml:" "$RUNNER_TEMP/ml.log"
-          INKBEAT_SELFTEST=ml xvfb-run -a release/linux-unpacked/inkbeat-dub-studio --no-sandbox > /dev/null 2>&1
-          echo "::notice title=Desktop ML::$(grep 'selftest ml:' "$RUNNER_TEMP/ml.log" | head -1 | cut -c1-200)"
+          INKBEAT_SELFTEST=ml INKBEAT_SELFTEST_MODULES=1 xvfb-run -a release/linux-unpacked/inkbeat-dub-studio --no-sandbox 2>&1 | tee "$RUNNER_TEMP/mods.log" | grep -E "selftest|Error" || true
+          grep -q "selftest modules:" "$RUNNER_TEMP/mods.log"
+          INKBEAT_SELFTEST=ml INKBEAT_SELFTEST_MODULES=1 INKBEAT_OFFLINE=1 xvfb-run -a release/linux-unpacked/inkbeat-dub-studio --no-sandbox > /dev/null 2>&1
+          echo "::notice title=Modules auto-install::$(grep 'selftest modules:' "$RUNNER_TEMP/mods.log" | head -1 | cut -c1-240)"
       - name: Upload to release
         if: env.RELEASE == 'true'
         working-directory: desktop/release

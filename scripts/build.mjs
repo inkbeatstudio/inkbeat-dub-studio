@@ -1,6 +1,6 @@
 // Build the web workbench into ../dist (static files, served from 127.0.0.1).
 import { build } from '../web/node_modules/esbuild/lib/main.js';
-import { cpSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { cpSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,6 +21,12 @@ await build({ ...common, entryPoints: [join(web, 'src/engine/ml.worker.ts')], ou
 const ortDist = join(web, 'node_modules/onnxruntime-web/dist');
 mkdirSync(join(out, 'ort'), { recursive: true });
 for (const f of ['ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']) cpSync(join(ortDist, f), join(out, 'ort', f));
+// The ONNX runtime that transformers.js itself uses (its own pinned onnxruntime-web build, MIT): shipped with the
+// app so speech recognition and translation work offline (the library would load it from a CDN otherwise).
+const tfOrt = join(web, 'node_modules/@huggingface/transformers/node_modules/onnxruntime-web/dist');
+const tfOrtDir = existsSync(tfOrt) ? tfOrt : ortDist;
+mkdirSync(join(out, 'ort-ml'), { recursive: true });
+for (const f of readdirSync(tfOrtDir).filter(f => /^ort-wasm-simd-threaded(\.asyncify)?\.(mjs|wasm)$/.test(f))) cpSync(join(tfOrtDir, f), join(out, 'ort-ml', f));
 cpSync(join(web, 'public'), out, { recursive: true });
 const swPath = join(out, 'sw.js');
 if (existsSync(swPath)) writeFileSync(swPath, readFileSync(swPath, 'utf8').replace('__BUILD__', Date.now().toString(36)));

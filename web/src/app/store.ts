@@ -45,6 +45,8 @@ export interface AppState {
   shortcuts?: boolean;
   /** First-run welcome tour visible. */
   tour: boolean;
+  /** Settings window: closed, open, or open at a section. */
+  settingsOpen?: boolean | string;
   /** Structured progress of the automatic analysis, for the step checklist. */
   steps: AnalysisStep[];
   /** Summary of the last finished automatic analysis (shown on the Home step). */
@@ -155,6 +157,8 @@ function setProject(p: Project, keepHistory = false) {
 export async function newProject(name: string, fps: FpsId = '25', template = 'film') {
   const p = createProject(name || 'Untitled', fps);
   const { applyTemplate } = await import('../core/templates');
+  const { applyNewProjectDefaults } = await import('./appprefs');
+  applyNewProjectDefaults(p.settings);
   p.settings = applyTemplate(p.settings, template);
   setProject(p);
   await saveNow();
@@ -334,7 +338,7 @@ export async function importFiles(files: File[]) {
       setStep('import', 'error', undefined, (e as Error).message);
     } finally { store.set({ busy: undefined, bgTask: undefined, importing: false }); }
   }
-  if (importedVideo && store.state.project?.settings.autoAnalyze !== false) await runAutoPrepare();
+  if (importedVideo && store.state.project?.settings.autoAnalyze !== false && (await import('./appprefs')).getAppPrefs().autoAnalyse) await runAutoPrepare();
 }
 
 export async function runAutoPrepare() {
