@@ -25,8 +25,8 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       tag: ${{ steps.v.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: 22 }
       - id: v
         name: Version from version.json
@@ -52,8 +52,8 @@ jobs:
     needs: web
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: 22 }
       - name: Build web app (each job builds it; no artifact storage needed)
         shell: bash
@@ -104,8 +104,8 @@ jobs:
     needs: web
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: 22 }
       - name: Build web app (each job builds it; no artifact storage needed)
         shell: bash
@@ -141,8 +141,8 @@ jobs:
     needs: web
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: 22 }
       - name: Build web app (each job builds it; no artifact storage needed)
         shell: bash
@@ -206,8 +206,8 @@ jobs:
     needs: web
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: 22 }
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 21 }
@@ -248,7 +248,9 @@ jobs:
         run: gh release upload "$TAG" "$RUNNER_TEMP"/INKBEAT-DUB-STUDIO-*.apk --clobber
 
   publish:
-    needs: [web, windows, macos, linux, android]
+    # macOS runners are sometimes unavailable for a long time (GitHub capacity); the release is published as soon as
+    # Windows, Linux and Android are ready, and the macOS files are added to it when that job finishes.
+    needs: [web, windows, linux, android]
     if: github.ref_type == 'tag' || github.event.inputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
