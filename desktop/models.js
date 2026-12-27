@@ -33,9 +33,27 @@ function mapModelUrl(url, root) {
 }
 
 /** Serve a model file from disk, or download it once (streamed to the page and to disk at the same time). */
-async function serveModel(req, root, fetchImpl) {
+/** First stored copy of a model file: the read-only models shipped with the installer, then the writable folder. */
+async function storedPath(rel, roots) {
+  for (const r of roots) {
+    const p = path.resolve(r, 'hf', ...rel.split('/'));
+    try { const st = await fs.promises.stat(p); if (st.isFile() && st.size > 0) return p; } catch { /* next */ }
+  }
+  return null;
+}
+
+/** roots: [bundled, writable] or a single writable folder. Header x-inkbeat-local-only: 1 → 404 instead of downloading
+ * (module status check); offline=true never uses the network (CI check that the bundled models are complete). */
+async function serveModel(req, rootOrRoots, fetchImpl, offline = false) {
+  const roots = Array.isArray(rootOrRoots) ? rootOrRoots : [rootOrRoots];
+  const root = roots[roots.length - 1];
   const m = mapModelUrl(req.url, root);
   if (!m) return new Response('Forbidden', { status: 403 });
+  const rel = path.relative(path.resolve(root, 'hf'), m.local).split(path.sep).join('/');
+  const local = await storedPath(rel, roots);
+  if (local && local !== m.local) m.local = local;      // serve the bundled copy
+  const localOnly = req.headers?.get?.('x-inkbeat-local-only') === '1';
+  if (!local && (localOnly || offline)) return new Response('Not stored', { status: 404 });
   // Range requests (transformers.js asks for byte 0 to learn whether a file exists and its size): answered from
   // the stored file, or passed to Hugging Face without storing anything.
   const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers?.get?.('range') || '');
@@ -92,4 +110,4 @@ function dirSize(dir) {
   return n;
 }
 
-module.exports = { modelsDir, mapModelUrl, serveModel, dirSize, canWrite };
+module.exports = { modelsDir, mapModelUrl, serveModel, dirSize, canWrite, storedPath };

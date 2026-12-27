@@ -138,3 +138,7 @@ boot → create project/autosave → import MP4+SRT (4 репліки) → за�
 - Дефект (повідомив користувач, Windows 0.9.1): «Отримати текст реплік» → «Cannot read properties of null (reading 'feature_extractor')». Причина: transformers.js 4.3.2 визначає, чи є в моделі preprocessor_config.json / tokenizer.json, Range-запитом лише для http(s)-адрес; у програмі для ПК remoteHost був app://studio/__hf/, тож процесор і токенізатор не завантажувались. У браузері (ML online CI) моделі йдуть з https, тому дефект не проявлявся.
 - Виправлення: адреси лишаються https://huggingface.co/, а env.fetch перенаправляє запити в app://studio/__hf/ (core/modelhost.ts); desktop/models.js відповідає на Range-запити (з диска або через хаб без збереження).
 - Тести: modelhost 2, desktop Range 1; нова самоперевірка в Release/Linux: зібрана програма завантажує whisper-tiny і opus-mt через app://, розпізнає синтетичний сигнал і перекладає речення (кирилиця), моделі лягають у папку програми; другий запуск — з диска.
+
+## 2026-12-27 — v0.10.0 (локально)
+- vitest 119/119, desktop 11/11, E2E 45/45 (нове: вікно налаштувань у двох режимах; ASR без інтернету чесно повідомляє про помилку завантаження).
+- Офлайн-перевірка вбудованих моделей і автовстановлення решти — лише в Release/Linux (huggingface.co тут заблокований).

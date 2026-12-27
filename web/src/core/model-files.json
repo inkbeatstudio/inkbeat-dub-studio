@@ -1,0 +1,23 @@
+{
+  "_note": "Files of every optional module, as transformers.js 4.3.2 loads them with dtype q8 (sessions + optional configs + tokenizer/preprocessor). bundle=true: shipped inside the desktop installers (license allows redistribution, checked on the upstream model card). bundle=false: downloaded automatically by the app from the Hugging Face hub at first start.",
+  "modules": [
+    { "id": "whisper-tiny", "kind": "transformers", "repo": "onnx-community/whisper-tiny", "bundle": true, "approxMb": 45,
+      "license": "Apache-2.0 (upstream openai/whisper-tiny)", "source": "https://huggingface.co/openai/whisper-tiny",
+      "files": ["config.json", "generation_config.json", "preprocessor_config.json", "tokenizer.json", "tokenizer_config.json", "onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx"] },
+    { "id": "whisper-base", "kind": "transformers", "repo": "onnx-community/whisper-base", "bundle": true, "approxMb": 80,
+      "license": "Apache-2.0 (upstream openai/whisper-base)", "source": "https://huggingface.co/openai/whisper-base",
+      "files": ["config.json", "generation_config.json", "preprocessor_config.json", "tokenizer.json", "tokenizer_config.json", "onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx"] },
+    { "id": "whisper-small", "kind": "transformers", "repo": "onnx-community/whisper-small", "bundle": true, "approxMb": 250,
+      "license": "Apache-2.0 (upstream openai/whisper-small)", "source": "https://huggingface.co/openai/whisper-small",
+      "files": ["config.json", "generation_config.json", "preprocessor_config.json", "tokenizer.json", "tokenizer_config.json", "onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx"] },
+    { "id": "opus-mt-en-uk", "kind": "transformers", "repo": "Xenova/opus-mt-en-uk", "bundle": true, "approxMb": 110,
+      "license": "Apache-2.0 (upstream Helsinki-NLP/opus-mt-en-uk)", "source": "https://huggingface.co/Helsinki-NLP/opus-mt-en-uk",
+      "files": ["config.json", "generation_config.json", "tokenizer.json", "tokenizer_config.json", "onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx"] },
+    { "id": "wavlm-sv", "kind": "transformers", "repo": "Xenova/wavlm-base-plus-sv", "bundle": false, "approxMb": 100,
+      "license": "not declared by microsoft/wavlm-base-plus-sv — not redistributed; downloaded from the hub", "source": "https://huggingface.co/microsoft/wavlm-base-plus-sv",
+      "files": ["config.json", "preprocessor_config.json", "onnx/model_quantized.onnx"] },
+    { "id": "spleeter-2stems", "kind": "file", "repo": "csukuangfj/sherpa-onnx-spleeter-2stems-int8", "bundle": false, "approxMb": 40,
+      "license": "Spleeter code MIT (Deezer); the license text does not name the model weights — not redistributed; downloaded from the hub", "source": "https://github.com/deezer/spleeter",
+      "files": ["vocals.int8.onnx", "accompaniment.int8.onnx"] }
+  ]
+}
