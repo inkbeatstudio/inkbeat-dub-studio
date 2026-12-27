@@ -1,7 +1,3 @@
-// Downloads the models that ship inside the desktop installers (bundle: true in web/src/core/model-files.json)
-// into desktop/bundled-models/hf/<repo>/resolve/main/<file>, the layout the app's model server reads.
-// Writes MANIFEST.json (size + SHA-256 of every file) and THIRD_PARTY_MODELS.txt (licenses, sources).
-// Usage: node scripts/fetch_models.mjs [outDir]
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync, createReadStream } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';

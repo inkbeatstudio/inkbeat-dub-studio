@@ -1,6 +1,4 @@
 @echo off
-rem Builds an Android APK locally (optional; releases are built by GitHub Actions).
-rem Requires Node.js 22+, JDK 21 and the Android SDK (ANDROID_HOME). Output: mobile\android\app\build\outputs\apk\debug\
 cd /d "%~dp0"
 where node >nul 2>nul || (echo Node.js not found. & exit /b 1)
 where java >nul 2>nul || (echo JDK 21 not found. & exit /b 1)

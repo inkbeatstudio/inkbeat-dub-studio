@@ -1,6 +1,3 @@
-/** Desktop app: model files are stored by the app (app://studio/__hf/…). transformers.js only treats http(s)
- * URLs as remote (it checks whether a model has a tokenizer / feature extractor with an https Range request),
- * so the library keeps its normal https://huggingface.co/ URLs and only the actual request is redirected. */
 export const HF_ORIGIN = 'https://huggingface.co/';
 
 export function rewriteHfUrl(input: string, host: string): string {

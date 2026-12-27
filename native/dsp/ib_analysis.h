@@ -1,11 +1,8 @@
-// INKBEAT DUB STUDIO — loudness (ITU-R BS.1770-4 / EBU R128), true peak,
-// signal statistics and STFT spectral denoise. Own implementation.
 #pragma once
 #include "ib_dsp.h"
 
 namespace ib {
 
-// K-weighting coefficients for arbitrary sample rate (BS.1770 pre-filter + RLB).
 inline void kWeighting(double fs, BiquadCoefs& shelf, BiquadCoefs& hp) {
   {
     const double f0 = 1681.974450955533, G = 3.999843853973347, Q = 0.7071752369554196;
@@ -28,7 +25,7 @@ inline void kWeighting(double fs, BiquadCoefs& shelf, BiquadCoefs& hp) {
   }
 }
 
-inline void sortFloats(float* a, int n) {  // heap sort, no allocation
+inline void sortFloats(float* a, int n) {
   auto sift = [&](int start, int end) {
     int root = start;
     while (2 * root + 1 <= end) {
@@ -50,19 +47,17 @@ struct AnalysisResult {
 };
 static_assert(sizeof(AnalysisResult) == 12 * 4, "AnalysisResult layout is part of the ABI");
 
-// 4x oversampled true-peak estimate using a windowed-sinc interpolator (48 taps).
 inline float truePeak(const float* x, int n) {
-  constexpr int kTaps = 12;  // per side
+  constexpr int kTaps = 12;
   float peak = 0;
   for (int i = 0; i < n; ++i) { const float a = (float)fabs(x[i]); if (a > peak) peak = a; }
-  // Interpolated phases
   static double coef[3][2 * kTaps];
   static bool ready = false;
   if (!ready) {
     for (int p = 1; p <= 3; ++p) {
       const double frac = p / 4.0;
       for (int k = -kTaps + 1; k <= kTaps; ++k) {
-        const double t = k - frac;  // distance from sample index
+        const double t = k - frac;
         const double sinc = (t == 0) ? 1.0 : ib::sin(kPi * t) / (kPi * t);
         const double w = 0.5 * (1 + ib::cos(kPi * t / (kTaps + 0.5)));
         coef[p - 1][k + kTaps - 1] = sinc * w;
@@ -81,7 +76,6 @@ inline float truePeak(const float* x, int n) {
   return peak;
 }
 
-// Full offline analysis of a mono or stereo buffer (R may be null).
 inline void analyze(const float* L, const float* R, int n, double fs, AnalysisResult& out) {
   zero(&out, sizeof(out));
   out.durationSec = (float)(n / fs);
@@ -103,7 +97,6 @@ inline void analyze(const float* L, const float* R, int n, double fs, AnalysisRe
   out.clippedSamples = (float)clipped;
   out.truePeakDb = linToDb(maxf(truePeak(L, n), R ? truePeak(R, n) : 0));
 
-  // K-weighted mean square per 100 ms hop.
   BiquadCoefs sh, hp; kWeighting(fs, sh, hp);
   Biquad f1, f2; f1.c = sh; f2.c = hp;
   const int hop = (int)(fs * 0.1);
@@ -119,16 +112,14 @@ inline void analyze(const float* L, const float* R, int n, double fs, AnalysisRe
         acc += (double)y * y;
       }
     }
-    hopMs[h] = (float)(acc / hop);  // channel sum (G=1 for L/R)
+    hopMs[h] = (float)(acc / hop);
   }
   auto toLufs = [](double ms) { return (float)(-0.691 + 10.0 * ib::log(ms + 1e-30) / 2.302585092994046); };
-  // 400 ms momentary blocks (4 hops), 3 s short-term (30 hops)
   const int nb = hops >= 4 ? hops - 3 : 0;
   float* blk = allocArray<float>(nb + 1);
   float mMax = -200;
   for (int b = 0; b < nb; ++b) { double s = 0; for (int k = 0; k < 4; ++k) s += hopMs[b + k]; blk[b] = (float)(s / 4); const float lu = toLufs(blk[b]); if (lu > mMax) mMax = lu; }
   out.momentaryMaxLufs = nb ? mMax : -200;
-  // Integrated with absolute (-70) and relative (-10 LU) gates.
   double s1 = 0; int c1 = 0;
   for (int b = 0; b < nb; ++b) if (toLufs(blk[b]) > -70) { s1 += blk[b]; c1++; }
   if (c1 == 0) out.integratedLufs = -200;
@@ -138,7 +129,6 @@ inline void analyze(const float* L, const float* R, int n, double fs, AnalysisRe
     for (int b = 0; b < nb; ++b) { const float lu = toLufs(blk[b]); if (lu > -70 && lu > rel) { s2 += blk[b]; c2++; } }
     out.integratedLufs = c2 ? toLufs(s2 / c2) : -200;
   }
-  // Short-term + LRA (EBU Tech 3342): gates -70 abs, -20 rel; 10th..95th percentile.
   const int ns = hops >= 30 ? hops - 29 : 0;
   float* st = allocArray<float>(ns + 1);
   float sMax = -200; int cnt = 0; double sAcc = 0; int sCnt = 0;
@@ -155,7 +145,6 @@ inline void analyze(const float* L, const float* R, int n, double fs, AnalysisRe
     int m = 0; for (int i = 0; i < cnt; ++i) if (st[i] > relG) st[m++] = st[i];
     if (m > 1) { sortFloats(st, m); const int lo = (int)(0.10 * (m - 1) + 0.5), hi = (int)(0.95 * (m - 1) + 0.5); out.lra = st[hi] - st[lo]; }
   }
-  // Noise floor: 10th percentile of 50 ms RMS frames (unweighted).
   const int fr = (int)(fs * 0.05); const int nf = n / (fr > 0 ? fr : 1);
   if (nf > 0) {
     float* fm = allocArray<float>(nf);
@@ -170,7 +159,6 @@ inline void analyze(const float* L, const float* R, int n, double fs, AnalysisRe
   dealloc(hopMs); dealloc(blk); dealloc(st);
 }
 
-// Min/max peaks for waveform display: out has 2*ceil(n/spp) floats.
 inline int computePeaks(const float* x, int n, int spp, float* out) {
   if (spp < 1) spp = 1;
   int k = 0;
@@ -182,9 +170,6 @@ inline int computePeaks(const float* x, int n, int spp, float* out) {
   return k;
 }
 
-// STFT spectral-subtraction denoiser. Noise profile is learned from
-// [noiseStart, noiseStart+noiseLen). Processes x in place (mono).
-// reductionDb bounds the attenuation (spectral floor) to limit artifacts.
 inline int spectralDenoise(float* x, int n, int noiseStart, int noiseLen, float reductionDb, float sensitivity) {
   constexpr int N = 2048, H = 512;
   if (n < N || noiseLen < N) return -1;
@@ -213,7 +198,7 @@ inline int spectralDenoise(float* x, int n, int noiseStart, int noiseLen, float 
       const float mag = (float)ib::sqrt(re[b] * re[b] + im[b] * im[b]) + 1e-12f;
       float g = 1.0f - alpha * noise[b] / mag;
       if (g < floorG) g = floorG;
-      g = 0.6f * g + 0.4f * prevG[b];  // temporal smoothing reduces musical noise
+      g = 0.6f * g + 0.4f * prevG[b];
       prevG[b] = g;
       re[b] *= g; im[b] *= g;
       if (b > 0 && b < N / 2) { re[N - b] = re[b]; im[N - b] = -im[b]; }
@@ -226,4 +211,4 @@ inline int spectralDenoise(float* x, int n, int noiseStart, int noiseLen, float 
   return 0;
 }
 
-}  // namespace ib
+}

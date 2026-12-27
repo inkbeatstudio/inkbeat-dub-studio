@@ -10,13 +10,11 @@ import { t } from './i18n';
 import { LOUDNESS_PROFILES } from '../core/qc';
 import { AutoMode, AutoPass, AutoPt, mergePass, valueAt, AUTO_MIN_DB, AUTO_MAX_DB, PAN_LANE, VOLUME_LANE } from '../core/autowrite';
 
-/** One automation pass per track and lane while playing: control moves are written into the curve (one undo step). */
 type LaneId = 'vol' | 'pan';
 interface Session { trackId: string; lane: LaneId; base: AutoPt[]; pass: AutoPass; seg: AutoPt[] | null; lastCommit: number }
 const sessions = new Map<string, Session>();
 let sessionTimer: ReturnType<typeof setInterval> | null = null;
 const keyOf = (trackId: string, lane: LaneId) => trackId + ':' + lane;
-/** Current curve of a lane as {pos, db} points (pan values are carried in `db`). */
 function laneCurve(tr: Track, lane: LaneId): AutoPt[] {
   if (lane === 'vol') return tr.automation ?? [];
   return tr.panAutomation?.length ? tr.panAutomation.map(p => ({ pos: p.pos, db: p.pan })) : [{ pos: 0, db: tr.pan }];
@@ -55,7 +53,6 @@ function autoMove(tr: Track, lane: LaneId, mode: Exclude<AutoMode, 'off'>, v: nu
   if (performance.now() - s.lastCommit > 80) commit(s, Math.round(runtime.audiblePosition));
 }
 function autoRelease(tr: Track, lane: LaneId) { const s = sessions.get(keyOf(tr.id, lane)); if (s) { s.seg = null; if (s.pass.mode === 'touch') commit(s, Math.round(runtime.audiblePosition)); } }
-/** Value under the playhead (follows the curve while the control is not held). */
 function useLaneValue(tr: Track, lane: LaneId): [number, (v: number) => void] {
   const [v, setV] = useState(() => valueAt(laneCurve(tr, lane), runtime.position));
   useEffect(() => { const h = setInterval(() => {

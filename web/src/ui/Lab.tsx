@@ -3,7 +3,6 @@ import { useStore } from '../app/store';
 import { Btn, Panel, Select, Toggle } from './widgets';
 import { t } from './i18n';
 
-// Viewport presets (CSS px). These are browser viewport sizes, NOT hardware emulation.
 export const DEVICES: { id: string; name: string; w: number; h: number; kind: 'phone' | 'tablet' | 'desktop' }[] = [
   { id: 'android-s', name: 'Android small (360×640)', w: 360, h: 640, kind: 'phone' },
   { id: 'android-l', name: 'Android large (412×915)', w: 412, h: 915, kind: 'phone' },

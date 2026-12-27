@@ -1,6 +1,3 @@
-// Optional ML worker (transformers.js, Apache-2.0). Models are downloaded from
-// the Hugging Face hub only after explicit user consent and cached by the
-// browser (Cache Storage). Runs single-threaded WASM or WebGPU when available.
 import { pipeline, env, AutoProcessor, AutoModel, RawAudio } from '@huggingface/transformers';
 import { redirectingFetch } from '../core/modelhost';
 import { packItems, buildWindow, assignChunks } from '../core/asrpack';
@@ -9,13 +6,10 @@ env.allowLocalModels = false;
 env.useBrowserCache = true;
 try {
   const wasm = (env.backends as any).onnx.wasm;
-  // The ONNX runtime ships with the app (ort-ml/), so recognition works without internet (the library would
-  // otherwise load it from a CDN).
   wasm.wasmPaths = new URL('ort-ml/', self.location.href).href;
-  // Multithreaded when the page is cross-origin isolated (desktop app); one core is left for the interface.
   const cores = (self.navigator as Navigator).hardwareConcurrency || 2;
   wasm.numThreads = (self as unknown as { crossOriginIsolated?: boolean }).crossOriginIsolated ? Math.max(1, Math.min(6, cores - 1)) : 1;
-} catch { /* older builds */ }
+} catch { }
 
 type Task = 'asr' | 'translate' | 'speaker';
 const loaded: Record<string, any> = {};
@@ -25,8 +19,7 @@ let cancelled = false;
 async function load(task: Task, model: string, device: 'webgpu' | 'wasm', dtype: string) {
   const key = `${task}:${model}`;
   if (loaded[key]) { post({ type: 'model-ready', model }); return loaded[key]; }
-  // One model per task in memory: switching the accuracy level frees the previous model.
-  for (const k of Object.keys(loaded)) if (k.startsWith(task + ':')) { try { await (loaded[k].dispose ?? loaded[k].net?.dispose)?.call(loaded[k].net ?? loaded[k]); } catch { /* ignore */ } delete loaded[k]; }
+  for (const k of Object.keys(loaded)) if (k.startsWith(task + ':')) { try { await (loaded[k].dispose ?? loaded[k].net?.dispose)?.call(loaded[k].net ?? loaded[k]); } catch { } delete loaded[k]; }
   post({ type: 'loading', model });
   const progress_callback = (p: any) => { if (p.status === 'progress' || p.status === 'done') post({ type: 'download', model, file: p.file, loaded: p.loaded ?? 0, total: p.total ?? 0, status: p.status }); };
   if (task === 'speaker') {
@@ -71,7 +64,6 @@ self.onmessage = async (ev: MessageEvent) => {
         const chunks = ((Array.isArray(r) ? r[0] : r).chunks ?? []).map((c: any) => ({ start: c.timestamp?.[0] ?? 0, end: c.timestamp?.[1] ?? null, text: c.text ?? '' }));
         const { texts: got, ambiguous } = assignChunks(w, chunks, w.samples / 16000);
         for (const [id, tx] of got) if (!ambiguous.has(id)) texts.set(id, tx);
-        // Safety net: lines whose text was split across two lines, or that got no text although long enough.
         for (const it of w.items) if (ambiguous.has(it.id) || (!texts.has(it.id) && it.end - it.start > 1.2)) { if (cancelled) break; retried++; await alone(it.id); }
         step(sec);
       }
@@ -82,7 +74,6 @@ self.onmessage = async (ev: MessageEvent) => {
       const out: { id: string; text: string }[] = [];
       const items = m.items as { id: string; text: string }[];
       const opts = m.srcLang ? { src_lang: m.srcLang, tgt_lang: m.tgtLang } : {};
-      // Batches of 8 lines: one model call instead of eight (falls back to one by one if a batch fails).
       for (let i = 0; i < items.length && !cancelled; i += 8) {
         const batch = items.slice(i, i + 8);
         let texts: string[];

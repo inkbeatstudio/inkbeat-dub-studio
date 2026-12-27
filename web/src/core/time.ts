@@ -1,6 +1,3 @@
-// Time model: integer samples at the project rate are the source of truth.
-// Seconds are derived for display / browser APIs only.
-
 export const DEFAULT_RATE = 48000;
 
 export interface FpsDef { id: FpsId; num: number; den: number; drop: boolean; label: string }
@@ -20,13 +17,10 @@ export const FPS: Record<FpsId, FpsDef> = {
 
 export const fpsValue = (f: FpsDef) => f.num / f.den;
 
-/** Frame index containing the given sample position (floor). */
 export function samplesToFrame(samples: number, rate: number, f: FpsDef): number {
-  // frames = samples * num / (rate * den), computed with integers where safe
   return Math.floor((samples * f.num) / (rate * f.den) + 1e-9);
 }
 
-/** First sample of a frame (ceil so the sample is inside the frame). */
 export function frameToSamples(frame: number, rate: number, f: FpsDef): number {
   return Math.ceil((frame * rate * f.den) / f.num - 1e-9);
 }
@@ -37,7 +31,6 @@ export function snapToFrame(samples: number, rate: number, f: FpsDef): number {
 
 const pad = (n: number, w = 2) => String(Math.trunc(n)).padStart(w, '0');
 
-/** Frame count -> SMPTE timecode. Drop-frame uses the standard 29.97/59.94 algorithm. */
 export function framesToTimecode(frames: number, f: FpsDef): string {
   const neg = frames < 0;
   let fr = Math.abs(frames);
@@ -79,7 +72,6 @@ export function timecodeToSamples(tc: string, rate: number, f: FpsDef): number {
   return frameToSamples(timecodeToFrames(tc, f), rate, f);
 }
 
-/** mm:ss.mmm (or h:mm:ss.mmm) for UI */
 export function formatClock(samples: number, rate: number): string {
   const neg = samples < 0;
   const ms = Math.round((Math.abs(samples) / rate) * 1000);

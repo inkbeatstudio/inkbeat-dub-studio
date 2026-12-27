@@ -1,4 +1,3 @@
-// Pure editing operations on a draft Project (used inside History.apply).
 import {
   Project, Clip, Cue, Take, Track, Character, MediaAsset, ID, uid, makeTrack, byId, TrackKind, TRACK_COLORS, SubtitleCue,
 } from './model';
@@ -46,7 +45,6 @@ function getClip(p: Project, id: ID): Clip {
 
 export function snap(p: Project, pos: number): number {
   if (!p.settings.snap) return Math.round(pos);
-  // snap to frame grid; also to cue boundaries / markers within 1 frame
   const f = FPS[p.fps];
   const frame = snapToFrame(pos, p.sampleRate, f);
   const tol = p.sampleRate * f.den / f.num;
@@ -67,12 +65,11 @@ export function moveClip(p: Project, id: ID, newStart: number, newTrackId?: ID) 
   }
 }
 
-/** Trim the left edge to `newStart` keeping audio in place (adjusts srcOffset). */
 export function trimClipStart(p: Project, id: ID, newStart: number) {
   const c = getClip(p, id);
   const end = c.start + c.length;
   let delta = Math.round(newStart) - c.start;
-  delta = Math.max(delta, -c.srcOffset, -c.start);  // cannot extend before media start / timeline 0
+  delta = Math.max(delta, -c.srcOffset, -c.start);
   delta = Math.min(delta, c.length - 1);
   c.start += delta; c.srcOffset += delta; c.length = end - c.start;
   c.fadeIn = Math.min(c.fadeIn, c.length); c.fadeOut = Math.min(c.fadeOut, c.length);
@@ -133,7 +130,6 @@ export function updateTrack(p: Project, id: ID, props: Partial<Track>) {
   t.pan = Math.max(-1, Math.min(1, t.pan));
 }
 
-// ---- cues -----------------------------------------------------------------
 export function renumberCues(p: Project) {
   p.cues.sort((a, b) => a.start - b.start || a.end - b.end);
   p.cues.forEach((c, i) => (c.number = i + 1));
@@ -171,7 +167,6 @@ export function addCharacter(p: Project, name: string, props: Partial<Character>
   return ch;
 }
 
-/** Dialogue track for a character (created on demand). */
 export function ensureCharacterTrack(p: Project, characterId?: ID): Track {
   const ch = byId(p.characters, characterId);
   if (ch?.trackId) { const t = byId(p.tracks, ch.trackId); if (t) return t; }
@@ -182,11 +177,6 @@ export function ensureCharacterTrack(p: Project, characterId?: ID): Track {
   return t;
 }
 
-/**
- * Register a recorded/imported take for a cue. `recordStart` is the timeline
- * sample where capture began (cue.start - preroll). Latency compensation shifts
- * the audio earlier by trimming `latencySamples` from the media start.
- */
 export function addTake(p: Project, cueId: ID, media: MediaAsset, recordStart: number, latencyMs: number, input: Take['input']): Take {
   const cue = byId(p.cues, cueId);
   if (!cue) throw new EditError('Unknown cue');
@@ -209,7 +199,6 @@ export function addTake(p: Project, cueId: ID, media: MediaAsset, recordStart: n
   return take;
 }
 
-/** Comping: only the selected take of a cue is audible. Originals untouched. */
 export function selectTake(p: Project, cueId: ID, takeId: ID) {
   const cue = byId(p.cues, cueId);
   if (!cue) throw new EditError('Unknown cue');
@@ -240,7 +229,6 @@ export function nextCue(p: Project, currentId: ID | undefined, dir: 1 | -1 = 1):
   return p.cues[Math.max(0, Math.min(p.cues.length - 1, i + dir))];
 }
 
-// ---- subtitles <-> cues ----------------------------------------------------
 export function cuesFromSubtitles(p: Project, subs: SubtitleCue[], field: 'original' | 'translation' = 'original'): number {
   let n = 0;
   for (const s of subs) {
@@ -273,7 +261,6 @@ export function addMarker(p: Project, pos: number, name: string) {
 export interface DuckOptions { depthDb: number; attackMs: number; releaseMs: number; padMs: number }
 export const DEFAULT_DUCK: DuckOptions = { depthDb: -10, attackMs: 150, releaseMs: 400, padMs: 60 };
 
-/** Volume automation that dips `depthDb` while any audible dialogue clip plays. */
 export function duckingPoints(p: Project, targetTrackId: ID, o: DuckOptions = DEFAULT_DUCK): { pos: number; db: number }[] {
   const r = p.sampleRate, ms = (x: number) => Math.round((x * r) / 1000);
   const dlg = new Set(p.tracks.filter(t => t.kind === 'dialogue' && !t.mute && t.id !== targetTrackId).map(t => t.id));
@@ -301,7 +288,6 @@ export function setAutomation(p: Project, trackId: ID, pts: { pos: number; db: n
   t.automation = pts.length ? [...pts].sort((a, b) => a.pos - b.pos).map(x => ({ pos: Math.max(0, Math.round(x.pos)), db: Math.max(-96, Math.min(24, x.db)) })) : undefined;
 }
 
-/** Delete a clip and pull every later clip on the same track left by its length. */
 export function rippleDelete(p: Project, clipId: ID, allTracks = false): number {
   const c = getClip(p, clipId);
   const gapStart = c.start, len = c.length;
@@ -317,7 +303,6 @@ export function rippleDelete(p: Project, clipId: ID, allTracks = false): number 
   return moved;
 }
 
-/** Slip: move the audio inside the clip without moving the clip (srcOffset). */
 export function slipClip(p: Project, clipId: ID, delta: number) {
   const c = getClip(p, clipId);
   const maxOff = Math.max(0, mediaFrames(p, c.mediaId) - c.length);

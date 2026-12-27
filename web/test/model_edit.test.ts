@@ -13,11 +13,11 @@ describe('editing', () => {
     const c = E.addClip(p, { trackId: tr.id, mediaId: m.id, name: 'c', start: 1000, srcOffset: 0, length: 48000, gainDb: 0, fadeIn: 0, fadeOut: 0, muted: false });
     const r = E.splitClip(p, c.id, 11000)!;
     expect(c.length).toBe(10000); expect(r.start).toBe(11000); expect(r.srcOffset).toBe(10000); expect(r.length).toBe(38000);
-    E.trimClipStart(p, r.id, 5000); // extend left back into media
+    E.trimClipStart(p, r.id, 5000);
     expect(r.start).toBe(5000); expect(r.srcOffset).toBe(4000);
-    E.trimClipStart(p, r.id, 0); // cannot go before media start
+    E.trimClipStart(p, r.id, 0);
     expect(r.srcOffset).toBe(0); expect(r.start).toBe(1000);
-    E.trimClipEnd(p, r.id, 10 ** 9); // cannot exceed media
+    E.trimClipEnd(p, r.id, 10 ** 9);
     expect(r.srcOffset + r.length).toBe(48000);
     E.moveClip(p, c.id, -50);
     expect(c.start).toBe(0);
@@ -37,14 +37,14 @@ describe('editing', () => {
     const t1 = E.addTake(p, cue.id, m1, cue.start - 96000, 10, 'microphone');
     const t2 = E.addTake(p, cue.id, m2, cue.start - 96000, 10, 'simulated');
     const c1 = p.clips.find(c => c.id === t1.clipId)!, c2 = p.clips.find(c => c.id === t2.clipId)!;
-    expect(c1.srcOffset).toBe(480); // 10 ms at 48 kHz
+    expect(c1.srcOffset).toBe(480);
     expect(c1.start).toBe(0);
-    expect(c1.muted).toBe(true); expect(c2.muted).toBe(false); // newest selected
+    expect(c1.muted).toBe(true); expect(c2.muted).toBe(false);
     E.setTakeProps(p, t1.id, { status: 'approved', rating: 9 });
     expect(p.takes.find(t => t.id === t1.id)!.rating).toBe(5);
     expect(c1.muted).toBe(false); expect(c2.muted).toBe(true);
     expect(p.cues[0].status).toBe('approved');
-    expect(p.media.length).toBe(2); // both takes kept
+    expect(p.media.length).toBe(2);
     const track = p.tracks.find(t => t.id === c1.trackId)!;
     expect(track.characterId).toBe(ch.id);
     expect(t2.number).toBe(2);
@@ -71,7 +71,7 @@ describe('history', () => {
     for (let i = 1; i <= 5; i++) h.apply('gain', d => E.updateTrack(d, tid, { gainDb: -i }), 'gain:' + tid);
     expect(h.project.tracks[0].gainDb).toBe(-5);
     h.undo();
-    expect(h.project.tracks[0].gainDb).toBe(0); // coalesced into one step
+    expect(h.project.tracks[0].gainDb).toBe(0);
     h.undo();
     expect(h.project.tracks.length).toBe(0);
     h.redo(); h.redo();

@@ -1,5 +1,4 @@
 'use strict';
-// Pure helpers for the app:// protocol (unit-tested without Electron).
 const path = require('path');
 
 const MIME = {
@@ -10,7 +9,6 @@ const MIME = {
   '.vtt': 'text/vtt; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
 };
 
-/** Map an app://studio/... URL to a file inside root; null if it escapes root. */
 function resolveAppUrl(root, url) {
   let p;
   try { p = decodeURIComponent(new URL(url).pathname); } catch { return null; }

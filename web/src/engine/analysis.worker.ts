@@ -1,14 +1,3 @@
-// Background analysis worker. One worker resamples (C++/wasm), N workers run Silero VAD v5 on
-// separate chunks in parallel (onnxruntime-web, one thread each), then one worker extracts voice
-// features and clusters speakers. The UI thread never blocks. Message protocol:
-//   prepare {pcm, rate, wasmUrl}               -> prepared {x16}
-//   vad {x16, warmFrames, modelUrl, ortPath}    -> probs {probs}
-//   energy {x16}                                -> regions16 {regions}
-//   features {x16, regions16, speakers}         -> clustered {labels, k, silhouette}
-//   scenes {blob}                               -> scenes {cuts | null}   (null: use the playback scan)
-//   decode16k {blob, wasmUrl}                   -> decoded {x16 | null}   (streaming WebCodecs decode)
-//   separate {L, R, rate, wasmUrl, ortPath, models: {vocals: url[], accompaniment: url[]}} -> separated {L, R}
-//   separateLong {blob, wasmUrl, ortPath, models} -> separatedFile {blob, codec, seconds}   (streaming, compressed output)
 import { resampleTo } from '../core/resample';
 import { SileroVad, OrtLike } from '../core/silero';
 import { detectSpeech, VadRegion } from '../core/vad';
@@ -31,18 +20,16 @@ const progress = (stage: string, f: number) => post({ type: 'progress', stage, f
 
 async function loadSilero(modelUrl: string, ortPath: string): Promise<SileroVad> {
   const ort = await import('onnxruntime-web/wasm');
-  ort.env.wasm.numThreads = 1;          // parallelism comes from several workers, not threads
+  ort.env.wasm.numThreads = 1;
   ort.env.wasm.wasmPaths = ortPath;
   const model = new Uint8Array(await (await fetch(modelUrl)).arrayBuffer());
   return SileroVad.create(ort as unknown as OrtLike, model);
 }
 
-/** Fetch a model once and keep it in Cache Storage, so it works offline afterwards. Tries mirrors in order. */
 async function cachedModel(urls: string[], onProgress?: (f: number) => void): Promise<Uint8Array> {
   const cache = typeof caches !== 'undefined' ? await caches.open('inkbeat-models').catch(() => null) : null;
   let lastErr = '';
   for (const url of urls) {
-    // app:// = desktop app: the file is already stored in <install folder>/models; no second copy.
     if (url.startsWith('app:')) { try { const r = await fetch(url); if (r.ok) { const b = new Uint8Array(await r.arrayBuffer()); onProgress?.(1); return b; } lastErr = `${url}: HTTP ${r.status}`; } catch (e) { lastErr = String(e); } continue; }
     const hit = await cache?.match(url);
     if (hit) { onProgress?.(1); return new Uint8Array(await hit.arrayBuffer()); }
@@ -128,7 +115,6 @@ async function handle(m: { type: string; [k: string]: unknown }) {
     const vb = await cachedModel(urls.vocals, f => progress(dl, f * 0.5)), ab = await cachedModel(urls.accompaniment, f => progress(dl, 0.5 + f * 0.5));
     const opts = { executionProviders: ['wasm'] };
     const models = { vocals: await ort.InferenceSession.create(vb, opts), accompaniment: await ort.InferenceSession.create(ab, opts) };
-    // encoder: AAC if available, else Opus; 48 kHz stereo
     const OUT = 48000;
     let codec: 'aac' | 'opus' = 'aac', cfg: AudioEncoderConfig = { codec: 'mp4a.40.2', sampleRate: OUT, numberOfChannels: 2, bitrate: 160000 };
     if (!(await AudioEncoder.isConfigSupported(cfg).catch(() => ({ supported: false }))).supported) { codec = 'opus'; cfg = { codec: 'opus', sampleRate: OUT, numberOfChannels: 2, bitrate: 160000 }; }

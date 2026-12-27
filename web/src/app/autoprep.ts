@@ -1,6 +1,3 @@
-// Automatic project preparation and automatic take processing.
-// Everything here is heuristic (no ML): results are suggestions marked in the
-// project (origin 'vad', notes, "Speaker N" characters) and fully editable.
 import { store, runtime, edit, getVideoUrl, saveNow, getDb, computePeaks, toast, getMediaBlob, setStep, AnalysisStep, storeMedia } from './store';
 import { byId, Project, uid, MediaAsset, ID, ProjectSettings } from '../core/model';
 import { mixToMono, firstOnset, VadRegion } from '../core/vad';
@@ -17,9 +14,7 @@ import { startAnalysis, AnalysisJob, startSceneScan, startAudioDecode, startSepa
 import { DEFAULT_POLICY, ProcessingPolicy } from './device';
 
 export let currentJob: AnalysisJob | null = null;
-/** 16 kHz mono of a long film's sound, decoded once during analysis; reused for speech recognition. */
 export let longAudio16k: { projectId: string; mediaId: string; x16: Float32Array; offset: number } | null = null;
-/** Running scene scan; set .cancelled = true to stop it (Analysis → Cancel / Skip). */
 export let sceneScan: SceneSignal | null = null;
 export interface SceneSignal { cancelled: boolean; paused?: boolean }
 interface Ctl { pause(): void; resume(): void; cancel(): void }
@@ -53,12 +48,6 @@ function originalPcm(p: Project): { mono: Float32Array; offset: number } | null 
   return { mono: mixToMono(pcm).subarray(orig.srcOffset, orig.srcOffset + orig.length), offset: orig.start };
 }
 
-
-/** Sample the reference video and return scene-cut times (seconds).
- *  Primary mode plays the video muted at up to 16x and grabs tiny frames as it goes: sequential
- *  decoding is many times cheaper than seeking (each seek re-decodes from the previous keyframe),
- *  so a 1-hour film takes ~4 min instead of tens of minutes. If playback stalls (background tab,
- *  autoplay refused) it continues by seeking, with a timeout per seek so it can never hang. */
 export async function scanSceneCuts(url: string, duration: number, onProgress?: (f: number, etaSec?: number) => void, signal?: SceneSignal): Promise<number[]> {
   const fps = duration > 300 ? 1 : duration > 60 ? 2 : 4;
   const step = 1 / fps;
@@ -83,7 +72,6 @@ export async function scanSceneCuts(url: string, duration: number, onProgress?: 
   const end = duration - 0.05;
   let last = -Infinity;
 
-  // 1) fast sequential pass
   try {
     v.playbackRate = duration > 300 ? 16 : duration > 60 ? 8 : 4;
     await v.play();
@@ -95,14 +83,13 @@ export async function scanSceneCuts(url: string, duration: number, onProgress?: 
         if (signal?.paused) { if (!v.paused) v.pause(); stallSince = performance.now(); return; }
         if (v.paused) v.play().catch(() => {});
         if (t > lastT) { stallSince = performance.now(); lastT = t; }
-        else if (performance.now() - stallSince > 4000) { clearInterval(id); resolve(); return; }   // stalled → seek mode
+        else if (performance.now() - stallSince > 4000) { clearInterval(id); resolve(); return; }
         if (t - last >= step * 0.9) { grab(t); last = t; report(t); }
       }, 40);
     });
-  } catch { /* autoplay refused → seek mode */ }
+  } catch { }
   v.pause();
 
-  // 2) seek mode for whatever is left (also the fallback when playback is not allowed)
   for (let t = Math.max(step / 2, last + step); t < end && !signal?.cancelled; t += step) {
     while (signal?.paused && !signal.cancelled) await new Promise(r => setTimeout(r, 200));
     const ok = await new Promise<boolean>(res => {
@@ -137,15 +124,12 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
   store.set({ steps });
   type Cluster = { k: number; silhouette: number; labels: number[] };
   let found = null as Cluster | null;
-  // Speech/voices (background worker) and scene cuts (video decoder) are independent: run them at the same time.
   const prog: { audio?: string; video?: string } = {};
   const show = () => onProgress?.([prog.audio, prog.video].filter(Boolean).join(' · '));
   const sceneSignal: SceneSignal = { cancelled: false };
   cancelRequested = false;
   const pct = (f: number) => `${Math.round(f * 100)}%`;
   const audioTask = (async () => {
-    // Source of speech analysis: the engine's PCM (videos up to 20 min, audio files), otherwise a
-    // streaming WebCodecs decode of the video's audio track to 16 kHz (long films, low memory).
     let src: { mono: Float32Array; rate: number; offset: number } | null = orig ? { mono: orig.mono, rate: r, offset: orig.offset } : null;
     if (!src && vblob && p.video) {
       prog.audio = 'Decoding audio'; show();
@@ -169,7 +153,7 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
     });
     try {
       const res = await currentJob.promise;
-      const k = r / src.rate;   // analysis rate -> project samples
+      const k = r / src.rate;
       rep.speechRegions = res.regions.map(x => ({ ...x, start: Math.round(x.start * k) + src!.offset, end: Math.round(x.end * k) + src!.offset }));
       rep.log.push(`${rep.speechRegions.length} speech regions (${res.engine === 'silero' ? 'Silero VAD v5' : 'energy VAD'}, ${(res.ms / 1000).toFixed(1)} s in background, ${res.workers} parallel worker${res.workers > 1 ? 's' : ''}; ${Object.entries(res.stageMs).map(([n, v]) => `${n} ${(v / 1000).toFixed(1)} s`).join(', ')})`);
       if (res.engineNote) rep.log.push(res.engineNote);
@@ -188,8 +172,6 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
     prog.video = 'Scanning video for scene cuts'; show();
     setStep('scenes', 'run', 0);
     try {
-      // Fast path: keyframes only, decoded with WebCodecs in a worker. Null -> this file/browser
-      // needs the playback scan (WebM/MKV, no WebCodecs, unsupported codec).
       let fast: number[] | null = null;
       if (vblob) {
         const t1 = performance.now();
@@ -208,7 +190,6 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
   finally { sceneSignal.cancelled = true; sceneScan = null; }
   const cluster = found;
   if (cancelRequested) throw new DOMException('Analysis cancelled', 'AbortError');
-  // The user may have opened another project while analysis ran in the background.
   if (store.state.project?.id !== p.id) throw new Error('project changed during analysis; results discarded');
   rep.sceneCuts = sceneTimes;
 
@@ -254,7 +235,6 @@ export async function autoPrepare(opts: AutoPrepOptions = DEFAULT_AUTOPREP, onPr
   return rep;
 }
 
-// ---- automatic processing of a new take -------------------------------------
 export async function autoProcessTake(takeId: ID): Promise<string[]> {
   const p = store.state.project; const w = runtime.wasm; const db = getDb();
   if (!p || !w || !db) return [];
@@ -267,26 +247,24 @@ export async function autoProcessTake(takeId: ID): Promise<string[]> {
   let chs: Float32Array[] = pcm.map(ch => ch.slice(clip.srcOffset, clip.srcOffset + clip.length));
   let changed = false;
   if (cfg.declick) { let n = 0; chs = chs.map(ch => { const x = w.declick(ch, 8, 48); n += x.clicks; return x.out; }); if (n) { changed = true; log.push(`declick: ${n}`); } }
-  // Noise profile = recorded pre-roll before the cue starts (actor is silent there).
   const preLen = Math.min(Math.max(0, cue.start - clip.start), Math.round(1.5 * r)) - Math.round(0.15 * r);
   if (cfg.denoise && preLen >= 4096) {
     const a = w.analyze(chs.map(ch => ch.subarray(0, preLen)), r);
-    if (a.rmsDb > -58) { try { chs = chs.map(ch => w.denoise(ch, 0, preLen, 12, 1.3)); changed = true; log.push(`denoise (pre-roll noise ${a.rmsDb.toFixed(1)} dBFS)`); } catch { /* too short */ } }
+    if (a.rmsDb > -58) { try { chs = chs.map(ch => w.denoise(ch, 0, preLen, 12, 1.3)); changed = true; log.push(`denoise (pre-roll noise ${a.rmsDb.toFixed(1)} dBFS)`); } catch { } }
     else log.push(`denoise skipped (quiet pre-roll ${a.rmsDb.toFixed(1)} dBFS)`);
   }
-  if (cfg.matchEq) { const ref = originalReference(p, clip.id); if (ref) { try { chs = chs.map(ch => w.matchEq(ch, ref, r, 9).out); changed = true; log.push('match EQ'); } catch { /* short */ } } }
+  if (cfg.matchEq) { const ref = originalReference(p, clip.id); if (ref) { try { chs = chs.map(ch => w.matchEq(ch, ref, r, 9).out); changed = true; log.push('match EQ'); } catch { } } }
   let shift = 0;
   if (cfg.align) {
     const on = firstOnset(chs[0], r);
     if (on !== null) { const d = cue.start - (clip.start + on); if (Math.abs(d) <= 0.5 * r && Math.abs(d) > 0.005 * r) { shift = d; log.push(`aligned ${(d / r * 1000).toFixed(0)} ms`); } }
   }
-  // Room match: give the dry recording the reverb of the original dialogue in this scene.
   if (cfg.room) {
     const room = await roomForCue(p, cue);
     if (room) {
       const fx = w.fxDefaults();
       fx[FX.REV_ON] = 1; fx[FX.REV_SIZE] = room.size; fx[FX.REV_DAMP] = room.damp; fx[FX.REV_MIX] = room.mix; fx[FX.REV_PRE] = 8;
-      try { chs = w.processFx(fx, chs.length === 1 ? [chs[0], chs[0]] : chs, r); changed = true; log.push(`room match (scene T60 ≈ ${room.t60.toFixed(2)} s, mix ${(room.mix * 100).toFixed(0)} %)`); } catch { /* keep dry */ }
+      try { chs = w.processFx(fx, chs.length === 1 ? [chs[0], chs[0]] : chs, r); changed = true; log.push(`room match (scene T60 ≈ ${room.t60.toFixed(2)} s, mix ${(room.mix * 100).toFixed(0)} %)`); } catch { }
     }
   }
   let gain: number | undefined;
@@ -312,8 +290,6 @@ export async function autoProcessTake(takeId: ID): Promise<string[]> {
   return log;
 }
 
-/** Score a take (fit, level, clipping, noise, cut start/end) and make the best take of its cue the
- *  selected one, unless the user already approved another take. Returns the score and issues. */
 export async function assessAndPick(takeId: ID): Promise<{ score: number; issues: TakeIssue[]; best: boolean } | null> {
   const p = store.state.project; const w = runtime.wasm;
   const tk = p && byId(p.takes, takeId); const clip = tk && byId(p.clips, tk.clipId); const cue = tk && byId(p.cues, tk.cueId);
@@ -335,16 +311,12 @@ export async function assessAndPick(takeId: ID): Promise<{ score: number; issues
   return { score: q.score, issues: q.issues, best };
 }
 
-/** Make a background track without the original voices (Spleeter, background worker) and mute the
- *  Original track, so the mix becomes background + your dub. The Original stays in the project. */
 export async function removeOriginalVoices(onProgress?: (stage: string, f: number) => void): Promise<string> {
   const p = store.state.project; const db = getDb();
   if (!p || !db) throw new Error('No project');
   const orig = p.clips.find(c => byId(p.tracks, c.trackId)?.kind === 'original');
   const pcm = orig && runtime.pcm.get(orig.mediaId);
   if ((!orig || !pcm) && p.video?.audioMode === 'element') {
-    // Long film: processed in parts in a worker, result kept as a compressed audio file that plays
-    // instead of the film's own sound (editor and export).
     const blob = await getMediaBlob(p.video.mediaId);
     if (!blob) throw new Error('The video file is not available — open it again (Media → Relink).');
     const res = await tracked(audioJobs, startSeparationLong(blob, onProgress));
@@ -377,8 +349,6 @@ export async function removeOriginalVoices(onProgress?: (stage: string, f: numbe
   return asset.id;
 }
 
-/** Make the speech of a take as long as its line (time-stretch, pitch kept, at most ±15 %) and line it
- *  up with the line start. Returns a short report, or null when nothing needed changing. */
 export async function fitTakeToCue(takeId: ID, maxChange = 0.15): Promise<{ factor: number; clamped: boolean } | null> {
   const p = store.state.project; const w = runtime.wasm; const db = getDb();
   const tk = p && byId(p.takes, takeId); const clip = tk && byId(p.clips, tk.clipId); const cue = tk && byId(p.cues, tk.cueId);
@@ -410,7 +380,6 @@ export async function fitTakeToCue(takeId: ID, maxChange = 0.15): Promise<{ fact
 }
 
 const roomCache = new Map<string, (ReturnType<typeof roomToReverb> & { t60: number }) | null>();
-/** Reverb settings matching the original dialogue of the cue's scene (null = scene is dry / unclear). */
 export async function roomForCue(p: Project, cue: { start: number; end: number }) {
   const an = p.analysis; const r = p.sampleRate;
   if (!an?.speechRegions?.length) return null;
@@ -420,7 +389,6 @@ export async function roomForCue(p: Project, cue: { start: number; end: number }
   const [a, b] = [cuts[Math.max(0, i)], cuts[Math.max(0, i) + 1]];
   const key = `${p.id}:${a}`;
   if (roomCache.has(key)) return roomCache.get(key)!;
-  // original dialogue: the engine's PCM (videos up to 20 min) or the 16 kHz audio of a long film
   let x: Float32Array | null = null, rate = r, base = 0;
   const oc = p.clips.find(c => byId(p.tracks, c.trackId)?.kind === 'original');
   const pcm = oc && runtime.pcm.get(oc.mediaId);

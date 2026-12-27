@@ -10,7 +10,7 @@ describe('ML helpers (no model needed)', () => {
     const v = [near(A, 1), near(B, 2), near(A, 3), near(C, 4), near(B, 5), near(C, 6), near(A, 7).map(x => x * 5)];
     const r = clusterEmbeddings(v);
     expect(r.k).toBe(3);
-    expect(r.labels[0]).toBe(r.labels[2]); expect(r.labels[0]).toBe(r.labels[6]);   // scale-invariant (cosine)
+    expect(r.labels[0]).toBe(r.labels[2]); expect(r.labels[0]).toBe(r.labels[6]);
     expect(r.labels[1]).toBe(r.labels[4]); expect(r.labels[3]).toBe(r.labels[5]);
     expect(new Set(r.labels).size).toBe(3);
     expect(clusterEmbeddings([near(A, 1), near(A, 2), near(A, 3)]).k).toBe(1);

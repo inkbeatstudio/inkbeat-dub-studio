@@ -1,6 +1,3 @@
-/** App modules (speech recognition, translation, voice grouping, voice removal): all are part of the app.
- * Desktop installers ship the ones whose licenses allow it; everything else is installed automatically at the
- * first start (no per-module choice), then works offline. */
 import manifest from '../core/model-files.json';
 import { toast } from './store';
 import { t } from '../ui/i18n';
@@ -53,14 +50,13 @@ async function fetchFile(m: ModuleDef, f: string, onBytes: (n: number) => void) 
   if (!r.ok || !r.body) throw new Error(`${m.id}/${f}: HTTP ${r.status}`);
   const reader = r.body.getReader(); const parts: Uint8Array[] = []; let got = 0;
   for (;;) { const { done, value } = await reader.read(); if (done) break; got += value.length; onBytes(value.length); if (!h) parts.push(value); }
-  if (h) return;            // the desktop app stored it on disk while streaming
+  if (h) return;
   const bytes = new Uint8Array(got); let o = 0; for (const p of parts) { bytes.set(p, o); o += p.length; }
   const c = await caches.open(cacheName(m));
   await c.put(HF + rel(m, f), new Response(bytes, { headers: { 'content-type': 'application/octet-stream', 'content-length': String(got) } }));
 }
 
 let running: Promise<void> | null = null;
-/** Install every module that is not stored yet (sequentially, with progress). */
 export function installAllModules(): Promise<void> {
   if (running) return running;
   running = (async () => {
@@ -88,9 +84,8 @@ export function installAllModules(): Promise<void> {
 }
 
 export function autoInstallAllowed(): boolean { try { return localStorage.getItem('inkbeat.autoModules') !== '0'; } catch { return true; } }
-export function setAutoInstall(on: boolean) { try { localStorage.setItem('inkbeat.autoModules', on ? '1' : '0'); } catch { /* private mode */ } }
+export function setAutoInstall(on: boolean) { try { localStorage.setItem('inkbeat.autoModules', on ? '1' : '0'); } catch { } }
 
-/** At start: install whatever is missing in the background (not under test automation unless asked). */
 export async function autoInstallAtStart() {
   const q = new URLSearchParams(location.search);
   if ((navigator as Navigator & { webdriver?: boolean }).webdriver && q.get('modules') !== 'auto') { await checkModules().catch(() => {}); return; }
@@ -102,5 +97,4 @@ export async function autoInstallAtStart() {
   }
 }
 
-/** Modules are part of the app: every model counts as enabled (no per-model consent). */
 export const allModuleIds = () => MODULES.map(m => m.id);

@@ -1,4 +1,3 @@
-// Project templates: sensible starting settings per kind of work (all can be changed later).
 import type { ProjectSettings } from './model';
 
 export interface ProjectTemplate { id: string; name: string; note: string; settings: Partial<ProjectSettings> }

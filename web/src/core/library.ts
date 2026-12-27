@@ -1,20 +1,15 @@
-// Glossary (terminology consistency), media library (usage / lineage / safe
-// cleanup / relink) and loudness target matching — pure functions.
 import { Project, ID, byId, MediaAsset } from './model';
 
-// ---- Glossary -------------------------------------------------------------
 export interface GlossaryTerm { id: ID; source: string; target: string; note: string }
 export interface GlossaryIssue { cueId: string; number: number; term: GlossaryTerm; message: string }
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function termRegex(term: string): RegExp {
-  // word-boundary aware for letters incl. Cyrillic
   return new RegExp(`(^|[^\\p{L}\\p{N}])${esc(term.trim())}(?=$|[^\\p{L}\\p{N}])`, 'iu');
 }
 export function findTerms(text: string, glossary: GlossaryTerm[]): GlossaryTerm[] {
   return glossary.filter(g => g.source.trim() && termRegex(g.source).test(text));
 }
-/** Cue whose original contains a term but whose translated line lacks the agreed target. */
 export function checkGlossary(p: Project): GlossaryIssue[] {
   const g = p.glossary ?? [];
   const out: GlossaryIssue[] = [];
@@ -29,7 +24,6 @@ export function checkGlossary(p: Project): GlossaryIssue[] {
   return out;
 }
 
-// ---- Media library --------------------------------------------------------
 export interface MediaUsage { media: MediaAsset; clips: number; takes: number; video: boolean; children: number; original: boolean }
 const ORIGINAL_SOURCES = new Set(['import', 'recording', 'recovered', 'fixture']);
 
@@ -43,7 +37,6 @@ export function mediaUsage(p: Project): MediaUsage[] {
     original: ORIGINAL_SOURCES.has(m.source),
   }));
 }
-/** Processed/rendered copies that nothing references (originals are never candidates). */
 export function unusedProcessed(p: Project): MediaAsset[] {
   return mediaUsage(p).filter(u => !u.original && !u.clips && !u.takes && !u.video && !u.children).map(u => u.media);
 }
@@ -57,7 +50,6 @@ export function removeMedia(p: Project, ids: ID[]) {
   }
   p.media = p.media.filter(m => !set.has(m.id));
 }
-/** Match missing media to candidate files by checksum, then by name+size. */
 export function matchMissing(missing: MediaAsset[], files: { name: string; size: number; checksum?: string }[]): Map<string, number> {
   const out = new Map<string, number>();
   for (const m of missing) {
@@ -68,7 +60,6 @@ export function matchMissing(missing: MediaAsset[], files: { name: string; size:
   return out;
 }
 
-// ---- Loudness target -------------------------------------------------------
 export function loudnessCorrection(measuredLufs: number, truePeakDb: number, targetLufs: number, maxTruePeak: number) {
   if (measuredLufs < -150) return null;
   const gainDb = Math.round((targetLufs - measuredLufs) * 10) / 10;

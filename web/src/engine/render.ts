@@ -1,4 +1,3 @@
-// Offline rendering + export verification (WAV mix, stems, selections).
 import { IbWasm, Analysis } from './wasm';
 import { buildGraph, applyGraph, GraphOptions } from './graph';
 import { encodeWav, decodeWav, WavFormat } from '../core/wav';
@@ -30,8 +29,6 @@ export function renderProject(w: IbWasm, p: Project, pcm: PcmProvider, start: nu
   } finally { eng.destroy(); }
 }
 
-/** Render [start, end) block by block with ONE engine instance, so effect tails and automation run
- *  continuously across blocks; memory stays at one block (long films never need the whole mix in RAM). */
 export function* renderBlocks(w: IbWasm, p: Project, pcm: PcmProvider, start: number, end: number, block = 48000 * 10, opt: GraphOptions = {}): Generator<{ channels: [Float32Array, Float32Array]; offset: number }> {
   const eng = w.createEngine(p.sampleRate, 512);
   try {
@@ -48,7 +45,6 @@ export function* renderBlocks(w: IbWasm, p: Project, pcm: PcmProvider, start: nu
 
 export interface VerifiedFile { bytes: Uint8Array; frames: number; channels: number; sampleRate: number; verified: boolean; checks: string[] }
 
-/** Encode and verify by decoding the produced bytes again (no fake success). */
 export function encodeVerified(chs: Float32Array[], rate: number, format: WavFormat, timeReference = 0, description = ''): VerifiedFile {
   const bytes = encodeWav(chs, rate, format, { timeReference, description });
   const back = decodeWav(bytes);

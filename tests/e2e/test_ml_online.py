@@ -76,7 +76,6 @@ async def main():
         report["mean_recall"] = sum(rec) / len(rec)
         cyr = all(re.search("[А-Яа-яІіЇїЄєҐґ]", c["translation"] or "") for c in cues[:4])
         report["translations_cyrillic"] = cyr
-        # Larger model + automatic language: clear the text and transcribe again with whisper-base, language "auto".
         try:
             await page.click("[data-testid=tab-models]")
             report["download_s"]["whisper-base"] = await download(page, "whisper-base")
@@ -93,7 +92,6 @@ async def main():
             report["base_mean_recall"] = sum(report["base_word_recall"]) / 4
         except Exception as e:
             report["base_error"] = str(e)[:300]
-        # Speed: the same model with and without packing short lines into 30 s windows (real speech, 4 lines).
         try:
             for mode in ["pack", "single"]:
                 await page.evaluate("window.__inkbeat.store.state.project.cues.forEach(c => { c.original = '' })")
@@ -104,7 +102,6 @@ async def main():
                 report[f"asr_{mode}"] = {"ms": r["ms"], "stats": r["stats"], "mean_recall": sum(rc) / 4, "cues": r["cues"]}
         except Exception as e:
             report["asr_pack_error"] = str(e)[:300]
-        # Most accurate model offered on strong devices.
         try:
             await page.click("[data-testid=tab-models]")
             report["download_s"]["whisper-small"] = await download(page, "whisper-small", 1500)
@@ -121,7 +118,6 @@ async def main():
             report["small_mean_recall"] = sum(report["small_word_recall"]) / 4
         except Exception as e:
             report["small_error"] = str(e)[:300]
-        # Speaker embeddings: Aki = lines 1 and 3, Mei = lines 2 and 4.
         try:
             await page.click("[data-testid=tab-models]")
             report["download_s"]["wavlm-sv"] = await download(page, "wavlm-sv")
@@ -133,7 +129,6 @@ async def main():
             report["speaker_ok"] = len(ch) >= 4 and ch[0] == ch[2] and ch[1] == ch[3] and ch[0] != ch[1]
         except Exception as e:
             report["speaker_error"] = str(e)[:300]
-        # Simple mode, as a new user: one button downloads the models and fills the lines.
         ctx2 = await b.new_context()
         sp = await ctx2.new_page()
         await sp.goto(URL + "?lang=uk&tour=0&debug=1")
@@ -148,7 +143,6 @@ async def main():
         report["simple_cues"] = sc
         simple_ok = len(sc) >= 4 and all(o.strip() and re.search("[А-Яа-яІіЇїЄєҐґ]", tr or "") for o, tr in sc[:4])
         report["simple_ok"] = simple_ok
-        # Voice removal (Spleeter): voices must drop a lot, the music chord (13.6 s+) must stay.
         t0 = time.time(); await sp.click("[data-testid=voice-removal-run]")
         await sp.wait_for_selector(".toast:has-text('голоси оригіналу прибрано')", timeout=900000)
         report["separation_s"] = round(time.time() - t0, 1)
@@ -170,7 +164,6 @@ async def main():
         sep_ok = min(drops) >= 8 and abs(report["music_change_db"]) <= 4 and sep["originalMuted"]
         report["separation_ok"] = sep_ok
         report["ok"] = report["mean_recall"] >= 0.6 and cyr and simple_ok and sep_ok
-        # Long film (21 min, sound stays in the file): voice removal in parts + export with the background.
         import os, subprocess, base64
         long_film = os.environ.get("LONG_FILM")
         if long_film:
@@ -186,7 +179,6 @@ async def main():
             await lp.wait_for_selector(".toast:has-text('голоси оригіналу прибрано')", timeout=3600000)
             report["long_separation_s"] = round(time.time() - t0, 1)
             await lp.click("[data-testid=step-export]")
-            # This check measures voice removal, so loudness normalisation (which changes all levels) is turned off.
             await lp.select_option("[data-testid=loudness-choice]", "off")
             t0 = time.time()
             async with lp.expect_download(timeout=1800000) as dl:

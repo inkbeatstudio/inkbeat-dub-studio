@@ -1,14 +1,8 @@
-// Streaming loudness (ITU-R BS.1770-4 / EBU R128) and a look-ahead peak limiter, block by block, so a
-// whole film can be measured and normalised without holding it in memory.
-
-/** K-weighting biquad coefficients for any sample rate (BS.1770 pre-filter + RLB high-pass). */
 function kCoeffs(fs: number) {
-  // shelving pre-filter
   let f0 = 1681.974450955533, G = 3.999843853973347, Q = 0.7071752369554196;
   let K = Math.tan(Math.PI * f0 / fs), Vh = 10 ** (G / 20), Vb = Vh ** 0.4996667741545416;
   let a0 = 1 + K / Q + K * K;
   const s = { b0: (Vh + Vb * K / Q + K * K) / a0, b1: 2 * (K * K - Vh) / a0, b2: (Vh - Vb * K / Q + K * K) / a0, a1: 2 * (K * K - 1) / a0, a2: (1 - K / Q + K * K) / a0 };
-  // RLB high-pass
   f0 = 38.13547087602444; Q = 0.5003270373238773; K = Math.tan(Math.PI * f0 / fs);
   a0 = 1 + K / Q + K * K;
   const h = { b0: 1, b1: -2, b2: 1, a1: 2 * (K * K - 1) / a0, a2: (1 - K / Q + K * K) / a0 };
@@ -21,7 +15,6 @@ class Biquad {
   run(x: number) { const y = this.c.b0 * x + this.z1; this.z1 = this.c.b1 * x - this.c.a1 * y + this.z2; this.z2 = this.c.b2 * x - this.c.a2 * y; return y; }
 }
 
-/** 4x oversampled true-peak estimate (windowed-sinc interpolation, 48 taps per phase). */
 class TruePeak {
   private hist: Float32Array; private pos = 0; peak = 0;
   private static taps = (() => {
@@ -42,8 +35,6 @@ class TruePeak {
   push(x: number) {
     this.hist[this.pos] = x; this.pos = (this.pos + 1) % 24;
     const a = Math.abs(x); if (a > this.peak) this.peak = a;
-    // Inter-sample peaks of band-limited audio stay well under 2x the neighbouring samples: skip the
-    // interpolation while the last samples are far below the current peak (keeps a film fast to measure).
     if (a * 2 < this.peak) { if (++this.quiet > 24) return; } else this.quiet = 0;
     for (const row of TruePeak.taps) {
       let y = 0;
@@ -66,7 +57,6 @@ export class LoudnessMeter {
     this.blockLen = Math.round(0.4 * fs); this.step = Math.round(0.1 * fs); this.subLen = this.step;
     void this.blockLen; void this.acc;
   }
-  /** Feed planar channels (same length). */
   push(ch: Float32Array[]) {
     const n = ch[0].length;
     for (let i = 0; i < n; i++) {
@@ -84,7 +74,6 @@ export class LoudnessMeter {
       }
     }
   }
-  /** Integrated loudness (LUFS) with absolute (-70) and relative (-10 LU) gating. */
   integrated(): number {
     const L = (z: number) => -0.691 + 10 * Math.log10(z);
     const abs = this.blocks.filter(z => L(z) > -70);
@@ -96,14 +85,12 @@ export class LoudnessMeter {
   truePeakDb(): number { return 20 * Math.log10(Math.max(1e-9, ...this.tp.map(t => t.peak))); }
 }
 
-/** Gain (dB) that brings `measured` to `target`, then the ceiling the limiter must hold. */
 export function normalisationPlan(measuredLufs: number, measuredTpDb: number, targetLufs: number, maxTpDb: number) {
   if (!Number.isFinite(measuredLufs)) return { gainDb: 0, limit: false, ceilingDb: maxTpDb };
   const gainDb = Math.max(-30, Math.min(30, targetLufs - measuredLufs));
   return { gainDb, limit: measuredTpDb + gainDb > maxTpDb - 0.3, ceilingDb: maxTpDb - 0.5 };
 }
 
-/** Streaming look-ahead limiter (stereo-linked): applies `gainDb`, keeps samples under the ceiling. */
 export class LookaheadLimiter {
   private la: number; private bufL: Float32Array; private bufR: Float32Array; private w = 0; private filled = 0;
   private env = 1; private readonly rel: number; private readonly g: number; private readonly ceil: number;
@@ -113,7 +100,6 @@ export class LookaheadLimiter {
     this.bufL = new Float32Array(this.la); this.bufR = new Float32Array(this.la); this.peaks = new Float32Array(this.la);
     this.rel = Math.exp(-1 / (fs * releaseMs / 1000)); this.g = 10 ** (gainDb / 20); this.ceil = 10 ** (ceilingDb / 20);
   }
-  /** Process in place; output is delayed by the look-ahead (call flush at the end). */
   process(L: Float32Array, R: Float32Array) {
     for (let i = 0; i < L.length; i++) {
       const l = L[i] * this.g, r = R[i] * this.g;
@@ -131,7 +117,6 @@ export class LookaheadLimiter {
   latency() { return this.la; }
 }
 
-/** Normalise whole channels in place (mix exports that are already in memory). Returns the report. */
 export function normaliseInPlace(ch: [Float32Array, Float32Array], fs: number, targetLufs: number, maxTpDb: number) {
   const m0 = new LoudnessMeter(fs, 2); m0.push(ch);
   const before = m0.integrated(), tp0 = m0.truePeakDb();
@@ -147,11 +132,9 @@ export function normaliseInPlace(ch: [Float32Array, Float32Array], fs: number, t
   return { before, after: m1.integrated(), truePeakDb: m1.truePeakDb(), gainDb: plan.gainDb, limited: plan.limit };
 }
 
-/** Streaming version: wraps a block source, removes the limiter delay so output stays aligned. */
 export class StreamNormaliser {
   private lim: LookaheadLimiter; private skip: number; private meter: LoudnessMeter;
   constructor(fs: number, gainDb: number, ceilingDb: number) { this.lim = new LookaheadLimiter(fs, gainDb, ceilingDb); this.skip = this.lim.latency(); this.meter = new LoudnessMeter(fs, 2); }
-  /** Returns the processed (aligned) part of this block; call with final=true and zeros to drain. */
   process(l: Float32Array, r: Float32Array): [Float32Array, Float32Array] {
     const L = l.slice(), R = r.slice();
     this.lim.process(L, R);
@@ -160,7 +143,6 @@ export class StreamNormaliser {
     this.meter.push(out);
     return out;
   }
-  /** Drain the look-ahead (feed silence of the limiter's latency). */
   drain(): [Float32Array, Float32Array] { const z = new Float32Array(this.lim.latency()); return this.process(z, z.slice()); }
   report() { return { after: this.meter.integrated(), truePeakDb: this.meter.truePeakDb() }; }
 }

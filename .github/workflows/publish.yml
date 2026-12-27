@@ -1,6 +1,4 @@
 name: Publish release
-# Publishes an already built draft release (all platform jobs of the Release workflow upload into the draft),
-# without rebuilding. Used when one platform (usually macOS: runner capacity) is still waiting.
 on:
   workflow_dispatch:
     inputs:

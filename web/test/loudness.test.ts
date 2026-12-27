@@ -8,13 +8,13 @@ beforeAll(async () => { w = await IbWasm.fromBytes(readFileSync(new URL('../publ
 
 describe('streaming loudness (BS.1770)', () => {
   it('1 kHz sine at -20 dBFS per channel (stereo) reads about -20 LUFS... and matches the C++ meter', () => {
-    const fs = 48000, n = fs * 10, a = 10 ** (-20 / 20) * Math.SQRT2;   // -20 dBFS RMS
+    const fs = 48000, n = fs * 10, a = 10 ** (-20 / 20) * Math.SQRT2;
     const L = new Float32Array(n).map((_, i) => a * Math.sin(2 * Math.PI * 1000 * i / fs));
     const m = new LoudnessMeter(fs, 2);
     for (let o = 0; o < n; o += 4800) m.push([L.subarray(o, o + 4800), L.subarray(o, o + 4800)]);
     const cpp = w.analyze([L, L], fs);
     expect(Math.abs(m.integrated() - cpp.integratedLufs)).toBeLessThan(0.2);
-    expect(Math.abs(m.integrated() - (-16.99))).toBeLessThan(0.3);   // two channels add +3 dB to -20 LUFS mono
+    expect(Math.abs(m.integrated() - (-16.99))).toBeLessThan(0.3);
   });
   it('gates silence and quiet parts like the C++ meter on a programme-like signal', () => {
     const fs = 48000, n = fs * 20;

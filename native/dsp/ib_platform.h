@@ -1,7 +1,3 @@
-// INKBEAT DUB STUDIO — platform shim for the shared DSP core.
-// The same sources build for host (CTest) and for freestanding wasm32 (browser).
-// In wasm there is no libc: transcendental math is imported from the JS host
-// (Math.sin etc.), sqrt/abs/floor map to native wasm instructions.
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
@@ -35,7 +31,7 @@ inline void* alloc(size_t n) { return ib_malloc(n); }
 inline void dealloc(void* p) { ib_free(p); }
 inline void zero(void* p, size_t n) { memset(p, 0, n); }
 inline void copy(void* d, const void* s, size_t n) { memcpy(d, s, n); }
-}  // namespace ib
+}
 #else
 #include <cmath>
 #include <new>
@@ -55,7 +51,7 @@ inline void* alloc(size_t n) { return std::calloc(1, n); }
 inline void dealloc(void* p) { std::free(p); }
 inline void zero(void* p, size_t n) { std::memset(p, 0, n); }
 inline void copy(void* d, const void* s, size_t n) { std::memcpy(d, s, n); }
-}  // namespace ib
+}
 #endif
 
 namespace ib {
@@ -66,13 +62,12 @@ inline float clampf(float x, float lo, float hi) { return x < lo ? lo : (x > hi 
 inline int clampi(int x, int lo, int hi) { return x < lo ? lo : (x > hi ? hi : x); }
 inline float maxf(float a, float b) { return a > b ? a : b; }
 inline float minf(float a, float b) { return a < b ? a : b; }
-// Replace NaN/Inf/denormal-ish values to protect downstream state.
 inline float sanitize(float x) {
-  if (!(x == x)) return 0.0f;                 // NaN
-  if (x > 1e6f || x < -1e6f) return 0.0f;     // Inf / runaway
-  if (x > -1e-25f && x < 1e-25f) return 0.0f; // flush tiny
+  if (!(x == x)) return 0.0f;
+  if (x > 1e6f || x < -1e6f) return 0.0f;
+  if (x > -1e-25f && x < 1e-25f) return 0.0f;
   return x;
 }
 template <typename T>
 T* allocArray(size_t n) { return (T*)ib::alloc(sizeof(T) * (n ? n : 1)); }
-}  // namespace ib
+}

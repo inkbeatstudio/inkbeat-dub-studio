@@ -19,3 +19,4 @@ mobile/android/build/
 mobile/android/.gradle/
 mobile/android/app/src/main/assets/public/
 bundled-models/
+dist/

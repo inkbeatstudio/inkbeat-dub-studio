@@ -1,5 +1,3 @@
-// Usage: node scripts/set-version.mjs 0.6.0 ["release notes"]
-// version.json is the single source of truth; this keeps every package.json in step.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';

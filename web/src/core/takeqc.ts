@@ -1,14 +1,9 @@
-// Take quality check (pure functions, no DOM): does the recorded speech fit the cue, is it too quiet,
-// clipped, noisy, cut at the start or end? Gives a 0..100 score, plain-language issues and the best
-// take of a cue. Also estimates how long a line of text takes to say, to warn before recording.
-
 export type IssueCode = 'late' | 'early' | 'long' | 'short' | 'quiet' | 'loud' | 'clip' | 'noise' | 'cutStart' | 'cutEnd' | 'silent';
 export interface TakeIssue { code: IssueCode; severity: 1 | 2 | 3; value?: number }
 export interface TakeQc { score: number; issues: TakeIssue[]; speechStart: number; speechEnd: number; speechDb: number; noiseDb: number }
 
 const db = (x: number) => 20 * Math.log10(Math.max(1e-9, x));
 
-/** Frame RMS in dB (10 ms frames). */
 export function frameDb(x: Float32Array, rate: number): Float32Array {
   const hop = Math.max(1, Math.round(rate * 0.01)), n = Math.floor(x.length / hop);
   const out = new Float32Array(n);
@@ -16,13 +11,6 @@ export function frameDb(x: Float32Array, rate: number): Float32Array {
   return out;
 }
 
-/**
- * @param x       mono take audio (the whole clip)
- * @param rate    sample rate
- * @param cueStart cue start relative to the clip start (samples; the clip usually begins with pre-roll)
- * @param cueLen  cue length (samples)
- * @param clipped number of clipped samples reported by the engine analysis
- */
 export function assessTake(x: Float32Array, rate: number, cueStart: number, cueLen: number, clipped = 0): TakeQc {
   const fdb = frameDb(x, rate);
   const hop = rate * 0.01;
@@ -54,20 +42,17 @@ export function assessTake(x: Float32Array, rate: number, cueStart: number, cueL
   return { score: Math.max(0, Math.min(100, 100 - penalty)), issues, speechStart, speechEnd, speechDb, noiseDb };
 }
 
-/** Best take: highest score; a newer take wins a tie. */
 export function bestTake<T extends { id: string; number: number; qc?: { score: number } }>(takes: T[]): T | undefined {
   return takes.filter(t => t.qc).sort((x, y) => (y.qc!.score - x.qc!.score) || (y.number - x.number))[0];
 }
 
-/** Syllables in a line (vowel groups; Latin, Cyrillic and a fallback for other scripts). */
 export function syllables(text: string): number {
   const clean = text.toLowerCase().replace(/\[[^\]]*\]|\([^)]*\)/g, ' ');
   const groups = clean.match(/[aeiouyаеєиіїоуюяэыё]+/g)?.length ?? 0;
-  const cjk = clean.match(/[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]/g)?.length ?? 0;   // ~1 syllable per character
+  const cjk = clean.match(/[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]/g)?.length ?? 0;
   return groups + cjk;
 }
 
-/** Rough time to say the text at a natural dubbing pace (~5.5 syllables/s plus short pauses). */
 export function speakSeconds(text: string): number {
   const s = syllables(text);
   if (!s) return 0;
@@ -75,7 +60,6 @@ export function speakSeconds(text: string): number {
   return s / 5.5 + pauses;
 }
 
-/** Warning when the text does not fit: how much longer than the cue and by how much to shorten. */
 export function lengthCheck(text: string, cueSec: number): { needSec: number; ratio: number; shortenPct: number } | null {
   const need = speakSeconds(text);
   if (!need || cueSec <= 0) return null;

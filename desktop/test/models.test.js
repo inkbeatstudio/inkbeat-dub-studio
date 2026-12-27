@@ -45,7 +45,7 @@ test('macOS keeps models outside the .app bundle (an update replaces the bundle)
 });
 
 test('Range requests: from the stored file, or passed to the hub without storing (existence check of transformers.js)', async () => {
-  const url = 'app://studio/__hf/x/model/resolve/main/m.onnx';   // stored by the test above
+  const url = 'app://studio/__hf/x/model/resolve/main/m.onnx';
   const req = (u) => ({ url: u, headers: new Headers({ Range: 'bytes=0-0' }) });
   const r1 = await serveModel(req(url), root, async () => { throw new Error('network must not be used'); });
   assert.strictEqual(r1.status, 206);

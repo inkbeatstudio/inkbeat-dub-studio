@@ -1,6 +1,3 @@
-// Band-limited resampling for analysis (pure JS, usable in workers/tests).
-// Windowed-sinc low-pass then fractional interpolation.
-
 function lowpassFir(cutoff: number, taps: number): Float32Array {
   const h = new Float32Array(taps), m = (taps - 1) / 2;
   let sum = 0;
@@ -14,7 +11,6 @@ function lowpassFir(cutoff: number, taps: number): Float32Array {
   return h;
 }
 
-/** Resample mono audio from `from` Hz to `to` Hz (downsampling is anti-aliased). */
 export function resampleTo(x: Float32Array, from: number, to: number): Float32Array {
   if (from === to) return x;
   let src = x;

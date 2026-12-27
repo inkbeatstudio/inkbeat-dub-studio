@@ -14,7 +14,7 @@ const tone = (y: Float32Array, f: number, fs: number) => {
 
 describe('C++ resampler (wasm)', () => {
   it('matches the JS reference on speech-band content and is chunk-safe for long audio', () => {
-    const fs = 44100, n = fs * 70;   // > 2 chunks of 30 s
+    const fs = 44100, n = fs * 70;
     const x = new Float32Array(n);
     for (let i = 0; i < n; i++) x[i] = 0.3 * Math.sin(2 * Math.PI * 300 * i / fs) + 0.2 * Math.sin(2 * Math.PI * 2500 * i / fs);
     const c = w.resampleTo(x, fs, 16000), j = resampleTo(x, fs, 16000);

@@ -1,16 +1,7 @@
-// Automatic dubbing preparation without ML models (all heuristics, labelled
-// as suggestions in the UI):
-//  - per-region voice features (pitch by autocorrelation, zero-crossing rate,
-//    level) and k-means speaker clustering with silhouette-based k selection;
-//  - alignment of subtitle cues to detected speech regions;
-//  - translation length budget per cue (characters / syllables);
-//  - scene-cut detection from sampled frame signatures.
 import { VadRegion } from './vad';
 
-// ---- voice features ---------------------------------------------------------
 export interface VoiceFeatures { pitchHz: number; zcr: number; levelDb: number; voiced: number }
 
-/** Median F0 (70–450 Hz) over 40 ms frames using normalised autocorrelation. */
 export function voiceFeatures(x: Float32Array, rate: number): VoiceFeatures {
   const fl = Math.round(rate * 0.04), hop = Math.round(rate * 0.02);
   const minLag = Math.floor(rate / 450), maxLag = Math.ceil(rate / 70);
@@ -30,7 +21,6 @@ export function voiceFeatures(x: Float32Array, rate: number): VoiceFeatures {
       if (r > best) { best = r; bestLag = lag; }
     }
     if (best > 0.6 && bestLag) {
-      // refine: prefer the shortest lag with near-max correlation (avoids octave errors)
       pitches.push(rate / bestLag);
     }
   }
@@ -43,18 +33,15 @@ export function voiceFeatures(x: Float32Array, rate: number): VoiceFeatures {
   };
 }
 
-// ---- clustering -------------------------------------------------------------
 export interface ClusterResult { k: number; labels: number[]; silhouette: number }
 
 function featureVec(f: VoiceFeatures): number[] {
-  // log-pitch dominates (semitone scale), zcr as a timbre hint
   const st = f.pitchHz > 0 ? 12 * Math.log2(f.pitchHz / 100) : 0;
   return [st, f.zcr * 60];
 }
 const dist = (a: number[], b: number[]) => Math.sqrt(a.reduce((s, v, i) => s + (v - b[i]) ** 2, 0));
 
 function kmeans(pts: number[][], k: number, iters = 50): number[] {
-  // deterministic init: spread over sorted first dimension
   const order = pts.map((p, i) => [p[0], i] as [number, number]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
   let cent = Array.from({ length: k }, (_, j) => [...pts[order[Math.min(order.length - 1, Math.round(((j + 0.5) / k) * order.length - 0.5))]]]);
   let labels = new Array(pts.length).fill(0);
@@ -82,7 +69,6 @@ function silhouette(pts: number[][], labels: number[], k: number): number {
   return s / pts.length;
 }
 
-/** Cluster regions into speakers. k fixed (>0) or chosen 1..maxK by silhouette. Unvoiced regions get label -1. */
 export function clusterSpeakers(feats: VoiceFeatures[], k = 0, maxK = 6): ClusterResult {
   const idx = feats.map((f, i) => (f.pitchHz > 0 ? i : -1)).filter(i => i >= 0);
   const pts = idx.map(i => featureVec(feats[i]));
@@ -95,18 +81,14 @@ export function clusterSpeakers(feats: VoiceFeatures[], k = 0, maxK = 6): Cluste
     if (s > best.silhouette + 0.02) best = { k: kk, labels: l, silhouette: s };
   }
   if (k <= 0 && best.silhouette < 0.5) best = { k: 1, labels: new Array(pts.length).fill(0), silhouette: best.silhouette };
-  // relabel by ascending mean pitch so labels are stable (Speaker 1 = lowest voice)
   const meanPitch = Array.from({ length: best.k }, (_, c) => { const m = pts.filter((_, i) => best.labels[i] === c); return m.reduce((s, p) => s + p[0], 0) / Math.max(1, m.length); });
   const rank = meanPitch.map((v, c) => [v, c]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
   idx.forEach((fi, j) => (out[fi] = rank.indexOf(best.labels[j])));
   return { k: best.k, labels: out, silhouette: best.silhouette };
 }
 
-// ---- subtitle ↔ speech alignment -----------------------------------------------
 export interface AlignResult { start: number; end: number; shiftStart: number; shiftEnd: number; matched: boolean }
 
-/** Snap each cue to the speech region it overlaps most if boundaries are within tolerance. */
-/** minShiftSamples: smaller deviations are kept as authored (accurate subtitles are not touched). */
 export function alignCuesToSpeech(cues: { start: number; end: number }[], regions: VadRegion[], tolSamples: number, minShiftSamples = 0): AlignResult[] {
   return cues.map(c => {
     let best: VadRegion | null = null, bo = 0;
@@ -120,12 +102,10 @@ export function alignCuesToSpeech(cues: { start: number; end: number }[], region
   });
 }
 
-// ---- translation budget -------------------------------------------------------
 const VOWELS = /[aeiouyаеєиіїоуюяёыэ]/giu;
 export const countSyllables = (text: string) => (text.match(VOWELS) ?? []).length;
 
 export interface LengthBudget { maxChars: number; origSyllables: number; textChars: number; textSyllables: number; status: 'ok' | 'long' | 'short' | 'empty' }
-/** Budget for a dubbed line: reading-speed bound + syllable parity with the original (±25%). */
 export function lengthBudget(durationSec: number, original: string, text: string, cps = 15): LengthBudget {
   const maxChars = Math.max(1, Math.round(durationSec * cps));
   const os = countSyllables(original), ts = countSyllables(text);
@@ -137,8 +117,6 @@ export function lengthBudget(durationSec: number, original: string, text: string
   return { maxChars, origSyllables: os, textChars, textSyllables: ts, status };
 }
 
-// ---- scene cuts ---------------------------------------------------------------
-/** Frame signatures (e.g. 4x4 RGB means or small histograms) sampled at fps → cut times (sec). */
 export function detectSceneCuts(signatures: Float32Array[], times: number[], threshold = 0.25, minGapSec = 0.8): number[] {
   const cuts: number[] = [];
   const diffs: number[] = [0];

@@ -103,7 +103,6 @@ export function App() {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       const p = store.state.project;
       const k = e.key.toLowerCase();
-      // physical keys (e.code): Ctrl+Z works with any keyboard layout
       if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyZ' || k === 'z')) { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
       if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyY' || k === 'y')) { e.preventDefault(); redo(); return; }
       if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyS' || k === 's')) { e.preventDefault(); saveNow(); return; }

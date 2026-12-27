@@ -12,7 +12,6 @@ export function Field({ label, children }: { label: string; children: ComponentC
   return <label class="field"><span>{label}</span>{children}</label>;
 }
 
-/** Text input that commits on blur/Enter (keeps undo history clean). */
 export function TextIn({ value, onCommit, placeholder, area, ...rest }: { value: string; onCommit: (v: string) => void; placeholder?: string; area?: boolean; [k: string]: any }) {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
@@ -61,7 +60,6 @@ export function Knob({ value, min, max, onInput, label, size = 44, onStart, onEn
     onKeyDown={e => { const st = (max - min) / 50; if (e.key === 'ArrowUp' || e.key === 'ArrowRight') onInput(Math.min(max, value + st)); if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') onInput(Math.max(min, value - st)); e.stopPropagation(); }} />;
 }
 
-/** Peak meter bound directly to runtime state (no Preact re-render per frame). */
 export function Meter({ get, vertical }: { get: (s: TransportStateExport) => number; vertical?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => runtime.subscribe(s => {
@@ -91,12 +89,10 @@ export function Stars({ value, onChange }: { value: number; onChange: (v: number
 export const fmtDb = (v: number) => (v <= -96 ? '-∞' : `${v > 0 ? '+' : ''}${v.toFixed(1)}`);
 export const fmtBytes = (b: number) => b > 1e9 ? `${(b / 1e9).toFixed(2)} GB` : b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.round(b / 1e3)} KB`;
 
-// ---------- activity / progress (animations respect prefers-reduced-motion and the lite tier) ----------
 export function Spinner({ size = 16, label }: { size?: number; label?: string }) {
   return <span class="spinner" role={label ? 'status' : undefined} aria-label={label} style={{ width: `${size}px`, height: `${size}px` }} />;
 }
 
-/** Determinate circular progress (0..1). */
 export function ProgressRing({ f, size = 40, stroke = 4, label }: { f: number; size?: number; stroke?: number; label?: string }) {
   const r = (size - stroke) / 2, c = 2 * Math.PI * r, v = Math.max(0, Math.min(1, f));
   return (
@@ -110,7 +106,6 @@ export function ProgressRing({ f, size = 40, stroke = 4, label }: { f: number; s
   );
 }
 
-/** Linear progress; without `f` it is an indeterminate moving stripe. */
 export function ProgressBar({ f, thin }: { f?: number; thin?: boolean }) {
   return (
     <div class={`pbar ${f === undefined ? 'indet' : ''} ${thin ? 'thin' : ''}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={f === undefined ? undefined : Math.round(f * 100)}>
@@ -119,12 +114,10 @@ export function ProgressBar({ f, thin }: { f?: number; thin?: boolean }) {
   );
 }
 
-/** Placeholder block with a shimmer while content loads. */
 export function Skeleton({ w = '100%', h = 14, r = 6 }: { w?: string; h?: number; r?: number }) {
   return <span class="skeleton" aria-hidden="true" style={{ width: w, height: `${h}px`, borderRadius: `${r}px` }} />;
 }
 
-/** Button that shows a spinner and stays disabled while its async action runs. */
 export function AsyncBtn({ onClick, children, ...rest }: Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> & { kind?: string; small?: boolean; onClick: () => Promise<unknown> | void }) {
   const [busy, setBusy] = useState(false);
   return (

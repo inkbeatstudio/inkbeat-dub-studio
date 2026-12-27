@@ -1,7 +1,3 @@
-// Action Builder: declarative macros (no arbitrary code). A macro is a list of
-// typed steps applied to a scope of clips. planMacro() is a pure dry-run used
-// for preview and tests; execution lives in app/macros.ts and commits all
-// changes as ONE undo step.
 import { Project, Clip, byId, ID } from './model';
 import { FX_PRESETS } from '../engine/fxparams';
 

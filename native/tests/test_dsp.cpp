@@ -4,7 +4,6 @@
 using namespace ib;
 static const double FS = 48000;
 
-// Measure steady-state gain (dB) of a mono biquad at frequency f.
 static double measureBiquad(const BiquadCoefs& c, double f) {
   Biquad b; b.c = c;
   auto x = ibt::sine(f, 0.5, FS, 48000);
@@ -73,7 +72,6 @@ TEST(compressor_static_curve) {
   auto L = ibt::sine(1000, std::pow(10, -6 / 20.0), FS, 48000);
   auto R = L;
   k.process(L.data(), R.data(), 48000);
-  // Peak input -6 dBFS -> expected -18 + 12/4 = -15 dBFS (detector is peak-based).
   CHECK_NEAR(ibt::db(ibt::peak(L.data(), 40000, 48000)), -15.0, 0.6);
   CHECK_NEAR(k.staticGain(-6), -9.0, 1e-4);
   CHECK_NEAR(k.staticGain(-30), 0.0, 1e-6);
@@ -86,7 +84,7 @@ TEST(limiter_never_exceeds_ceiling) {
   const double c = std::pow(10, -1 / 20.0);
   CHECK(ibt::peak(L.data(), 0, 48000) <= c + 1e-6);
   CHECK(ibt::peak(R.data(), 0, 48000) <= c + 1e-6);
-  CHECK(ibt::peak(L.data(), 24000, 48000) > c * 0.9);  // not over-limiting
+  CHECK(ibt::peak(L.data(), 24000, 48000) > c * 0.9);
   CHECK(l.latency() == 72);
   l.destroy();
 }
@@ -133,7 +131,6 @@ TEST(reverb_tail_decays_and_is_finite) {
   CHECK(late < early * 0.05);
   bool finite = true; for (float v : L) if (!std::isfinite(v)) finite = false;
   CHECK(finite);
-  // Decorrelated stereo
   double diff = 0; for (int i = 0; i < 24000; ++i) diff += std::fabs(L[i] - R[i]);
   CHECK(diff > 1e-3);
   r.destroy();
@@ -157,19 +154,17 @@ TEST(spectral_denoise_reduces_noise_keeps_tone) {
   const int n = 48000 * 3;
   auto x = ibt::noise(0.02, n, 7);
   auto tone = ibt::sine(440, 0.3, FS, n);
-  // first second: noise only; then noise + tone
   for (int i = 48000; i < n; ++i) x[i] += tone[i];
   const double noiseBefore = ibt::rms(x.data(), 4800, 43200);
   int rc = spectralDenoise(x.data(), n, 0, 48000, 24, 1.5f);
   CHECK(rc == 0);
   const double noiseAfter = ibt::rms(x.data(), 4800, 43200);
   CHECK(ibt::db(noiseAfter / noiseBefore) < -12.0);
-  // tone retained: correlate with clean tone
   double dot = 0, e1 = 0, e2 = 0;
   for (int i = 60000; i < n - 4800; ++i) { dot += x[i] * tone[i]; e1 += x[i] * x[i]; e2 += tone[i] * tone[i]; }
   CHECK(dot / std::sqrt(e1 * e2) > 0.98);
   CHECK_NEAR(ibt::db(std::sqrt(e1 / e2)), 0.0, 1.5);
-  CHECK(spectralDenoise(x.data(), 1000, 0, 500, 12, 1) < 0);  // too short -> error, no crash
+  CHECK(spectralDenoise(x.data(), 1000, 0, 500, 12, 1) < 0);
 }
 
 TEST(saturation_is_bounded) {

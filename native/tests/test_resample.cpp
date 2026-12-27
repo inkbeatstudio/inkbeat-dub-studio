@@ -16,7 +16,6 @@ TEST(resample_48k_to_16k_keeps_speech_band_and_rejects_aliases) {
   const int m = resampleSinc(x.data(), n, 48000, 16000, y.data(), (int)y.size());
   CHECK(m == n / 3);
   CHECK_NEAR(ibt::db(tone(y, 1000, 16000, 1000, m - 1000) / 0.5), 0.0, 0.2);
-  // 12 kHz would fold to 4 kHz without the anti-alias filter
   CHECK(ibt::db(tone(y, 4000, 16000, 1000, m - 1000) / 0.5) < -60);
 }
 

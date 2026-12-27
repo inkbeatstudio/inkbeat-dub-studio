@@ -1,4 +1,3 @@
-/* INKBEAT DUB STUDIO — design tokens (docs/UX.md) */
 :root, [data-theme="dark"] {
   color-scheme: dark;
   --bg: #101216; --surface: #191d23; --elevated: #232830; --border: #303640;
@@ -31,7 +30,6 @@ a { color: var(--accent); }
 .app { display: grid; grid-template-rows: auto auto auto 1fr auto; height: 100vh; overflow: hidden; }
 .app[data-layout="phone"] { grid-template-rows: auto auto 1fr auto auto; }
 
-/* top bar */
 .topbar { display: flex; align-items: center; gap: 12px; padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--border); min-height: 52px; flex-wrap: wrap; }
 .brand { font-weight: 700; letter-spacing: .08em; white-space: nowrap; }
 .brand b { color: var(--accent); }
@@ -48,7 +46,6 @@ a { color: var(--accent); }
 .statusbar { display: flex; gap: 14px; padding: 4px 12px; font-size: .78em; color: var(--text2); background: var(--surface); border-top: 1px solid var(--border); overflow-x: auto; white-space: nowrap; }
 .statusbar .warn { color: var(--warn); } .statusbar .err { color: var(--err); }
 
-/* controls */
 .btn { background: var(--elevated); border: 1px solid var(--border); border-radius: 6px; padding: 7px 12px; cursor: pointer; min-height: 36px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .btn:hover:not(:disabled) { border-color: var(--text2); }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
@@ -93,7 +90,6 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 .busy { position: fixed; inset: 0; background: #0008; display: grid; place-items: center; z-index: 60; }
 .busy > div { background: var(--surface); border: 1px solid var(--border); padding: 18px 24px; border-radius: 10px; }
 
-/* studio */
 .studio { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr); grid-template-rows: auto auto; gap: var(--gap); align-items: start; }
 .studio .bottom { grid-column: 1 / -1; }
 .videobox { flex: none; position: relative; background: #000; border-radius: var(--radius); overflow: hidden; aspect-ratio: 16 / 9; width: 100%; max-height: 52vh; display: grid; place-items: center; }
@@ -120,7 +116,6 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 .meterbar { height: 8px; background: var(--bg); border-radius: 4px; overflow: hidden; border: 1px solid var(--border); }
 .meterbar > div { height: 100%; background: linear-gradient(90deg, var(--ok) 70%, var(--warn) 85%, var(--err)); width: 0; transition: width .05s linear; }
 
-/* timeline */
 .tl { display: grid; grid-template-columns: 200px 1fr; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--surface); min-height: 200px; }
 .tl .heads { border-right: 1px solid var(--border); overflow: hidden; }
 .tl .head { height: var(--h, 64px); overflow: hidden; justify-content: center; border-bottom: 1px solid var(--border); padding: 4px 6px; display: flex; flex-direction: column; gap: 3px; border-left: 4px solid var(--c, var(--accent)); }
@@ -132,7 +127,6 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 .tlbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
 .inspector { margin-top: var(--gap); }
 
-/* mixer */
 .mixer { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; align-items: stretch; }
 .strip { width: 108px; flex: none; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 6px; display: flex; flex-direction: column; gap: 6px; align-items: center; border-top: 4px solid var(--c, var(--accent)); }
 .strip.sel { outline: 2px solid var(--accent); }
@@ -152,13 +146,11 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 .sl { display: grid; grid-template-columns: 80px 1fr 64px; gap: 6px; align-items: center; font-size: .82em; color: var(--text2); }
 .sl output { font-family: var(--mono); text-align: right; color: var(--text); }
 
-/* lab */
 .lab { display: grid; grid-template-columns: 260px 1fr; gap: var(--gap); height: 100%; }
 .stage { background: repeating-conic-gradient(var(--surface) 0 25%, var(--bg) 0 50%) 0 0 / 24px 24px; border: 1px solid var(--border); border-radius: var(--radius); overflow: auto; display: grid; place-items: center; padding: 20px; }
 .device { background: #000; border-radius: 26px; padding: 12px; box-shadow: 0 10px 40px #000a; flex: none; }
 .device iframe { border: 0; background: var(--bg); display: block; border-radius: 14px; transform-origin: 0 0; }
 
-/* responsive */
 .app[data-layout="tablet"] .studio { grid-template-columns: minmax(0, 1.2fr) minmax(260px, 1fr); }
 .app[data-layout="phone"] .studio { grid-template-columns: 1fr; grid-template-rows: auto; height: auto; }
 .app[data-layout="phone"] .grid3, .app[data-layout="phone"] .grid4 { grid-template-columns: 1fr 1fr; }
@@ -178,7 +170,6 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 .drop-hint { position: fixed; inset: 0; border: 3px dashed var(--accent); background: #0007; display: grid; place-items: center; font-size: 1.4em; z-index: 70; pointer-events: none; }
 .demo-label { background: var(--warn); color: #000; font-weight: 700; font-size: .75em; padding: 1px 6px; border-radius: 4px; }
 
-/* ---- scrollbars: thin, themed, consistent in every scrollable area ---- */
 :root { --sb-thumb: color-mix(in srgb, var(--text2) 45%, transparent); --sb-thumb-hover: var(--text2); }
 [data-theme="contrast"] { --sb-thumb: #ffffff; --sb-thumb-hover: var(--accent); }
 * { scrollbar-width: thin; scrollbar-color: var(--sb-thumb) transparent; }
@@ -187,7 +178,6 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 *::-webkit-scrollbar-thumb { background: var(--sb-thumb); border-radius: 99px; border: 3px solid transparent; background-clip: padding-box; min-height: 32px; }
 *::-webkit-scrollbar-thumb:hover { background: var(--sb-thumb-hover); border: 2px solid transparent; background-clip: padding-box; }
 *::-webkit-scrollbar-corner, *::-webkit-scrollbar-button { background: transparent; display: none; }
-/* horizontal strips (tabs, status bar): scroll with wheel/swipe, no visible bar */
 .tabs, .statusbar { scrollbar-width: none; }
 .tabs::-webkit-scrollbar, .statusbar::-webkit-scrollbar { display: none; }
 
@@ -200,7 +190,6 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 @keyframes bgspin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .bgtask .spin { animation: none; } }
 
-/* ===================== motion & feedback ===================== */
 :root { --ease: cubic-bezier(.2, .7, .2, 1); --t-fast: 140ms; --t-med: 260ms; }
 .btn { transition: background var(--t-fast), border-color var(--t-fast), transform 80ms, box-shadow var(--t-fast); }
 .btn:active:not(:disabled) { transform: translateY(1px) scale(.98); }
@@ -240,7 +229,6 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 .save.saving::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); margin-right: 6px; animation: pulse .8s infinite; }
 .save.saved::before { content: "✓ "; color: var(--ok); }
 
-/* ===================== simple mode ===================== */
 .mode-switch { margin-left: auto; display: flex; gap: 6px; }
 .stepper { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
 .stepper-step { display: flex; align-items: center; gap: 8px; background: none; border: 1px solid transparent; border-radius: 99px; padding: 5px 12px 5px 5px; color: var(--text2); cursor: pointer; transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast); }
@@ -321,7 +309,6 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 .app[data-layout="phone"] .stepper-label { display: none; }
 .app[data-layout="phone"] .mode-switch .btn:not(.icon) { font-size: .8em; }
 
-/* fewer, cheaper animations: OS setting or weak devices */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
   .spinner { animation: spin 1.6s linear infinite !important; animation-iteration-count: infinite !important; animation-duration: 1.6s !important; }
@@ -335,7 +322,6 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 .drop-hint { animation: fade var(--t-med) ease; }
 .app[data-layout="phone"] .tabs-slot { order: 4; }
 
-/* take quality */
 .qc-score { display: inline-grid; place-items: center; min-width: 34px; height: 26px; border-radius: 99px; font: 700 .85em var(--mono); color: #fff; animation: pop 400ms var(--ease); }
 .qc-score.good { background: var(--ok); } .qc-score.mid { background: var(--warn); color: #000; } .qc-score.bad { background: var(--err); }
 .qc-issues { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 2px; }
@@ -347,7 +333,6 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 .cueitem:has(.cue-thumb) { grid-template-columns: 40px 64px 1fr auto; }
 .key-wait { border-color: var(--accent); color: var(--accent); animation: pulse 1s infinite; }
 
-/* every notification can be closed */
 .toast { display: flex; align-items: flex-start; gap: 10px; }
 .toast > span { flex: 1; }
 .toast-x { background: none; border: 0; color: var(--text2); cursor: pointer; padding: 0 2px; font-size: 1em; line-height: 1.2; border-radius: 4px; float: right; }
@@ -357,7 +342,6 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 .bgtask-pill { position: fixed; left: 12px; bottom: 40px; z-index: 55; display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 99px; border: 1px solid var(--accent); background: var(--surface); color: var(--text); cursor: pointer; animation: toast-in var(--t-med) var(--ease); }
 .len-hint .toast-x { float: right; }
 
-/* Settings window (all modes) */
 .overlay { position: fixed; inset: 0; z-index: 95; background: #000b; display: grid; place-items: center; padding: 16px; animation: fade var(--t-med) ease; }
 .overlay-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; box-shadow: 0 20px 60px #0008; }
 .settings-card { width: min(1000px, 100%); height: min(760px, calc(100vh - 32px)); display: flex; flex-direction: column; gap: 12px; }
@@ -387,7 +371,6 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 .settings-body table.t td:nth-child(3) { white-space: nowrap; }
 .settings-body .ok { color: var(--ok); }
 
-/* Phones and tablets: compact top bar, nothing wider than the screen, readable messages, finger-sized controls */
 .simple-home, .simple-export { grid-template-columns: minmax(0, 1fr); }
 .simple-home select, .simple-export select, .settings-body select, .settings-body input[type="text"] { max-width: 100%; }
 .app[data-layout="phone"] .topbar { row-gap: 4px; padding: max(4px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 4px max(8px, env(safe-area-inset-left)); }
@@ -397,7 +380,7 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 .app[data-layout="phone"] .transport { order: 4; flex-basis: 100%; justify-content: center; }
 .app[data-layout="phone"] .toasts { left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); max-width: none; }
 .app[data-layout="phone"] .toast { font-size: .92em; padding: 7px 10px; }
-.app[data-layout="phone"] .toasts > .toast:nth-last-child(n+3) { display: none; }   /* only the two newest */
+.app[data-layout="phone"] .toasts > .toast:nth-last-child(n+3) { display: none; }
 .app[data-layout="phone"] .hero h1 { font-size: 1.35em; }
 .app[data-layout="phone"] .export-main { padding: 16px 12px; }
 .app[data-layout="phone"] .card { padding: 14px; }

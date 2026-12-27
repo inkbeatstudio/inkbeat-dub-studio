@@ -90,8 +90,8 @@ describe('wav', () => {
   it('repairs a truncated crash-recovery file (bogus data size)', () => {
     const bytes = encodeWav([sig(1000)], 48000, 'pcm16', undefined, false);
     const v = new DataView(bytes.buffer);
-    v.setUint32(40, 0xffffffff, true); // data size unknown
-    const cut = bytes.slice(0, 44 + 999 * 2 + 1); // odd trailing byte
+    v.setUint32(40, 0xffffffff, true);
+    const cut = bytes.slice(0, 44 + 999 * 2 + 1);
     const d = decodeWav(cut);
     expect(d.repaired).toBe(true); expect(d.channels[0].length).toBe(999);
   });
@@ -114,10 +114,9 @@ describe('zip', () => {
     expect(() => createZip([{ name: '../evil', data: 'x' }])).toThrow(ZipError);
     expect(() => createZip([{ name: 'C:/x', data: 'x' }])).toThrow(ZipError);
     const z = createZip([{ name: 'a.txt', data: 'hello' }]);
-    const bad = z.slice(); bad[30 + 5] ^= 0xff; // flip payload byte
+    const bad = z.slice(); bad[30 + 5] ^= 0xff;
     await expect(readZip(bad)).rejects.toThrow(/CRC/);
     await expect(readZip(z, { maxEntries: 5, maxTotalBytes: 3, maxEntryBytes: 100 })).rejects.toThrow(/limit/);
-    // craft traversal name inside an archive
     const t = createZip([{ name: 'xx/evil', data: 'x' }]);
     const s = new TextDecoder('latin1').decode(t).replace(/xx\/evil/g, '../evil');
     const t2 = Uint8Array.from(s, ch => ch.charCodeAt(0));
@@ -129,7 +128,6 @@ describe('zip', () => {
     const cs = new Blob([data]).stream().pipeThrough(new CompressionStream('deflate-raw'));
     const comp = new Uint8Array(await new Response(cs).arrayBuffer());
     const z = createZip([{ name: 'f.txt', data: comp }]);
-    // patch method=8, sizes
     const v = new DataView(z.buffer);
     v.setUint16(8, 8, true); v.setUint32(14, crc32(data), true); v.setUint32(22, data.length, true);
     const cd = v.getUint32(z.length - 6, true);

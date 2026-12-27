@@ -1,5 +1,3 @@
-// Builds a real actor script (the same code the app uses) for a small Ukrainian demo project.
-// Usage: node scripts/make_actor_script.mjs out.html
 import { build } from '../web/node_modules/esbuild/lib/main.js';
 import { writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';

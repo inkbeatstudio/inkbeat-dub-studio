@@ -23,7 +23,7 @@ describe('actor script', () => {
     expect(rows.map(r => r.cue.number)).toEqual([2, 4]);
     expect(rows[0].before).toEqual({ who: 'Aki', text: 'We can still change everything.' });
     expect(rows[0].text).toMatch(/^Зачекай/);
-    expect(rows[0].shortenPct).toBeGreaterThan(0); // long Ukrainian line in a 2 s slot
+    expect(rows[0].shortenPct).toBeGreaterThan(0);
     expect(rows[1].shortenPct).toBeUndefined();
     expect(rows[0].tcIn).toBe('00:00:03:00');
   });
@@ -45,7 +45,7 @@ describe('actor script', () => {
     expect(nextToRecord(p, 0, mei.id)!.number).toBe(2);
     p.takes.push({ id: 't1', cueId: p.cues[1].id } as any);
     expect(nextToRecord(p, p.cues[1].start, mei.id)!.number).toBe(4);
-    expect(nextToRecord(p, p.cues[3].start, mei.id)!.number).toBe(4); // wraps to the first unrecorded
+    expect(nextToRecord(p, p.cues[3].start, mei.id)!.number).toBe(4);
     p.takes.push({ id: 't2', cueId: p.cues[3].id } as any);
     expect(nextToRecord(p, 0, mei.id)).toBeUndefined();
     expect(nextToRecord(p, -1, aki.id)!.number).toBe(1);

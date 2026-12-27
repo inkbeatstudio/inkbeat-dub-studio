@@ -1,11 +1,3 @@
-// Local-first persistence in IndexedDB.
-// - projects: index records {id, name, modifiedAt, rev}
-// - revisions: [projectId, rev] -> {json, checksum}; save = one transaction that
-//   writes a new revision and moves the pointer (atomic). Last N kept.
-// - media: immutable original blobs (never rewritten; cache cleanup never
-//   touches them)
-// - journal: recording chunks [sessionId, seq] written while recording, so a
-//   crash/tab close leaves recoverable audio.
 import { Project, migrateProject, serializeProject } from '../core/model';
 import { crc32 } from '../core/zip';
 
@@ -49,7 +41,6 @@ export class Store {
     return all.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
   }
 
-  /** Atomic save: new revision + pointer update in one transaction. */
   async saveProject(p: Project): Promise<number> {
     const json = serializeProject(p);
     const bytes = new TextEncoder().encode(json);
@@ -65,7 +56,6 @@ export class Store {
     return rev;
   }
 
-  /** Load latest valid revision; falls back to older ones if corrupt. */
   async loadProject(id: string): Promise<{ project: Project; rev: number; recoveredFrom?: number }> {
     const tx = this.db.transaction(['projects', 'revisions']);
     const idx = await req(tx.objectStore('projects').get(id)) as ProjectIndex | undefined;
@@ -78,7 +68,7 @@ export class Store {
         if (crc32(new TextEncoder().encode(rec.json)) !== rec.checksum) throw new Error('checksum');
         const project = migrateProject(JSON.parse(rec.json));
         return { project, rev, recoveredFrom: rev !== idx.rev ? idx.rev : undefined };
-      } catch { /* try older revision */ }
+      } catch { }
     }
     throw new StorageError('No valid revision found');
   }
@@ -106,24 +96,21 @@ export class Store {
     await done(tx);
   }
 
-  // ---- media (immutable) ---------------------------------------------------
   async putMedia(id: string, blob: Blob): Promise<void> {
     const tx = this.db.transaction('media', 'readwrite');
     const existing = await req(tx.objectStore('media').getKey(id));
-    if (existing !== undefined) { await done(tx); return; } // originals are never overwritten
+    if (existing !== undefined) { await done(tx); return; }
     tx.objectStore('media').put(blob, id);
     await done(tx);
   }
   async getMedia(id: string): Promise<Blob | undefined> {
     return await req(this.db.transaction('media').objectStore('media').get(id)) as Blob | undefined;
   }
-  /** Delete a blob (caller must ensure it is an unused processed copy, never an original). */
   async deleteMedia(id: string) { const tx = this.db.transaction('media', 'readwrite'); tx.objectStore('media').delete(id); await done(tx); }
   async listMediaKeys(): Promise<string[]> {
     return await req(this.db.transaction('media').objectStore('media').getAllKeys()) as string[];
   }
 
-  // ---- recording journal ---------------------------------------------------
   async beginSession(s: JournalSession) {
     const tx = this.db.transaction('sessions', 'readwrite'); tx.objectStore('sessions').put(s); await done(tx);
   }
