@@ -1,0 +1,26 @@
+name: Publish release
+# Publishes an already built draft release (all platform jobs of the Release workflow upload into the draft),
+# without rebuilding. Used when one platform (usually macOS: runner capacity) is still waiting.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag, e.g. v0.10.0'
+        required: true
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the draft has the Windows, Linux and Android files
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          names=$(gh release view "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          echo "$names"
+          for f in latest.yml latest-linux.yml '.exe' '.apk' '.AppImage'; do echo "$names" | grep -q -- "$f" || { echo "::error::missing $f"; exit 1; }; done
+      - name: Publish (apps start showing the update)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release edit "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          echo "::notice title=Published::${{ inputs.tag }}"
