@@ -356,3 +356,33 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 .bgtask-text .toast-x { margin-left: auto; }
 .bgtask-pill { position: fixed; left: 12px; bottom: 40px; z-index: 55; display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 99px; border: 1px solid var(--accent); background: var(--surface); color: var(--text); cursor: pointer; animation: toast-in var(--t-med) var(--ease); }
 .len-hint .toast-x { float: right; }
+
+/* Settings window (all modes) */
+.overlay { position: fixed; inset: 0; z-index: 95; background: #000b; display: grid; place-items: center; padding: 16px; animation: fade var(--t-med) ease; }
+.overlay-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; box-shadow: 0 20px 60px #0008; }
+.settings-card { width: min(1000px, 100%); height: min(760px, calc(100vh - 32px)); display: flex; flex-direction: column; gap: 12px; }
+.settings-win { display: grid; grid-template-columns: 220px 1fr; gap: 16px; min-height: 0; flex: 1; }
+.ws > .settings-win { height: calc(100vh - 150px); }
+.settings-nav { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
+.settings-nav button { text-align: left; background: none; border: 0; color: var(--text2); padding: 8px 10px; border-radius: 8px; cursor: pointer; font: inherit; }
+.settings-nav button:hover { background: var(--elevated); color: var(--text); }
+.settings-nav button[aria-selected="true"] { background: var(--elevated); color: var(--text); box-shadow: inset 3px 0 0 var(--accent); }
+.settings-body { overflow-y: auto; padding-right: 6px; min-height: 0; }
+.settings-body h3 { margin: 0 0 10px; }
+.settings-body h4 { margin: 16px 0 6px; color: var(--text2); font-size: .9em; text-transform: uppercase; letter-spacing: .04em; }
+.set-row { display: grid; grid-template-columns: minmax(180px, 34%) 1fr; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border); align-items: start; }
+.set-label { font-weight: 600; }
+.set-ctl { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.set-ctl .toggle, .set-ctl label.toggle { flex-basis: 100%; }
+.update-avail { border-color: var(--accent) !important; color: var(--accent) !important; position: relative; }
+.update-avail .dot { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
+@media (max-width: 720px) {
+  .settings-card { height: calc(100vh - 16px); padding: 12px; }
+  .settings-win { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .settings-nav { flex-direction: row; overflow-x: auto; }
+  .settings-nav button { white-space: nowrap; }
+  .set-row { grid-template-columns: 1fr; gap: 4px; }
+}
+.settings-body table.t td:nth-child(2) { white-space: nowrap; }
+.settings-body table.t td:nth-child(3) { white-space: nowrap; }
+.settings-body .ok { color: var(--ok); }

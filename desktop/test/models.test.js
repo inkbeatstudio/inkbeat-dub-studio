@@ -61,3 +61,17 @@ test('Range requests: from the stored file, or passed to the hub without storing
   const r3 = await serveModel(req('app://studio/__hf/onnx-community/whisper-tiny/resolve/main/processor_config.json'), root, hub);
   assert.strictEqual(r3.status, 404);
 });
+
+test('bundled models are served first, local-only status checks and offline mode never download', async () => {
+  const bundled = path.join(root, 'bundled'), user = path.join(root, 'user');
+  const f = path.join(bundled, 'hf', 'onnx-community', 'whisper-tiny', 'resolve', 'main', 'config.json');
+  fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, '{"bundled":true}');
+  const noNet = async () => { throw new Error('network must not be used'); };
+  const r = await serveModel({ url: 'app://studio/__hf/onnx-community/whisper-tiny/resolve/main/config.json' }, [bundled, user], noNet);
+  assert.strictEqual(await r.text(), '{"bundled":true}');
+  assert.strictEqual(fs.existsSync(path.join(user, 'hf', 'onnx-community', 'whisper-tiny', 'resolve', 'main', 'config.json')), false);
+  const ro = (u) => ({ url: u, headers: new Headers({ 'x-inkbeat-local-only': '1', Range: 'bytes=0-0' }) });
+  assert.strictEqual((await serveModel(ro('app://studio/__hf/onnx-community/whisper-tiny/resolve/main/config.json'), [bundled, user], noNet)).status, 206);
+  assert.strictEqual((await serveModel(ro('app://studio/__hf/x/y/resolve/main/missing.onnx'), [bundled, user], noNet)).status, 404);
+  assert.strictEqual((await serveModel({ url: 'app://studio/__hf/x/y/resolve/main/missing.onnx' }, [bundled, user], noNet, true)).status, 404);
+});

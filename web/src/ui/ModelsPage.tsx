@@ -2,7 +2,8 @@ import { useEffect, useState } from 'preact/hooks';
 import { setKv, toast } from '../app/store';
 import { detectDevice, DeviceProfile, TIER_PLAN, ProcessingPolicy, Tier } from '../app/device';
 import { policy, setPolicy } from '../app/autoprep';
-import { MODEL_REGISTRY, consentedModels, downloadModel, deleteModel, ModelEntry } from '../app/ml';
+import { MODEL_REGISTRY, downloadModel, ModelEntry } from '../app/ml';
+import { checkModules, getModulesStatus, onModulesStatus, installAllModules, MODULES } from '../app/modules';
 import { CAPABILITIES } from '../app/capabilities';
 import { Btn, Panel, Select, Toggle, Badge, Spinner, ProgressBar } from './widgets';
 import { t } from './i18n';
@@ -10,18 +11,17 @@ import { t } from './i18n';
 export function ModelsPage() {
   const [dev, setDev] = useState<DeviceProfile | null>(null);
   const [pol, setPol] = useState<ProcessingPolicy>(policy);
-  const [consent, setConsent] = useState<string[]>([]);
+  const [mods, setMods] = useState(getModulesStatus());
+  useEffect(() => { const off = onModulesStatus(setMods); checkModules().catch(() => {}); return off; }, []);
   const [prog, setProg] = useState<Record<string, string>>({});
   const [pf, setPf] = useState<Record<string, number>>({});
-  const [ask, setAsk] = useState<ModelEntry | null>(null);
-  useEffect(() => { detectDevice().then(setDev); consentedModels().then(setConsent); }, []);
+  useEffect(() => { detectDevice().then(setDev); }, []);
   const tier: Tier = pol.tierOverride ?? dev?.tier ?? 'standard';
   const savePol = (p: ProcessingPolicy) => { setPol(p); setPolicy(p); setKv('policy', p); };
   const download = async (m: ModelEntry) => {
-    setAsk(null);
     try { await downloadModel(m, (s, f) => { setProg(x => ({ ...x, [m.id]: `${t(s.split(' ')[0])} ${Math.round(f * 100)}%` })); setPf(x => ({ ...x, [m.id]: f })); }); toast(`${m.id}: ${t('ready (cached in this browser)')}`, 'ok'); }
     catch (e) { toast(`${m.id}: ${(e as Error).message}`, 'error', 10000); }
-    finally { setProg(x => ({ ...x, [m.id]: '' })); setPf(x => { const y = { ...x }; delete y[m.id]; return y; }); setConsent(await consentedModels()); }
+    finally { setProg(x => ({ ...x, [m.id]: '' })); setPf(x => { const y = { ...x }; delete y[m.id]; return y; }); await checkModules().catch(() => {}); }
   };
   return (
     <div class="col">
@@ -44,24 +44,20 @@ export function ModelsPage() {
       </div>
       <ModelsFolder />
       <Panel title={t('Model manager')}>
-        <div class="small muted">{t('Built in: Silero VAD v5 (2.3 MB, MIT upstream). Optional models download from the Hugging Face hub only after your consent, are cached in this browser and then work offline. Sizes are approximate; hub availability and licenses must be confirmed on first download.')}</div>
-        <table class="t" style={{ marginTop: '8px' }} data-testid="model-table"><thead><tr><th>{t('Model')}</th><th>{t('Task')}</th><th>{t('Size')}</th><th>{t('Recommended for')}</th><th>{t('License (to verify)')}</th><th>{t('Status')}</th><th /></tr></thead><tbody>
+        <div class="small muted">{t('All modules are part of the program: in the desktop app speech recognition and translation come with the installer, the rest is installed automatically at the first start; after that everything works offline.')}</div>
+        <table class="t" style={{ marginTop: '8px' }} data-testid="model-table"><thead><tr><th>{t('Model')}</th><th>{t('Task')}</th><th>{t('Size')}</th><th>{t('Recommended for')}</th><th>{t('License')}</th><th>{t('Status')}</th><th /></tr></thead><tbody>
           <tr><td>silero_vad_v5</td><td>VAD</td><td>2.3 MB</td><td>lite · standard · pro</td><td class="small">MIT (upstream)</td><td><Badge kind="real" /></td><td class="small muted">{t('built in')}</td></tr>
           {MODEL_REGISTRY.map(m => {
-            const ok = consent.includes(m.id);
+            const ok = mods.modules[m.id] === 'ready';
             return <tr>
               <td>{m.id}<div class="small muted">{m.hf} · {m.note}</div></td><td>{m.task}</td><td>≈{m.approxMb} MB</td>
-              <td class="small">{m.tiers.join(' · ')}{m.tiers.includes(tier) ? ' ✓' : ''}</td><td class="small">{m.license}</td>
+              <td class="small">{m.tiers.join(' · ')}{m.tiers.includes(tier) ? ' ✓' : ''}</td><td class="small">{MODULES.find(x => x.id === m.id)?.license ?? m.license}</td>
               <td class="small">{prog[m.id] ? <div style={{ minWidth: '140px' }}><div class="row" style={{ gap: '6px' }}><Spinner size={12} />{prog[m.id]}</div><ProgressBar f={pf[m.id]} thin /></div> : ok ? <span class="check">✓</span> : null}{!prog[m.id] && ' ' + (ok ? t('downloaded') : t('not downloaded'))}</td>
-              <td>{ok ? <Btn small kind="danger" onClick={async () => { await deleteModel(m); setConsent(await consentedModels()); }}>{t('Delete')}</Btn> : <Btn small onClick={() => setAsk(m)}>{t('Download')}</Btn>}</td>
+              <td>{ok ? null : <Btn small disabled={!!prog[m.id]} onClick={() => download(m)}>{t('Download')}</Btn>}</td>
             </tr>;
           })}
         </tbody></table>
-        {ask && <div class="panel" style={{ marginTop: '8px', borderColor: 'var(--accent)' }}>
-          <b>{t('Download')} {ask.id}?</b>
-          <div class="small">≈{ask.approxMb} MB {t('from')} huggingface.co ({ask.hf}). {t('License')}: {ask.license}. {!ask.tiers.includes(tier) ? t('Not recommended for this device tier — it may be slow.') : ''}</div>
-          <div class="row" style={{ marginTop: '6px' }}><Btn kind="primary" onClick={() => download(ask)}>{t('I agree, download')}</Btn><Btn onClick={() => setAsk(null)}>{t('Cancel')}</Btn></div>
-        </div>}
+        {MODULES.some(m => mods.modules[m.id] && mods.modules[m.id] !== 'ready') && <div class="row" style={{ marginTop: '8px' }}><Btn kind="primary" disabled={mods.state === 'installing'} onClick={() => installAllModules()}>{mods.state === 'installing' ? `${t('installing…')} ${Math.round((mods.progress ?? 0) * 100)}%` : t('Install all modules now')}</Btn></div>}
       </Panel>
       <Panel title={t('Capabilities in this build')}>
         <table class="t cap" data-testid="capabilities"><thead><tr><th>{t('Area')}</th><th>{t('Feature')}</th><th>{t('Status')}</th><th>{t('Notes')}</th></tr></thead><tbody>

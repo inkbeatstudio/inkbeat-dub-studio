@@ -22,7 +22,6 @@ def recall(ref: str, hyp: str) -> float:
 async def download(page, model_id: str, timeout_s: int = 900):
     row = page.locator("[data-testid=model-table] tr", has_text=model_id).first
     await row.get_by_role("button", name="Download").click()
-    await page.get_by_role("button", name="I agree, download").click()
     t0 = time.time()
     while time.time() - t0 < timeout_s:
         txt = await row.inner_text()
