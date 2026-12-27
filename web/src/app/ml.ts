@@ -3,6 +3,7 @@
 // Model sizes are approximate and must be confirmed on first download; model
 // availability on the hub and licenses are listed as "to verify" until checked.
 import { t as tr } from '../ui/i18n';
+import { OverallProgress } from '../core/progress';
 import { store, runtime, edit, toast, getKv, setKv } from './store';
 import { byId, Project } from '../core/model';
 import { mixToMono } from '../core/vad';
@@ -60,12 +61,19 @@ export function friendlyMlError(msg: string): string {
 
 function call(msg: any, transfer: Transferable[] = [], onProgress?: (stage: string, f: number) => void): Promise<any> {
   const w = getWorker();
+  // One smooth, monotonic progress for the whole task (all model files + the work), see core/progress.ts.
+  const agg = new OverallProgress(msg.type === 'load' ? 1 : 0.12);
+  let workStage = 'Working';
+  const emit = () => onProgress?.(agg.stage === 'loading' ? 'Loading the model' : workStage, agg.value());
+  const tick = onProgress ? setInterval(emit, 200) : null;
   return new Promise((resolve, reject) => {
+    const done = () => { listeners.delete(l); if (tick) clearInterval(tick); };
     const l = (m: any) => {
-      if (m.type === 'progress') onProgress?.(m.stage, m.f);
-      else if (m.type === 'download') onProgress?.(`Downloading ${m.file ?? ''}`, m.total ? m.loaded / m.total : 0);
-      else if (m.type === 'result' || m.type === 'loaded') { listeners.delete(l); resolve(m); }
-      else if (m.type === 'error') { listeners.delete(l); reject(new Error(friendlyMlError(String(m.message)))); }
+      if (m.type === 'progress') { workStage = m.stage; agg.work(m.f); emit(); }
+      else if (m.type === 'download') { agg.download(String(m.file ?? ''), m.loaded ?? 0, m.total ?? 0); emit(); }
+      else if (m.type === 'model-ready') { agg.ready(); emit(); }
+      else if (m.type === 'result' || m.type === 'loaded') { if (m.type === 'loaded') agg.download('_', 1, 1); else agg.work(1); emit(); done(); resolve(m); }
+      else if (m.type === 'error') { done(); reject(new Error(friendlyMlError(String(m.message)))); }
     };
     listeners.add(l);
     w.postMessage(msg, transfer);
@@ -113,26 +121,33 @@ function cueAudio(p: Project, cueId: string, long?: { x16: Float32Array; offset:
 /** CI self-test of the desktop app: speech recognition and translation through the app's model folder.
  * The audio is a synthetic 2 s signal: it checks that the whole pipeline (feature extractor, encoder, decoder)
  * runs, not recognition quality (that is measured in the browser ML test with real speech). */
-export async function mlSelftest(asrIds: string[] = ['whisper-tiny']): Promise<{ asr: Record<string, string>; translation: string }> {
+export async function mlSelftest(asrIds: string[] = ['whisper-tiny']): Promise<{ asr: Record<string, string>; translation: string; isolated: boolean; ms: Record<string, number> }> {
+  const ms: Record<string, number> = {};
   const mt = MODEL_REGISTRY.find(m => m.id === 'opus-mt-en-uk')!;
   const asr: Record<string, string> = {};
   for (const id of asrIds) {
     const e = MODEL_REGISTRY.find(m => m.id === id)!;
     const pcm = new Float32Array(32000).map((_, i) => 0.3 * Math.sin(2 * Math.PI * 220 * i / 16000) * Math.sin(Math.PI * i / 32000));
+    const t0 = performance.now();
     const a = await call({ type: 'asr', model: e.hf, device: 'wasm', dtype: e.dtype, language: 'en', items: [{ id: 'x', pcm }] }, [pcm.buffer]);
-    asr[id] = String(a.items[0]?.text ?? '');
+    ms[id] = Math.round(performance.now() - t0);
+    asr[id] = String(a.items[0]?.text ?? '') + ` [threads ${a.stats?.threads ?? '?'}]`;
   }
   const t = await call({ type: 'translate', model: mt.hf, device: 'wasm', dtype: mt.dtype, items: [{ id: 'y', text: 'Good morning, my friend.' }] });
-  return { asr, translation: String(t.items[0]?.text ?? '') };
+  return { asr, translation: String(t.items[0]?.text ?? ''), isolated: !!(globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated, ms };
 }
 
-export async function transcribeCues(entry: ModelEntry, language: string, onProgress?: (s: string, f: number) => void): Promise<number> {
+/** Statistics of the last recognition (windows, lines recognised alone again, time, threads) — diagnostics/CI. */
+export let lastAsrStats: { windows: number; retried: number; lines: number; ms: number; threads: number } | null = null;
+
+export async function transcribeCues(entry: ModelEntry, language: string, onProgress?: (s: string, f: number) => void, opts: { pack?: boolean } = {}): Promise<number> {
   await ensure(entry);
   const p = store.state.project!; const items: { id: string; pcm: Float32Array }[] = [];
   const long = p.clips.some(c => byId(p.tracks, c.trackId)?.kind === 'original') ? null : await longFilmAudio(p);
   for (const c of p.cues) if (!c.original.trim()) { const a = cueAudio(p, c.id, long); if (a && a.length > 1600) items.push({ id: c.id, pcm: a }); }
   if (!items.length) { toast('No cues without original text (with Original audio) to transcribe', 'info'); return 0; }
-  const r = await call({ type: 'asr', model: entry.hf, device: await preferredDevice(), dtype: entry.dtype, language, items }, items.map(i => i.pcm.buffer), onProgress);
+  const r = await call({ type: 'asr', model: entry.hf, device: await preferredDevice(), dtype: entry.dtype, language, items, pack: opts.pack !== false }, items.map(i => i.pcm.buffer), onProgress);
+  lastAsrStats = r.stats ?? null;
   let n = 0;
   edit('ASR: transcribe cues', d => { n = applyTexts(d, r.items.map((x: any) => ({ cueId: x.id, text: cleanTranscript(x.text) })), 'original', `ASR (${entry.id}) — review`); });
   return n;

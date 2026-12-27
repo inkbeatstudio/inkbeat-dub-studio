@@ -93,6 +93,17 @@ async def main():
             report["base_mean_recall"] = sum(report["base_word_recall"]) / 4
         except Exception as e:
             report["base_error"] = str(e)[:300]
+        # Speed: the same model with and without packing short lines into 30 s windows (real speech, 4 lines).
+        try:
+            for mode in ["pack", "single"]:
+                await page.evaluate("window.__inkbeat.store.state.project.cues.forEach(c => { c.original = '' })")
+                r = await page.evaluate("""async (pack) => { const ml = await window.__inkbeat.ml(); const e = ml.MODEL_REGISTRY.find(m => m.id === 'whisper-base');
+                    const t0 = performance.now(); await ml.transcribeCues(e, '', undefined, { pack }); const ms = performance.now() - t0;
+                    return { ms: Math.round(ms), stats: ml.lastAsrStats, cues: window.__inkbeat.store.state.project.cues.slice().sort((a,b)=>a.start-b.start).map(c => c.original) }; }""", mode == "pack")
+                rc = [recall(TRUTH[i], r["cues"][i]) for i in range(4)]
+                report[f"asr_{mode}"] = {"ms": r["ms"], "stats": r["stats"], "mean_recall": sum(rc) / 4, "cues": r["cues"]}
+        except Exception as e:
+            report["asr_pack_error"] = str(e)[:300]
         # Most accurate model offered on strong devices.
         try:
             await page.click("[data-testid=tab-models]")

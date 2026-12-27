@@ -305,6 +305,6 @@ export function UpdateButton() {
   const label = st.state === 'downloading' ? `${Math.round(st.progress ?? 0)}%` : avail ? t('Update') : t('Updates');
   return <Btn small data-testid="update-button" class={avail ? 'update-avail' : ''} title={avail ? `${t('A new version is available')}: ${st.latest ?? ''}` : t('Check for updates')}
     onClick={() => { store.set({ settingsOpen: 'updates' }); if (!avail && st.state !== 'checking' && st.state !== 'downloading') checkForUpdates(); }}>
-    {st.state === 'checking' || st.state === 'downloading' ? <Spinner size={12} /> : '⟳'} {label}{avail && <span class="dot" aria-hidden="true" />}
+    {st.state === 'checking' || st.state === 'downloading' ? <Spinner size={12} /> : '⟳'} <span class={avail ? '' : 'hide-phone'}>{label}</span>{avail && <span class="dot" aria-hidden="true" />}
   </Btn>;
 }

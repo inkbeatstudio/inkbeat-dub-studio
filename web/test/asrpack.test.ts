@@ -1,0 +1,32 @@
+import { describe, it, expect } from 'vitest';
+import { packItems, buildWindow, assignChunks } from '../src/core/asrpack';
+
+const R = 16000;
+describe('packing short lines for speech recognition', () => {
+  it('packs lines with 1 s silence into windows of at most 28 s; long lines stay alone', () => {
+    const items = [3, 2, 5, 4, 6, 7, 2, 40].map((s, i) => ({ id: 'c' + i, samples: s * R }));
+    const w = packItems(items, R);
+    for (const x of w) expect(x.samples / R).toBeLessThanOrEqual(40);
+    expect(w.filter(x => x.items.length > 1).every(x => x.samples / R <= 28)).toBe(true);
+    expect(w.flatMap(x => x.items.map(i => i.id))).toEqual(items.map(i => i.id));   // order kept, nothing lost
+    expect(w[0].items[0].start).toBe(1); expect(w[0].items[1].start).toBe(5);       // 1 s, 3 s line, 1 s, …
+    expect(w[w.length - 1].items).toEqual([{ id: 'c7', start: 0, end: 40 }]);
+    expect(w.length).toBe(3);                                                       // 8 lines → 3 recognitions
+  });
+  it('builds the window audio with the lines at their offsets', () => {
+    const w = packItems([{ id: 'a', samples: 4 }, { id: 'b', samples: 2 }], 2, 28, 1);   // rate 2 Hz: tiny numbers
+    const pcm = new Map([['a', new Float32Array([1, 1, 1, 1])], ['b', new Float32Array([2, 2])]]);
+    expect(Array.from(buildWindow(w[0], pcm, 2))).toEqual([0, 0, 1, 1, 1, 1, 0, 0, 2, 2, 0, 0]);
+  });
+  it('assigns chunks by time, drops text in silence, marks lines ambiguous when a chunk spans two', () => {
+    const w = { samples: 12 * R, items: [{ id: 'a', start: 1, end: 4 }, { id: 'b', start: 5, end: 7 }, { id: 'c', start: 8, end: 11 }] };
+    const ok = assignChunks(w, [{ start: 1.1, end: 3.9, text: ' Hello there.' }, { start: 5.0, end: 6.8, text: ' Wait.' }, { start: 8.2, end: null, text: ' Go!' }], 12);
+    expect(Object.fromEntries(ok.texts)).toEqual({ a: 'Hello there.', b: 'Wait.', c: 'Go!' });
+    expect(ok.ambiguous.size).toBe(0);
+    const amb = assignChunks(w, [{ start: 1.2, end: 6.5, text: ' Hello there wait.' }, { start: 8.1, end: 10.9, text: ' Go!' }], 12);
+    expect([...amb.ambiguous].sort()).toEqual(['a', 'b']);
+    expect(amb.texts.get('c')).toBe('Go!');
+    const two = assignChunks(w, [{ start: 1.0, end: 2.4, text: ' Hello' }, { start: 2.4, end: 3.9, text: ' there.' }], 12);
+    expect(two.texts.get('a')).toBe('Hello there.');
+  });
+});

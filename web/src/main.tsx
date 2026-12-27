@@ -4,7 +4,7 @@ import { installErrorLog } from './app/diagnostics';
 installErrorLog();
 import { boot, store, runtime, openProject, getMediaBlob } from './app/store';
 // Read-only state access for automated tests and benchmarks (?debug=1 only).
-if (new URLSearchParams(location.search).has('debug')) (window as unknown as { __inkbeat: unknown }).__inkbeat = { store, runtime, openProject, getMediaBlob };
+if (new URLSearchParams(location.search).has('debug')) (window as unknown as { __inkbeat: unknown }).__inkbeat = { store, runtime, openProject, getMediaBlob, ml: () => import('./app/ml') };
 
 if (new URLSearchParams(location.search).has('selftest')) (window as unknown as { __inkbeatMlSelftest: unknown }).__inkbeatMlSelftest = (ids?: string[]) => import('./app/ml').then(m => m.mlSelftest(ids));
 if (new URLSearchParams(location.search).has('selftest')) (window as unknown as { __inkbeatModulesSelftest: unknown }).__inkbeatModulesSelftest = async () => {

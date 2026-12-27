@@ -122,17 +122,23 @@ app.whenReady().then(async () => {
     app.exit(pdf ? 0 : 1); return;
   }
   MODELS = modelsDir(app.getPath('exe'), app.getPath('userData'));
+  // Cross-origin isolation (COOP/COEP) on every response of our origin: enables SharedArrayBuffer, so speech
+  // recognition and translation run multithreaded. Everything the page loads comes from app:// itself.
+  const ISOLATION = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' };
+  const isolate = (r) => { try { for (const [k, v] of Object.entries(ISOLATION)) r.headers.set(k, v); return r; } catch { return new Response(r.body, { status: r.status, headers: { ...Object.fromEntries(r.headers), ...ISOLATION } }); } };
   protocol.handle('app', async (req) => {
-    if (new URL(req.url).pathname.startsWith('/__hf/')) return serveModel(req, [BUNDLED_MODELS, MODELS.dir], (u, init) => net.fetch(u, init), process.env.INKBEAT_OFFLINE === '1');
+    if (new URL(req.url).pathname.startsWith('/__hf/')) return isolate(await serveModel(req, [BUNDLED_MODELS, MODELS.dir], (u, init) => net.fetch(u, init), process.env.INKBEAT_OFFLINE === '1'));
     const file = resolveAppUrl(WEB_ROOT, req.url);
     if (!file) return new Response('Forbidden', { status: 403 });
     try {
       const data = await fs.promises.readFile(file);
-      return new Response(data, { status: 200, headers: { 'Content-Type': mimeFor(file), 'Cache-Control': 'no-cache' } });
+      return new Response(data, { status: 200, headers: { 'Content-Type': mimeFor(file), 'Cache-Control': 'no-cache', ...ISOLATION } });
     } catch { return new Response('Not found', { status: 404 }); }
   });
   // Microphone/camera only for our own origin; everything else is denied.
   const ses = session.defaultSession;
+  // CI offline check: no network at all (proves that recognition needs nothing from the internet).
+  if (process.env.INKBEAT_OFFLINE === '1') ses.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (d, cb) => { console.log('selftest: blocked network request', d.url.slice(0, 120)); cb({ cancel: true }); });
   ses.setPermissionRequestHandler((wc, perm, cb, details) => cb((perm === 'media' || perm === 'clipboard-sanitized-write' || perm === 'fullscreen') && String(details.requestingUrl || '').startsWith(ORIGIN)));
   ses.setPermissionCheckHandler((wc, perm, origin) => (perm === 'media' || perm === 'clipboard-sanitized-write') && String(origin).startsWith(ORIGIN));
   if (process.platform === 'darwin') {
