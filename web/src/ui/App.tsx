@@ -136,7 +136,7 @@ export function App() {
       onDragOver={e => { e.preventDefault(); setDrop(true); }} onDragLeave={e => { if (e.target === e.currentTarget) setDrop(false); }}
       onDrop={e => { e.preventDefault(); setDrop(false); const files = Array.from(e.dataTransfer?.files ?? []); if (files.length) importFiles(files); }}>
       <header class="topbar">
-        <span class="brand">INKBEAT <b>DUB STUDIO</b></span>
+        <span class="brand">INKBEAT <b class="hide-phone">DUB STUDIO</b></span>
         {s.project && <span class="projname" title={s.project.name}>{s.project.name}</span>}
         {s.project && <SaveBadge />}
         {simple ? <Stepper /> : <span class="hide-phone">
@@ -150,7 +150,7 @@ export function App() {
           {!simple && <Btn small icon class="hide-phone" title={`${t('Keyboard shortcuts')} (?)`} data-testid="open-shortcuts" onClick={() => store.set({ shortcuts: true })}>⌨</Btn>}
           <UpdateButton />
           <Btn small data-testid="open-settings" title={t('Settings of the whole program')} onClick={() => store.set({ settingsOpen: true })}>⚙ <span class="hide-phone">{t('Settings')}</span></Btn>
-          <Btn small data-testid="ui-mode" title={simple ? t('Show every tool: timeline, mixer, effects, QC…') : t('Back to the simple three steps')} onClick={() => setUi(simple ? 'expert' : 'simple')}>{simple ? '▦ ' + t('All tools') : '✦ ' + t('Simple mode')}</Btn>
+          <Btn small data-testid="ui-mode" title={simple ? t('Show every tool: timeline, mixer, effects, QC…') : t('Back to the simple three steps')} onClick={() => setUi(simple ? 'expert' : 'simple')}>{simple ? '▦' : '✦'} <span class="hide-phone">{simple ? t('All tools') : t('Simple mode')}</span></Btn>
         </span>
       </header>
       {!simple ? <nav class="tabs" role="tablist" onWheel={e => { const el = e.currentTarget as HTMLElement; if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { el.scrollLeft += e.deltaY; e.preventDefault(); } }}>
