@@ -1,15 +1,11 @@
-// Ukrainian UI strings. Keys are the English source strings used in t('…').
 export const UA: Record<string, string> = {
-  // tabs
   'Projects': 'Проєкти', 'Dubbing': 'Дубляж', 'Script': 'Сценарій', 'Timeline': 'Таймлайн', 'Mixer': 'Мікшер', 'Subtitles': 'Субтитри',
   'Characters': 'Персонажі', 'QC': 'Контроль', 'Export': 'Експорт', 'Models': 'Моделі', 'Settings': 'Налаштування', 'Visual Lab': 'Visual Lab', 'Help': 'Довідка',
-  // statuses / dynamic values
   'todo': 'не записано', 'recorded': 'записано', 'approved': 'затверджено', 'retake': 'перезапис', 'new': 'новий', 'good': 'добрий', 'rejected': 'відхилено',
   'microphone': 'мікрофон', 'simulated': 'симуляція', 'import': 'імпорт', 'recovered': 'відновлено',
   'error': 'помилка', 'warning': 'попередження', 'info': 'інфо',
   'script': 'сценарій', 'translation': 'переклад', 'takes': 'дублі', 'sync': 'синхрон', 'media': 'медіа', 'edits': 'монтаж', 'level': 'рівень',
   'noise': 'шум', 'subtitles': 'субтитри', 'loudness': 'гучність', 'render': 'рендер', 'format': 'формат',
-  // general
   '(no text)': '(немає тексту)', '48 kHz, rendered offline by the same C++ engine used for playback. BWF bext TimeReference = start position.': '48 кГц, офлайн-рендер тим самим C++ рушієм, що й відтворення. BWF bext TimeReference = початкова позиція.',
   'A/V drift max': 'Дрейф A/V макс.', 'A/V drift mean': 'Дрейф A/V середній', 'Active': 'Активний', 'Actor': 'Актор', 'Actor package': 'Пакет актора',
   'Adapted': 'Адаптовано', 'Adapted line (lip-sync)': 'Адаптована репліка (ліпсинк)', 'Add': 'Додати', 'Add cue at playhead': 'Додати репліку на курсорі',

@@ -1,5 +1,3 @@
-// Mirror of native/dsp/ib_engine.h `FxParam` (ABI). Verified against the wasm
-// export ib_fx_param_count() in unit tests.
 export const FX = {
   HP_ON: 0, HP_FREQ: 1, LP_ON: 2, LP_FREQ: 3,
   EQ1_ON: 4, EQ1_TYPE: 5, EQ1_FREQ: 6, EQ1_GAIN: 7, EQ1_Q: 8,
@@ -18,7 +16,6 @@ export const FX = {
 export const FX_COUNT = 59;
 export const EQ_TYPES = ['Peak', 'Low shelf', 'High shelf', 'Low pass', 'High pass', 'Notch', 'Band pass'];
 
-/** Same defaults as ib::fxDefaults (checked against wasm in tests). */
 export function fxDefaults(): number[] {
   const p = new Array(FX_COUNT).fill(0);
   p[FX.HP_FREQ] = 80; p[FX.LP_FREQ] = 16000;
@@ -36,8 +33,6 @@ export function fxDefaults(): number[] {
 
 export interface FxPreset { id: string; name: string; nameUa: string; set: Partial<Record<keyof typeof FX, number>> }
 
-// Starting points only; parameters are real and audible but not tuned on a
-// reference corpus. Each preset starts from defaults (all modules off).
 export const FX_PRESETS: FxPreset[] = [
   { id: 'clean-dialogue', name: 'Clean Dialogue', nameUa: 'Чистий діалог', set: { HP_ON: 1, HP_FREQ: 80, EQ2_ON: 1, EQ2_FREQ: 300, EQ2_GAIN: -2, EQ2_Q: 1, EQ3_ON: 1, EQ3_FREQ: 3500, EQ3_GAIN: 2, EQ3_Q: 0.8, DS_ON: 1, DS_THR: -32, COMP_ON: 1, COMP_THR: -20, COMP_RATIO: 3, COMP_MAKEUP: 3 } },
   { id: 'anime-female', name: 'Anime Female', nameUa: 'Аніме жіночий', set: { HP_ON: 1, HP_FREQ: 120, EQ3_ON: 1, EQ3_FREQ: 4500, EQ3_GAIN: 3, EQ3_Q: 0.7, DS_ON: 1, DS_FREQ: 7500, DS_THR: -30, COMP_ON: 1, COMP_THR: -18, COMP_RATIO: 3.5, COMP_MAKEUP: 3 } },

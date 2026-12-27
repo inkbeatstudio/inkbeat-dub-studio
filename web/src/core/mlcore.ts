@@ -1,6 +1,3 @@
-// Pure helpers for ML-assisted preparation (unit-tested without models):
-// cosine clustering of speaker embeddings and safe application of ASR / MT
-// results to cues (never overwrites text the user typed).
 import { Project, ID, byId } from './model';
 
 export function normalize(v: Float32Array | number[]): number[] {
@@ -9,13 +6,11 @@ export function normalize(v: Float32Array | number[]): number[] {
 }
 const cosDist = (a: number[], b: number[]) => 1 - a.reduce((s, x, i) => s + x * b[i], 0);
 
-/** Spherical k-means on L2-normalised embeddings; k chosen by silhouette (>= 0.25) when k = 0. */
 export function clusterEmbeddings(vectors: (Float32Array | number[])[], k = 0, maxK = 8): { k: number; labels: number[]; silhouette: number } {
   const pts = vectors.map(normalize);
   const n = pts.length;
   if (!n) return { k: 0, labels: [], silhouette: 0 };
   const run = (kk: number) => {
-    // farthest-point initialisation (deterministic)
     const cent: number[][] = [pts[0]];
     while (cent.length < kk) { let bi = 0, bd = -1; pts.forEach((p, i) => { const d = Math.min(...cent.map(c => cosDist(p, c))); if (d > bd) { bd = d; bi = i; } }); cent.push(pts[bi]); }
     let lab = new Array(n).fill(0);
@@ -46,7 +41,6 @@ export function clusterEmbeddings(vectors: (Float32Array | number[])[], k = 0, m
 
 export interface TextResult { cueId: ID; text: string }
 
-/** Fill `field` only where empty; mark provenance in notes. Returns number of cues changed. */
 export function applyTexts(p: Project, results: TextResult[], field: 'original' | 'translation', tag: string): number {
   let n = 0;
   for (const r of results) {
@@ -60,11 +54,10 @@ export function applyTexts(p: Project, results: TextResult[], field: 'original' 
   return n;
 }
 
-/** Whisper sometimes hallucinates on silence/music: drop typical artefacts. */
 export function cleanTranscript(t: string): string {
   const s = t.replace(/\s+/g, ' ').trim();
   if (!s) return '';
-  if (/^[\[(].*[\])]$/.test(s)) return '';                        // [Music], (applause)
+  if (/^[\[(].*[\])]$/.test(s)) return '';
   if (/^(thank you( for watching)?|thanks for watching|subtitles by.*)\.?$/i.test(s)) return '';
   return s;
 }

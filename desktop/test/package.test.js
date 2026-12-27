@@ -1,4 +1,3 @@
-// Every local module the app loads must be packaged (a missing one crashes the installed app at start).
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');

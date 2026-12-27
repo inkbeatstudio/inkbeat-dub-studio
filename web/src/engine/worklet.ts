@@ -1,8 +1,3 @@
-// AudioWorklet processors.
-//  - ib-engine: runs the shared C++ engine (wasm) block by block; it is the
-//    transport master clock (sample counter).
-//  - ib-recorder: captures raw float PCM from the input (no lossy codec) in
-//    4096-frame chunks stamped with the AudioContext frame of the first sample.
 import { IbWasm, IbEngine } from './wasm';
 import { applyGraph, Graph } from './graph';
 
@@ -68,7 +63,7 @@ class EngineProcessor extends AudioWorkletProcessor {
   }
   private post(force = false) {
     if (!this.eng) return;
-    if (!force && (this.tick++ % 6) !== 0) return; // ~16 ms at 48 kHz
+    if (!force && (this.tick++ % 6) !== 0) return;
     this.port.postMessage({ type: 'pos', pos: this.pos, frame: currentFrame, playing: this.playing, meters: this.eng.meters() });
   }
   process(_inputs: Float32Array[][], outputs: Float32Array[][]): boolean {

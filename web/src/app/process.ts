@@ -1,6 +1,3 @@
-// Non-destructive clip processing: render the clip's source segment through a
-// function, store the result as new immutable media (source: 'process',
-// parentId = original) and point the clip at it. Undo restores the original.
 import { store, runtime, edit, saveNow, getDb, computePeaks } from './store';
 import { byId, uid, MediaAsset, Clip, Project } from '../core/model';
 import { encodeWav } from '../core/wav';
@@ -41,19 +38,16 @@ export async function processClip(clipId: string, label: string, suffix: string,
   return ok;
 }
 
-/** Ratio needed to fit the clip's audio into its cue duration (null if no cue). */
 export function fitRatio(p: Project, clipId: string): { ratio: number; target: number } | null {
   const clip = byId(p.clips, clipId);
   const take = clip && p.takes.find(t => t.clipId === clip.id);
   const cue = take && byId(p.cues, take.cueId);
   if (!clip || !cue) return null;
-  // speech span of the clip relative to the cue: clip covers pre-roll, so fit the part inside [cue.start, end of clip]
   const target = cue.end - cue.start;
   const within = clip.start + clip.length - Math.max(clip.start, cue.start);
   return { ratio: target / Math.max(1, within), target };
 }
 
-/** Original-track audio under the take's cue (fallback: under the clip). Used as Match EQ reference. */
 export function originalReference(p: Project, clipId: string): Float32Array | null {
   const clip = byId(p.clips, clipId); if (!clip) return null;
   const take = p.takes.find(t => t.clipId === clip.id); const cue = take && byId(p.cues, take.cueId);

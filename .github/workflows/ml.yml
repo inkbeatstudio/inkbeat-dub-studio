@@ -1,5 +1,3 @@
-# Online check of the optional ML models (Whisper ASR + OPUS-MT translation) in a real browser.
-# The development sandbox cannot reach huggingface.co; GitHub runners can.
 name: ML models
 on:
   workflow_dispatch:
@@ -31,7 +29,6 @@ jobs:
           set +e
           LONG_FILM=/tmp/long_film.mp4 python tests/e2e/test_ml_online.py --url=http://127.0.0.1:8765/
           code=$?
-          # Summary as an annotation (readable through the API without downloading logs)
           python - <<'PY'
           import json
           r = json.load(open('ml_online_report.json'))

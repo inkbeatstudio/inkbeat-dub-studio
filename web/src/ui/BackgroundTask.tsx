@@ -4,7 +4,6 @@ import { pauseAuto, resumeAuto, skipSceneScan, cancelAuto } from '../app/autopre
 import { Btn, Spinner, ProgressBar } from './widgets';
 import { t } from './i18n';
 
-/** Translate "Stage 41% (~2 min) · Other stage 10%" part by part (numbers stay as they are). */
 export function translateProgress(s: string): string {
   return s.split(' · ').map(part => {
     const named = part.match(/^(Importing|Reading video|Loading file|Decoding audio|Rendering|Importing actor takes|Building archive|Opening project)(?::)? ?(.*?)(…)?$/);
@@ -18,7 +17,6 @@ export function translateProgress(s: string): string {
 }
 
 let pausedFlag = false;
-/** Pause / skip scenes / cancel for the running automatic analysis (not for a plain import). */
 export function TaskControls({ task }: { task: string }) {
   const [paused, setPaused] = useState(pausedFlag);
   if (/^(Importing|Reading video|Loading file|Decoding audio:|Processing take)/.test(task)) return null;
@@ -33,8 +31,6 @@ export function TaskControls({ task }: { task: string }) {
   );
 }
 
-/** Corner panel for background work: the studio stays usable while it runs. Hidden on the simple
- *  Home step, which shows the same progress as a large checklist. */
 export function BackgroundTask() {
   const task = useStore(s => s.bgTask);
   const onHome = useStore(s => s.ui === 'simple' && s.workspace === 'home');
@@ -42,7 +38,6 @@ export function BackgroundTask() {
   const [mini, setMini] = useState(false);
   if (!task || onHome) return null;
   const run = steps.find(x => x.state === 'run' && x.f !== undefined);
-  // Closing only hides the panel; the work goes on, a small pill brings it back.
   if (mini) return <button class="bgtask-pill" data-testid="bgtask-pill" title={translateProgress(task)} onClick={() => setMini(false)}><Spinner size={12} /> {run ? `${Math.round(overallOf(steps) * 100)}%` : t('Working…')}</button>;
   return (
     <div class="bgtask" role="status" data-testid="bgtask">

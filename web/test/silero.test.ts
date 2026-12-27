@@ -7,7 +7,6 @@ import { decodeWav } from '../src/core/wav';
 import { detectSpeech } from '../src/core/vad';
 import { splitFrames } from '../src/app/analysisClient';
 
-// Ground truth of tests/e2e/fixtures/speech_two_voices.wav (espeak-ng phrases + a 3 s chord "music").
 const TRUTH = [[1.0, 4.18], [5.18, 7.49], [12.49, 14.6], [15.6, 17.71]];
 const MUSIC = [8.49, 11.49];
 let audio: Float32Array; let vad: SileroVad;
@@ -23,7 +22,7 @@ describe('Silero VAD v5 (real model, onnxruntime-web)', () => {
     const x = Float32Array.from({ length: 48000 }, (_, i) => Math.sin(2 * Math.PI * 12000 * i / 48000));
     const y = resampleTo(x, 48000, 16000);
     expect(y.length).toBe(16000);
-    expect(Math.max(...y.slice(200, 15800).map(Math.abs))).toBeLessThan(0.02);   // 12 kHz cannot exist at 16 kHz
+    expect(Math.max(...y.slice(200, 15800).map(Math.abs))).toBeLessThan(0.02);
   });
   it('finds the 4 spoken phrases and rejects the music chord', async () => {
     const probs = await vad.probabilities(resampleTo(audio, 48000, 16000));

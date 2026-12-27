@@ -1,8 +1,3 @@
-// Main-thread coordinator for background analysis.
-//  1. one worker resamples to 16 kHz (C++/wasm);
-//  2. N workers run Silero VAD on separate chunks at the same time (N from cores and device tier),
-//     each chunk starting 2 s early so the recurrent model state is warmed up exactly as in one pass;
-//  3. one worker computes voice features and clusters speakers.
 import type { AnalysisResult } from '../engine/analysis.worker';
 import { regionsFromProbabilities, SILERO_FRAME } from '../core/silero';
 import type { VadRegion } from '../core/vad';
@@ -11,10 +6,8 @@ import { analysisWorkers, classify } from './device';
 export type { AnalysisResult };
 export interface AnalysisJob { promise: Promise<AnalysisResult>; pause(): void; resume(): void; cancel(): void; workers: () => number }
 
-const WARM_FRAMES = Math.round(2 * 16000 / SILERO_FRAME);   // 2 s of state warm-up per chunk
+const WARM_FRAMES = Math.round(2 * 16000 / SILERO_FRAME);
 
-/** Frame ranges [f0, f1) for n parallel chunks. With audio, each boundary moves to the quietest
- *  frame within ±radius frames, so chunks meet in a pause and speech decisions are not affected. */
 export function splitFrames(frames: number, n: number, x16?: Float32Array, radius = 150): [number, number][] {
   const cuts = [0];
   for (let i = 1; i < n; i++) {
@@ -67,7 +60,7 @@ export function startAnalysis(pcm: Float32Array, rate: number, opts: { engine: '
   const promise = (async (): Promise<AnalysisResult> => {
     const t0 = performance.now();
     const main = spawn();
-    const copy = pcm.slice();   // the engine keeps its PCM; the worker gets a transferable copy
+    const copy = pcm.slice();
     const { x16 } = await timed('resample', main.run<{ x16: Float32Array }>({ type: 'prepare', pcm: copy, rate, wasmUrl: base + 'ib_engine.wasm' }, [copy.buffer], report, 'prepared'));
     const seconds = x16.length / 16000;
     const nav = navigator as Navigator & { deviceMemory?: number };
@@ -96,7 +89,7 @@ export function startAnalysis(pcm: Float32Array, rate: number, opts: { engine: '
         if ((e as Error).name === 'AbortError' || opts.engine === 'silero') throw e;
         engineNote = `Silero unavailable (${(e as Error).message}); energy VAD used`;
       }
-      for (const t of tasks.splice(1)) t.kill();   // keep only the main worker
+      for (const t of tasks.splice(1)) t.kill();
     }
     if (engine === 'energy') regions16 = (await main.run<{ regions: VadRegion[] }>({ type: 'energy', x16 }, [], report, 'regions16')).regions;
 
@@ -120,7 +113,6 @@ export function startAnalysis(pcm: Float32Array, rate: number, opts: { engine: '
   };
 }
 
-/** A single background job on its own worker (scene scan or long-audio decode) with pause/cancel. */
 export interface WorkerJob<T> { promise: Promise<T>; pause(): void; resume(): void; cancel(): void }
 function single<T>(msg: Record<string, unknown>, want: string, pick: (m: Record<string, unknown>) => T, onProgress?: (stage: string, f: number) => void): WorkerJob<T> {
   const t = new Task();
@@ -129,16 +121,12 @@ function single<T>(msg: Record<string, unknown>, want: string, pick: (m: Record<
     .finally(() => t.kill());
   return { promise, pause: () => t.post({ type: 'pause' }), resume: () => t.post({ type: 'resume' }), cancel: () => { t.post({ type: 'cancel' }); setTimeout(() => rej(new DOMException('Analysis cancelled', 'AbortError')), 1500); } };
 }
-/** Scene cuts from keyframes (WebCodecs). Resolves null when this file/browser needs the playback scan. */
 export const startSceneScan = (blob: Blob, onProgress?: (stage: string, f: number) => void) =>
   single<number[] | null>({ type: 'scenes', blob }, 'scenes', m => m.cuts as number[] | null, onProgress);
-/** Streaming decode of a (long) video's audio to 16 kHz mono. Resolves null if not possible here. */
 export const startAudioDecode = (blob: Blob, onProgress?: (stage: string, f: number) => void) =>
   single<Float32Array | null>({ type: 'decode16k', blob, wasmUrl: new URL('ib_engine.wasm', location.href).href }, 'decoded', m => m.x16 as Float32Array | null, onProgress);
 
-/** Spleeter 2-stems ONNX (sherpa-onnx export). Mirrors are tried in order; the files are cached after the first download. */
 const desktopHost = () => (typeof window !== 'undefined' ? (window as unknown as { inkbeatDesktop?: { modelHost?: string } }).inkbeatDesktop?.modelHost : undefined);
-/** In the desktop app the files are fetched through the app and kept in <install folder>/models. */
 export function modelUrls(): { vocals: string[]; accompaniment: string[] } {
   const h = desktopHost();
   if (!h) return SEPARATION_MODELS;
@@ -149,7 +137,6 @@ export const SEPARATION_MODELS = {
   vocals: ['https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-int8/resolve/main/vocals.int8.onnx', 'https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems/resolve/main/vocals.onnx'],
   accompaniment: ['https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-int8/resolve/main/accompaniment.int8.onnx', 'https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems/resolve/main/accompaniment.onnx'],
 };
-/** Background (voices removed) of a stereo signal, in a worker. */
 export function startSeparation(L: Float32Array, R: Float32Array, rate: number, onProgress?: (stage: string, f: number) => void) {
   const base = new URL('.', location.href).href;
   const l = L.slice(), r = R.slice();
@@ -162,10 +149,8 @@ export function startSeparation(L: Float32Array, R: Float32Array, rate: number, 
   return { promise, pause: () => t.post({ type: 'pause' }), resume: () => t.post({ type: 'resume' }), cancel: () => { t.post({ type: 'cancel' }); setTimeout(() => rej(new DOMException('Analysis cancelled', 'AbortError')), 1500); } };
 }
 
-/** Keyframe thumbnails (JPEG blobs) for the given times in seconds. */
 export const startThumbs = (blob: Blob, times: number[]) =>
   single<{ time: number; jpeg: Blob }[]>({ type: 'thumbs', blob, times }, 'thumbs', m => m.items as { time: number; jpeg: Blob }[]);
 
-/** Background without voices of a long film, processed in parts; returns a compressed audio file (M4A). */
 export const startSeparationLong = (blob: Blob, onProgress?: (stage: string, f: number) => void) =>
   single<{ blob: Blob; codec: string; seconds: number }>({ type: 'separateLong', blob, wasmUrl: new URL('ib_engine.wasm', location.href).href, ortPath: new URL('ort/', location.href).href, models: modelUrls() }, 'separatedFile', m => ({ blob: m.blob as Blob, codec: m.codec as string, seconds: m.seconds as number }), onProgress);

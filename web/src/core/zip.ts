@@ -1,8 +1,3 @@
-// ZIP archive writer (store) and validating reader (store + deflate via
-// DecompressionStream). Used for project archives and actor packages.
-// Security: rejects path traversal, absolute paths, duplicate names, oversized
-// archives and entry-size mismatches. ZIP64 is not implemented (limit 4 GB).
-
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
   for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
@@ -51,7 +46,7 @@ export function createZip(entries: ZipEntryIn[]): Uint8Array {
     const { time, date } = dosTime(e.date ?? new Date());
     if (offset + data.length > 0xfffffff0) throw new ZipError('Archive exceeds 4 GB (ZIP64 not implemented)');
     const lh = new DataView(new ArrayBuffer(30));
-    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); // UTF-8 names
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
     lh.setUint16(8, 0, true); lh.setUint16(10, time, true); lh.setUint16(12, date, true);
     lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true);
     lh.setUint16(26, nameBytes.length, true); lh.setUint16(28, 0, true);

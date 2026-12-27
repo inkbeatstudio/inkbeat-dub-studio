@@ -1,9 +1,3 @@
-// REAPER project (.RPP) writer. Generates a plain-text project referencing
-// WAV files exported alongside it (media/<id>.wav). Supported: tracks (name,
-// colour, volume/pan, mute/solo, phase), items (position, length, source
-// offset, gain, fades, mute), markers, project rate. FX are NOT translated;
-// processed stems can be exported separately. Not yet verified in REAPER on
-// this machine (REAPER not available) — see planning/TEST_REPORT.md.
 import { Project, byId } from './model';
 
 const q = (s: string) => `"${s.replace(/"/g, "'")}"`;
@@ -15,7 +9,7 @@ function rgbToReaperColor(hex: string): number {
   if (!m) return 0;
   const n = parseInt(m[1], 16);
   const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
-  return (r | (g << 8) | (b << 16) | 0x1000000) >>> 0;   // Windows COLORREF + custom flag
+  return (r | (g << 8) | (b << 16) | 0x1000000) >>> 0;
 }
 
 export function mediaFileName(p: Project, mediaId: string): string {
@@ -47,8 +41,6 @@ export function toRPP(p: Project): string {
     L.push(`    MUTESOLO ${t.mute ? 1 : 0} ${t.solo ? 2 : 0} 0`);
     L.push(`    IPHASE ${t.phase ? 1 : 0}`);
     L.push(`    NCHAN 2`);
-    // Envelopes. Volume: amplitude multiplier on top of the fader (as in INKBEAT). Pan: REAPER's pan envelope uses
-    // +1 = left, -1 = right, the opposite of VOLPAN and of INKBEAT, so the sign is flipped.
     const env = (tag: string, pts: [number, number][]) => {
       L.push(`    <${tag}`); L.push('      ACT 1 -1'); L.push('      VIS 1 1 1'); L.push('      ARM 0'); L.push('      DEFSHAPE 0 -1 -1');
       for (const [pos, v] of pts) L.push(`      PT ${sec(pos, r)} ${v.toFixed(6)} 0`);
@@ -77,7 +69,6 @@ export function toRPP(p: Project): string {
   return L.join('\n') + '\n';
 }
 
-/** Minimal structural parser used by tests to verify generated projects. */
 export function parseRPPItems(text: string): { track: string; position: number; length: number; soffs: number; file: string }[] {
   const out: { track: string; position: number; length: number; soffs: number; file: string }[] = [];
   let track = '', cur: any = null;

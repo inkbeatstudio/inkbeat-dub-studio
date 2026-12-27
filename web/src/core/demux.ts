@@ -1,6 +1,3 @@
-// MP4/MOV demuxing without loading the file into memory (mp4box.js, BSD-3-Clause).
-// Only the index boxes are parsed (moov); media bytes are read on demand by byte range,
-// so a 2-hour, several-GB film costs a few MB of RAM to open. Works in workers.
 import { createFile, DataStream, MP4BoxBuffer } from 'mp4box';
 
 export interface DemuxSample { time: number; dts: number; dur: number; offset: number; size: number; key: boolean }
@@ -9,21 +6,19 @@ export interface Demuxed { duration: number; video?: DemuxTrack; audio?: DemuxTr
 
 const READ = 4 << 20;
 
-/** True when the blob looks like ISO-BMFF (MP4, MOV, M4A, 3GP). */
 export async function isMp4(blob: Blob): Promise<boolean> {
   const h = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
   const t = String.fromCharCode(h[4], h[5], h[6], h[7]);
   return ['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip'].includes(t);
 }
 
-/** Codec-private bytes for WebCodecs (avcC/hvcC/vpcC/av1C contents, or AAC AudioSpecificConfig). */
 function description(entry: Record<string, unknown>): Uint8Array | undefined {
   for (const k of ['avcC', 'hvcC', 'vpcC', 'av1C']) {
     const box = entry[k] as { write(s: unknown): void } | undefined;
     if (box) {
-      const s = new DataStream(undefined, 0);   // big-endian by default
+      const s = new DataStream(undefined, 0);
       box.write(s);
-      return new Uint8Array(s.buffer as ArrayBuffer, 8);   // strip the box header
+      return new Uint8Array(s.buffer as ArrayBuffer, 8);
     }
   }
   const esds = entry.esds as { esd?: { findDescriptor(tag: number): { findDescriptor(tag: number): { data: Uint8Array } | undefined } | undefined } } | undefined;
@@ -57,7 +52,6 @@ export async function demux(blob: Blob): Promise<Demuxed> {
   return out;
 }
 
-/** Read the bytes of many samples with few large reads (samples that sit close together share one read). */
 export async function* readSamples(blob: Blob, samples: DemuxSample[], window = 8 << 20, maxGap = 256 << 10): AsyncGenerator<{ s: DemuxSample; data: Uint8Array }> {
   let i = 0;
   while (i < samples.length) {

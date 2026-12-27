@@ -13,7 +13,6 @@ describe('timecode', () => {
     expect(framesToTimecode(17982, f)).toBe('00:10:00;00');
     expect(timecodeToFrames('00:01:00;02', f)).toBe(1800);
     expect(timecodeToFrames('00:10:00;00', f)).toBe(17982);
-    // one hour of DF == 107892 frames
     expect(timecodeToFrames('01:00:00;00', f)).toBe(107892);
   });
   it('roundtrips every frame for 23.976 and 29.97df over 11 minutes', () => {
@@ -29,7 +28,7 @@ describe('timecode', () => {
       expect(samplesToFrame(s, 48000, f)).toBe(fr);
       expect(samplesToFrame(s - 1, 48000, f)).toBe(fr - 1);
     }
-    expect(frameToSamples(1, 48000, f)).toBe(2002); // 48000*1001/24000
+    expect(frameToSamples(1, 48000, f)).toBe(2002);
   });
   it('timecode to samples and validation', () => {
     expect(timecodeToSamples('00:00:01:00', 48000, FPS['25'])).toBe(48000);

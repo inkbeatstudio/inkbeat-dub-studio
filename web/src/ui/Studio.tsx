@@ -13,7 +13,6 @@ import { nextToRecord } from '../core/actorscript';
 import { issueText, scoreClass } from './takeIssues';
 import { thumbFor, ensureThumbs, onThumbs } from '../app/thumbs';
 
-/** Object URL for a compressed audio media item (long-film background), loaded from storage. */
 function useAltAudioUrl(id?: string): string | undefined {
   const [u, setU] = useState<string>();
   useEffect(() => {
@@ -39,7 +38,7 @@ export function VideoPanel({ showCountdown = true }: { showCountdown?: boolean }
   const aref = useRef<HTMLAudioElement>(null);
   useEffect(() => { runtime.attachVideo(ref.current, p.video?.offset ?? 0, element && !altUrl, p.video?.volume ?? 1); return () => runtime.attachVideo(null); }, [url, p.video?.offset, element, altUrl, p.video?.volume]);
   useEffect(() => { runtime.attachAltAudio(altUrl ? aref.current : null, p.video?.volume ?? 1); return () => runtime.attachAltAudio(null); }, [altUrl, p.video?.volume]);
-  const pos = useTransport(s => Math.floor(s.pos / 2400));  // 50 ms resolution for overlays
+  const pos = useTransport(s => Math.floor(s.pos / 2400));
   const samplePos = pos * 2400;
   const recCue = rec.active ? byId(p.cues, rec.cueId) : undefined;
   const sub = p.cues.find(c => samplePos >= c.start && samplePos < c.end) ?? p.subtitles.find(s => samplePos >= s.start && samplePos < s.end);
@@ -61,7 +60,6 @@ export function VideoPanel({ showCountdown = true }: { showCountdown?: boolean }
   );
 }
 
-/** Rythmo band: cue text scrolls right-to-left across a fixed sync bar; text width = cue duration. */
 export function RythmoBand() {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => runtime.subscribe(s => {
@@ -128,7 +126,6 @@ function TakeList({ cue }: { cue: Cue }) {
   );
 }
 
-/** Shown before recording: warns when the line is likely too long to say within the cue. */
 const hiddenHints = new Set<string>();
 function LengthHint({ text, sec }: { text: string; sec: number }) {
   const [, bump] = useState(0);

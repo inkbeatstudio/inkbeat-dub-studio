@@ -1,5 +1,4 @@
 @echo off
-rem Runs every test suite whose tools are installed; prints SKIPPED otherwise.
 setlocal
 cd /d "%~dp0"
 set RESULT=0

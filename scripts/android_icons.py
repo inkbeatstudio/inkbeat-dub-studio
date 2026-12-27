@@ -14,7 +14,7 @@ for d, k in dens.items():
     from PIL import ImageDraw
     ImageDraw.Draw(mask).ellipse((0, 0, n - 1, n - 1), fill=255)
     m.paste(src.resize((n, n), Image.LANCZOS), (0, 0), mask); m.save(out / 'ic_launcher_round.png')
-    f = round(108 * k); inner = round(72 * k)          # adaptive icon: 72dp safe zone inside 108dp
+    f = round(108 * k); inner = round(72 * k)
     fg = Image.new('RGBA', (f, f), bg + (255,)); fg.paste(src.resize((inner, inner), Image.LANCZOS), ((f - inner) // 2,) * 2)
     fg.save(out / 'ic_launcher_foreground.png')
 for p in res.glob('drawable*/splash.png'):

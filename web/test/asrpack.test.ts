@@ -8,13 +8,13 @@ describe('packing short lines for speech recognition', () => {
     const w = packItems(items, R);
     for (const x of w) expect(x.samples / R).toBeLessThanOrEqual(40);
     expect(w.filter(x => x.items.length > 1).every(x => x.samples / R <= 28)).toBe(true);
-    expect(w.flatMap(x => x.items.map(i => i.id))).toEqual(items.map(i => i.id));   // order kept, nothing lost
-    expect(w[0].items[0].start).toBe(1); expect(w[0].items[1].start).toBe(5);       // 1 s, 3 s line, 1 s, …
+    expect(w.flatMap(x => x.items.map(i => i.id))).toEqual(items.map(i => i.id));
+    expect(w[0].items[0].start).toBe(1); expect(w[0].items[1].start).toBe(5);
     expect(w[w.length - 1].items).toEqual([{ id: 'c7', start: 0, end: 40 }]);
-    expect(w.length).toBe(3);                                                       // 8 lines → 3 recognitions
+    expect(w.length).toBe(3);
   });
   it('builds the window audio with the lines at their offsets', () => {
-    const w = packItems([{ id: 'a', samples: 4 }, { id: 'b', samples: 2 }], 2, 28, 1);   // rate 2 Hz: tiny numbers
+    const w = packItems([{ id: 'a', samples: 4 }, { id: 'b', samples: 2 }], 2, 28, 1);
     const pcm = new Map([['a', new Float32Array([1, 1, 1, 1])], ['b', new Float32Array([2, 2])]]);
     expect(Array.from(buildWindow(w[0], pcm, 2))).toEqual([0, 0, 1, 1, 1, 1, 0, 0, 2, 2, 0, 0]);
   });

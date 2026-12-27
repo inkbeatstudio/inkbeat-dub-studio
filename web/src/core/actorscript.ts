@@ -1,5 +1,3 @@
-/** Print-ready script for one character (or all): lines, timecodes, context, length hints. Saved as PDF by the
- * desktop app (printToPDF) or through the browser's print dialog ("Save as PDF"). No external fonts or libraries. */
 import { Project, Cue, byId, cueText } from './model';
 import { FPS, samplesToTimecode } from './time';
 import { lengthCheck, speakSeconds } from './takeqc';
@@ -72,7 +70,6 @@ tr.done .line { color: #555; }
 </body></html>`;
 }
 
-/** Next line to record in "record all lines of a character" mode (or any character when none is set). */
 export function nextToRecord(p: Project, afterStart: number, characterId?: string): Cue | undefined {
   const done = new Set(p.takes.map(t => t.cueId));
   const pending = [...p.cues].sort((a, b) => a.start - b.start).filter(c => !done.has(c.id) && (!characterId || c.characterId === characterId));

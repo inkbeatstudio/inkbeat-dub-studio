@@ -1,5 +1,3 @@
-// Generates dist/report.html: test results, capability matrix, screenshots.
-// Run after tests: node scripts/make_report.mjs
 import { build } from '../web/node_modules/esbuild/lib/main.js';
 import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, copyFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';

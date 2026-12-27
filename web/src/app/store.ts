@@ -1,4 +1,3 @@
-// Application state + actions. UI components subscribe with useStore().
 import { useEffect, useState, useRef } from 'preact/hooks';
 import { Project, createProject, byId, MediaAsset, uid, ID } from '../core/model';
 import { History } from '../core/history';
@@ -28,28 +27,19 @@ export interface AppState {
   workspace: Workspace; lang: Lang; theme: Theme; textScale: number;
   sel: Selection; toasts: Toast[];
   saveState: 'saved' | 'dirty' | 'saving' | 'error'; lastSaved?: string; rev?: number;
-  zoom: number; // pixels per second
-  scroll: number; // samples at left edge
+  zoom: number;
+  scroll: number;
   mic: { open: boolean; label: string; simulated: boolean; error?: string };
   rec: { active: boolean; cueId?: ID; countdown?: number };
   busy?: string; progress?: number;
-  /** Non-blocking background task (automatic analysis): shown in a corner panel, UI stays usable. */
   bgTask?: string;
-  /** A file import is running (buttons that would start another one are disabled). */
   importing?: boolean;
-  /** Simple mode (few steps, everything automatic) or the full studio with every tool. */
   ui: 'simple' | 'expert';
-  /** "Record all lines of a character": after each take the next unrecorded line of this character is selected. */
   recordFor?: string;
-  /** Keyboard shortcuts overlay visible. */
   shortcuts?: boolean;
-  /** First-run welcome tour visible. */
   tour: boolean;
-  /** Settings window: closed, open, or open at a section. */
   settingsOpen?: boolean | string;
-  /** Structured progress of the automatic analysis, for the step checklist. */
   steps: AnalysisStep[];
-  /** Summary of the last finished automatic analysis (shown on the Home step). */
   lastAuto?: { cues: number; voices: number; scenes: number; regions: number; sec: number; projectId: string };
   storage?: { usage: number; quota: number; persisted: boolean } | null;
   unfinished: number;
@@ -57,7 +47,6 @@ export interface AppState {
   embed: boolean;
   peaksV: number;
   autoEdit: boolean;
-  /** Per-track volume automation write mode in the Mixer (touch / latch / write). */
   autoModes?: Record<string, import('../core/autowrite').AutoMode>;
 }
 
@@ -118,7 +107,7 @@ const videoUrls = new Map<string, string>();
 
 export function savePrefs() {
   const { lang, theme, textScale, ui } = store.state;
-  try { localStorage.setItem('inkbeat.prefs', JSON.stringify({ lang, theme, textScale, ui, toured })); } catch { /* private mode */ }
+  try { localStorage.setItem('inkbeat.prefs', JSON.stringify({ lang, theme, textScale, ui, toured })); } catch { }
 }
 
 export function closeToast(id: number) { store.set({ toasts: store.state.toasts.filter(x => x.id !== id) }); }
@@ -129,7 +118,6 @@ export function toast(text: string, kind: Toast['kind'] = 'info', ms = 4500) {
   setTimeout(() => store.set({ toasts: store.state.toasts.filter(x => x.id !== t.id) }), ms);
 }
 
-// ---- boot ----------------------------------------------------------------
 export async function boot() {
   try {
     await runtime.loadWasm();
@@ -140,13 +128,12 @@ export async function boot() {
     const last = await db.kvGet<string>('lastProject');
     const want = params.get('project');
     if (params.has('demo')) await loadDemo();
-    else if (want || last) { try { await openProject((want || last)!); } catch { /* deleted */ } }
+    else if (want || last) { try { await openProject((want || last)!); } catch { } }
   } catch (e) {
     store.set({ ready: true, bootError: String((e as Error).message ?? e) });
   }
 }
 
-// ---- projects ------------------------------------------------------------
 function setProject(p: Project, keepHistory = false) {
   if (!keepHistory || !history) history = new History(p); else history.reset(p);
   store.set({ project: p });
@@ -208,7 +195,7 @@ export async function deleteProject(id: string) {
   if (!db) return;
   const isOpen = store.state.project?.id === id;
   let mediaIds: string[] = [];
-  try { mediaIds = (await db.loadProject(id)).project.media.map(m => m.id); } catch { /* ignore */ }
+  try { mediaIds = (await db.loadProject(id)).project.media.map(m => m.id); } catch { }
   await db.deleteProject(id, mediaIds);
   if (isOpen) { store.set({ project: null, workspace: 'projects', videoUrl: undefined }); history = null; }
   await refreshProjects();
@@ -221,7 +208,6 @@ export async function restoreRevision(rev: number) {
   toast(`Restored revision ${rev} (as a new revision — nothing deleted).`, 'ok');
 }
 
-// ---- editing ---------------------------------------------------------------
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let graphQueued = false;
 
@@ -270,14 +256,10 @@ export async function saveNow() {
   }
 }
 
-// ---- media import ----------------------------------------------------------
-/** Files used in this session (also when they could not be copied into app storage). */
 const sessionBlobs = new Map<string, Blob>();
 export async function getMediaBlob(id: string): Promise<Blob | undefined> {
   return sessionBlobs.get(id) ?? (db ? (await db.getMedia(id).catch(() => undefined)) ?? undefined : undefined);
 }
-/** Copy the file into app storage so the project reopens on its own. When the disk/quota is full the
- *  import still works for this session; the user relinks the file next time instead of losing it. */
 export async function storeMedia(asset: MediaAsset, blob: Blob): Promise<boolean> {
   sessionBlobs.set(asset.id, blob);
   if (!db) return false;
@@ -289,8 +271,6 @@ export async function storeMedia(asset: MediaAsset, blob: Blob): Promise<boolean
   }
 }
 
-/** Import files; with no project open, a project named after the (first) video is created first,
- *  so a new user only has to drop a video. Video/subtitle files are ordered so subtitles attach to it. */
 export async function importFiles(files: File[]) {
   if (!files.length) return;
   if (!store.state.project) {
@@ -303,7 +283,6 @@ export async function importFiles(files: File[]) {
   for (const f of files) {
     try {
       if (isSubtitleFile(f)) { await importSubtitleText(await f.text(), f.name); continue; }
-      // Non-blocking: progress is shown in the step list / corner panel, the UI stays usable.
       store.set({ bgTask: `Importing ${f.name}…`, steps: [{ id: 'import', state: 'run', note: f.name }], importing: true });
       const im = await importMediaFile(f, p.sampleRate, 'import', stage => store.set({ bgTask: `${stage}: ${f.name}`, steps: [{ id: 'import', state: 'run', note: tr(stage) }] }));
       await storeMedia(im.asset, im.blob);
@@ -376,8 +355,6 @@ export async function importSubtitleText(text: string, name = 'subtitles', asCue
 
 export function getVideoUrl(mediaId: string) { return videoUrls.get(mediaId); }
 
-// ---- takes -----------------------------------------------------------------
-/** Store PCM as WAV (immutable original) and register it as a take. */
 export async function commitTake(cueId: ID, channels: Float32Array[], recordStart: number, input: 'microphone' | 'simulated' | 'import' | 'recovered', latencyMs: number, name?: string): Promise<boolean> {
   const p = store.state.project; if (!p) return false;
   const fmt = p.settings.recordFormat === 'wav16' ? 'pcm16' : p.settings.recordFormat === 'wav32f' ? 'float32' : 'pcm24';
@@ -389,7 +366,7 @@ export async function commitTake(cueId: ID, channels: Float32Array[], recordStar
     source: input === 'recovered' ? 'recovered' : input === 'import' ? 'import' : 'recording', createdAt: new Date().toISOString(),
     note: input === 'simulated' ? 'Simulated input (browser fake capture device)' : undefined,
   };
-  await storeMedia(asset, new Blob([bytes as BlobPart], { type: 'audio/wav' }));  // durable before the journal is discarded
+  await storeMedia(asset, new Blob([bytes as BlobPart], { type: 'audio/wav' }));
   runtime.setPcm(asset.id, channels); computePeaks(asset.id, channels);
   let takeId: string | undefined;
   const ok = edit(`Take for cue ${cue?.number}`, d => { takeId = E.addTake(d, cueId, asset, recordStart, latencyMs, input).id; });
@@ -402,7 +379,6 @@ export async function commitTake(cueId: ID, channels: Float32Array[], recordStar
       const { assessAndPick } = await import('./autoprep');
       const { issueText } = await import('../ui/takeIssues');
       let q = await assessAndPick(takeId);
-      // Speech a little too long/short or off the start: fit it to the line automatically (±15 %, pitch kept).
       let fitNote = '';
       const ap = (await import('./autoprep'));
       if (q && ap.autoProcessSettings(store.state.project!.settings).fit && q.issues.some(i => ['long', 'short', 'late', 'early'].includes(i.code))) {
@@ -416,7 +392,6 @@ export async function commitTake(cueId: ID, channels: Float32Array[], recordStar
       }
     } catch (e) { console.warn('take QC failed', e); }
     finally { store.set({ bgTask: undefined }); }
-    // Simple mode: move on to the next line that has no take yet (recording is never started by itself).
     const q = store.state.project;
     const forCh = store.state.recordFor && byId(q?.characters ?? [], store.state.recordFor) ? store.state.recordFor : undefined;
     if ((store.state.ui === 'simple' || forCh) && q && cue) {
@@ -514,7 +489,6 @@ export async function recoverSessions() {
   toast(n ? `Recovered ${n} unfinished take(s)` : 'Nothing to recover', n ? 'ok' : 'info');
 }
 
-// ---- transport helpers -------------------------------------------------------
 export async function togglePlay() {
   if (store.state.rec.active) { await stopTake(); return; }
   if (runtime.playing) runtime.stop(); else await runtime.play(Math.round(runtime.position));
@@ -522,11 +496,10 @@ export async function togglePlay() {
 export async function playRange(start: number, end?: number) { await runtime.play(Math.max(0, start), end); }
 export function seek(pos: number) { runtime.seek(pos); }
 
-// ---- demo ------------------------------------------------------------------
 export async function loadDemo() {
   const p = createProject('DEMO — INKBEAT test episode', '25');
   p.name = 'DEMO — INKBEAT test episode';
-  p.settings.autoAnalyze = false;  // demo sets up cues from its SRT first, then auto-prepares (align + scenes)
+  p.settings.autoAnalyze = false;
   setProject(p);
   store.set({ workspace: 'studio', sel: {} });
   try {
@@ -567,7 +540,6 @@ export async function setKv(key: string, v: unknown) { await db?.kvSet(key, v); 
 export async function getKv<T>(key: string) { return db?.kvGet<T>(key); }
 export function getDb() { return db; }
 
-/** Import a ZIP returned by an actor: WAV files named <number>_<cueId>.wav are matched by stable cue ID. */
 export async function importActorReturn(file: File) {
   const p = store.state.project; if (!p) return;
   const { readZip } = await import('../core/zip');
@@ -588,7 +560,6 @@ export async function importActorReturn(file: File) {
   finally { store.set({ busy: undefined }); }
 }
 
-/** Suggest/apply alignment: move the take clip so its first speech onset lands on the cue start. */
 export function alignTake(takeId: ID) {
   const p = store.state.project; if (!p) return;
   const tk = byId(p.takes, takeId); const clip = tk && byId(p.clips, tk.clipId); const cue = tk && byId(p.cues, tk.cueId);

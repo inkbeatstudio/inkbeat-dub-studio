@@ -8,7 +8,6 @@ static AnalysisResult run(const std::vector<float>& L, const std::vector<float>*
   AnalysisResult r; analyze(L.data(), R ? R->data() : nullptr, (int)L.size(), fs, r); return r;
 }
 
-// EBU Tech 3341 style: stereo 1 kHz sine at -23 dBFS reads -23.0 LUFS.
 TEST(stereo_1k_minus23_reads_minus23_lufs) {
   auto s = ibt::sine(1000, std::pow(10, -23 / 20.0), FS, (int)FS * 20);
   auto r = run(s, &s);
@@ -32,7 +31,6 @@ TEST(silence_is_gated) {
   CHECK(rz.integratedLufs <= -199);
 }
 
-// EBU Tech 3342 case 1: 20 s @ -20 dBFS then 20 s @ -30 dBFS -> LRA 10 LU (+/-1).
 TEST(loudness_range_two_levels) {
   auto a = ibt::sine(1000, std::pow(10, -20 / 20.0), FS, (int)FS * 20);
   auto b = ibt::sine(1000, std::pow(10, -30 / 20.0), FS, (int)FS * 20);
@@ -42,7 +40,6 @@ TEST(loudness_range_two_levels) {
 }
 
 TEST(true_peak_detects_intersample_overs) {
-  // fs/4 sine with 45 degree phase: samples at +/-0.7071, true peak 1.0
   auto s = ibt::sine(FS / 4, 1.0, FS, 4800, M_PI / 4);
   auto r = run(s, &s);
   CHECK_NEAR(r.peakDb, -3.01, 0.05);
@@ -52,7 +49,7 @@ TEST(true_peak_detects_intersample_overs) {
 
 TEST(stats_dc_clip_noise_floor) {
   std::vector<float> s((size_t)FS * 4, 0.f);
-  auto n = ibt::noise(std::pow(10, -60 / 20.0) * std::sqrt(3.0), (int)FS * 4, 3);  // RMS ~ -60 dBFS
+  auto n = ibt::noise(std::pow(10, -60 / 20.0) * std::sqrt(3.0), (int)FS * 4, 3);
   for (size_t i = 0; i < s.size(); ++i) s[i] = n[i] + 0.01f;
   for (int i = 0; i < 10; ++i) s[(size_t)FS * 2 + i] = 1.0f;
   auto r = run(s, nullptr);

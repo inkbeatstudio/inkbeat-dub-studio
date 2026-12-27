@@ -8,8 +8,6 @@ export function UpdateBanner() {
   const [s, setS] = useState<UpdateStatus>(getUpdateStatus());
   const [notes, setNotes] = useState(false);
   useEffect(() => onUpdateStatus(setS), []);
-  // Always render a node: the app shell is a CSS grid with a fixed row order.
-  // Launch-time automatic update: full-screen progress, can be postponed.
   if (s.auto && (s.state === 'downloading' || s.state === 'ready')) return (
     <div class="update-slot"><div class="tour-backdrop" role="dialog" aria-modal="true" data-testid="auto-update">
       <div class="tour-card">

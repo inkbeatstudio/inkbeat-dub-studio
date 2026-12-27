@@ -5,7 +5,6 @@ import type { TransportState } from '../app/runtime';
 export { runtime };
 export type TransportStateExport = TransportState;
 
-/** Subscribe to transport at frame rate with a selector (re-renders only on change). */
 export function useTransport<T>(sel: (s: TransportState) => T, eq: (a: T, b: T) => boolean = Object.is): T {
   const [v, setV] = useState(() => sel(runtime.state));
   const ref = useRef(v);

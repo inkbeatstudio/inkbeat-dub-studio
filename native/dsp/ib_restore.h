@@ -1,12 +1,8 @@
-// INKBEAT DUB STUDIO — offline restoration & editing DSP (own implementation):
-// dehum (harmonic notches), declick (residual detector + Hermite repair),
-// WSOLA time-stretch, pitch shift (stretch + Catmull-Rom resample), spectrogram.
 #pragma once
 #include "ib_analysis.h"
 
 namespace ib {
 
-// ---- Dehum: cascade of notches at f0, 2f0, ... (processed in place, mono) ----
 inline int dehum(float* x, int n, double fs, double f0, int harmonics, double q) {
   if (n <= 0 || f0 < 20 || f0 > 1000) return -1;
   harmonics = clampi(harmonics, 1, 40);
@@ -21,9 +17,6 @@ inline int dehum(float* x, int n, double fs, double f0, int harmonics, double q)
   return used;
 }
 
-// ---- Declick ----------------------------------------------------------------
-// Detects impulsive outliers in the second-order residual relative to local
-// energy and repairs each region with cubic Hermite interpolation.
 inline int declick(float* x, int n, float threshold, int maxWidth) {
   if (n < 16) return 0;
   threshold = clampf(threshold, 2.0f, 50.0f);
@@ -41,7 +34,6 @@ inline int declick(float* x, int n, float threshold, int maxWidth) {
     const double e = (double)r[i] * r[i];
     if (e > t2 * mean && fabs(r[i]) > 1e-4) {
       int a = i, b = i;
-      // extend while neighbours are also outliers (gap tolerance 3)
       int j = i + 1, gap = 0;
       while (j < n - 2 && j - a < maxWidth * 2) {
         if ((double)r[j] * r[j] > t2 * mean * 0.25) { b = j; gap = 0; } else if (++gap > 3) break;
@@ -50,7 +42,6 @@ inline int declick(float* x, int n, float threshold, int maxWidth) {
       a -= 2; b += 2;
       if (a < 2) a = 2; if (b > n - 3) b = n - 3;
       if (b - a + 1 <= maxWidth) {
-        // Hermite between x[a-1] and x[b+1] with slopes from outer neighbours
         const float p0 = x[a - 1], p1 = x[b + 1];
         const float m0 = x[a - 1] - x[a - 2], m1 = x[b + 2] - x[b + 1];
         const int len = b - a + 2;
@@ -69,7 +60,6 @@ inline int declick(float* x, int n, float threshold, int maxWidth) {
   return regions;
 }
 
-// ---- Resampling (Catmull-Rom) ------------------------------------------------
 inline void resampleCubic(const float* x, int n, float* y, int m) {
   if (n <= 0 || m <= 0) return;
   const double step = (double)n / m;
@@ -82,12 +72,11 @@ inline void resampleCubic(const float* x, int n, float* y, int m) {
   }
 }
 
-// ---- WSOLA time-stretch: y has exactly m samples (ratio = m / n) ------------
 inline int timeStretch(const float* x, int n, float* y, int m, int N) {
   if (n <= 0 || m <= 0) return -1;
   if (N < 128) N = 128;
   N &= ~1;
-  if (n < N * 2) { resampleCubic(x, n, y, m); return 1; }  // too short: plain resample
+  if (n < N * 2) { resampleCubic(x, n, y, m); return 1; }
   const int H = N / 2, tol = N / 4, L = N / 2;
   const double ratio = (double)m / n;
   float* w = allocArray<float>(N);
@@ -121,7 +110,6 @@ inline int timeStretch(const float* x, int n, float* y, int m, int N) {
   return 0;
 }
 
-// ---- Pitch shift (keeps duration): stretch by 2^(s/12), then resample to n ----
 inline int pitchShift(const float* x, int n, float* y, double semitones, int N) {
   if (n <= 0) return -1;
   semitones = semitones < -24 ? -24 : (semitones > 24 ? 24 : semitones);
@@ -134,7 +122,6 @@ inline int pitchShift(const float* x, int n, float* y, double semitones, int N) 
   return rc;
 }
 
-// ---- Spectrogram (dB magnitude, frames x fftSize/2) -------------------------
 inline int spectrogram(const float* x, int n, int fftSize, int hop, float* out, int maxFrames) {
   if (fftSize < 64 || (fftSize & (fftSize - 1)) || hop < 1 || n < fftSize) return 0;
   int frames = 1 + (n - fftSize) / hop;
@@ -153,8 +140,6 @@ inline int spectrogram(const float* x, int n, int fftSize, int hop, float* out, 
   return frames;
 }
 
-
-// ---- STFT helper: per-frame callback modifies (re, im) bins, overlap-add ----
 template <typename F>
 inline void stftProcess(float* x, int n, int N, int H, F&& fn) {
   float* w = allocArray<float>(N); float* re = allocArray<float>(N); float* im = allocArray<float>(N);
@@ -174,7 +159,6 @@ inline void stftProcess(float* x, int n, int N, int H, F&& fn) {
   dealloc(w); dealloc(re); dealloc(im); dealloc(out); dealloc(nrm);
 }
 
-// Average power spectrum (N/2+1 bins).
 inline void averageSpectrum(const float* x, int n, int N, float* pw) {
   float* w = allocArray<float>(N); float* re = allocArray<float>(N); float* im = allocArray<float>(N);
   for (int i = 0; i < N; ++i) w[i] = (float)(0.5 - 0.5 * ib::cos(2 * kPi * i / N));
@@ -189,9 +173,6 @@ inline void averageSpectrum(const float* x, int n, int N, float* pw) {
   dealloc(w); dealloc(re); dealloc(im);
 }
 
-// ---- Match EQ: make `x` spectrally resemble `ref` (smoothed 1/3-octave curve,
-// clamped to +-maxDb, level-neutral in 200 Hz-4 kHz). Writes the curve (dB per
-// bin, N/2+1) to curveOut if given. Returns 0 or negative on error.
 inline int matchEq(float* x, int n, const float* ref, int nRef, double fs, float maxDb, float* curveOut) {
   constexpr int N = 4096;
   if (n < N || nRef < N) return -1;
@@ -199,7 +180,6 @@ inline int matchEq(float* x, int n, const float* ref, int nRef, double fs, float
   float* a = allocArray<float>(N / 2 + 1); float* b = allocArray<float>(N / 2 + 1); float* g = allocArray<float>(N / 2 + 1);
   averageSpectrum(x, n, N, a); averageSpectrum(ref, nRef, N, b);
   const double binHz = fs / N;
-  // 1/3-octave smoothing in log-frequency
   for (int k = 1; k <= N / 2; ++k) {
     const double f = k * binHz, lo = f / 1.122, hi = f * 1.122;
     int k0 = (int)(lo / binHz), k1 = (int)(hi / binHz) + 1; if (k0 < 1) k0 = 1; if (k1 > N / 2) k1 = N / 2;
@@ -218,14 +198,12 @@ inline int matchEq(float* x, int n, const float* ref, int nRef, double fs, float
   return 0;
 }
 
-// ---- Dereverb: late-reverberation spectral suppression (statistical model:
-// late power ~ exp-decayed power from T_d earlier). rt60 in seconds.
 inline int dereverb(float* x, int n, double fs, float rt60, float reductionDb) {
   constexpr int N = 1024, H = 256;
   if (n < N) return -1;
   rt60 = clampf(rt60, 0.1f, 5.0f);
   const float floorG = dbToLin(-fabs(reductionDb));
-  const double Td = 0.05;                       // late reverb starts ~50 ms after direct sound
+  const double Td = 0.05;
   const int lagFrames = (int)(Td * fs / H + 0.5) < 1 ? 1 : (int)(Td * fs / H + 0.5);
   const float decay = (float)ib::exp(-2.0 * 6.9078 * Td / rt60);
   const int bins = N / 2 + 1, hist = lagFrames + 1;
@@ -233,7 +211,7 @@ inline int dereverb(float* x, int n, double fs, float rt60, float reductionDb) {
   for (int k = 0; k < bins; ++k) prevG[k] = 1;
   stftProcess(x, n, N, H, [&](float* re, float* im, int frame) {
     float* cur = ring + (frame % hist) * bins;
-    const float* past = ring + ((frame + 1) % hist) * bins;   // = frame - lagFrames
+    const float* past = ring + ((frame + 1) % hist) * bins;
     for (int k = 0; k < bins; ++k) {
       const float p = re[k] * re[k] + im[k] * im[k];
       sm[k] = 0.6f * sm[k] + 0.4f * p;
@@ -249,4 +227,4 @@ inline int dereverb(float* x, int n, double fs, float rt60, float reductionDb) {
   return 0;
 }
 
-}  // namespace ib
+}

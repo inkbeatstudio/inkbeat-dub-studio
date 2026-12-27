@@ -1,14 +1,9 @@
-// Silero VAD v5 (ONNX, ~2.3 MB) inference over an injected onnxruntime module,
-// so the same code runs in the analysis worker (onnxruntime-web) and in tests.
-// Model I/O: input [1, 64+512] float32 @16 kHz (64-sample context + 512-sample
-// frame), state [2,1,128], sr int64 -> output [1,1] speech probability, stateN.
 import type { VadRegion } from './vad';
 
 export const SILERO_RATE = 16000;
-export const SILERO_FRAME = 512;   // 32 ms
+export const SILERO_FRAME = 512;
 const CONTEXT = 64;
 
-// Minimal structural types of the onnxruntime API we use.
 export interface OrtLike {
   Tensor: new (type: string, data: Float32Array | BigInt64Array, dims: number[]) => unknown;
   InferenceSession: { create(model: Uint8Array | ArrayBuffer | string, opts?: unknown): Promise<OrtSession> };
@@ -21,9 +16,6 @@ export class SileroVad {
     const session = await ort.InferenceSession.create(model instanceof Uint8Array ? model : new Uint8Array(model), { executionProviders: ['wasm'] });
     return new SileroVad(ort, session);
   }
-  /** Speech probability per 32 ms frame. `shouldStop` allows cooperative cancel/pause.
-   *  `warmFrames` leading frames only prime the recurrent state and are dropped from the output,
-   *  so audio split into chunks (one per worker) gives the same result as one long pass. */
   async probabilities(x16k: Float32Array, onProgress?: (f: number) => void, shouldStop?: () => Promise<boolean> | boolean, warmFrames = 0): Promise<Float32Array> {
     const frames = Math.floor(x16k.length / SILERO_FRAME);
     const all = new Float32Array(frames);
@@ -48,10 +40,9 @@ export class SileroVad {
 export interface ProbOptions { onThreshold: number; offThreshold: number; minSpeechMs: number; minSilenceMs: number; padMs: number }
 export const DEFAULT_PROB: ProbOptions = { onThreshold: 0.5, offThreshold: 0.35, minSpeechMs: 250, minSilenceMs: 300, padMs: 60 };
 
-/** Hysteresis segmentation of frame probabilities into regions (samples at `rate`). */
 export function regionsFromProbabilities(p: Float32Array, rate: number, o: Partial<ProbOptions> = {}): VadRegion[] {
   const opt = { ...DEFAULT_PROB, ...o };
-  const fs = (SILERO_FRAME / SILERO_RATE);                 // seconds per frame
+  const fs = (SILERO_FRAME / SILERO_RATE);
   const raw: [number, number][] = [];
   let on = -1;
   for (let i = 0; i <= p.length; i++) {

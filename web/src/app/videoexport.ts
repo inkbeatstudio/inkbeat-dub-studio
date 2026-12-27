@@ -1,9 +1,3 @@
-// Video export.
-//  Fast path (no burned-in subtitles, MP4/MOV source with H.264/HEVC/VP9/AV1): the original video
-//  stream is copied sample by sample (no re-encoding, no quality loss) and only the new mix is
-//  encoded; big outputs stream straight to a file on disk. Minutes instead of hours for a film.
-//  Slow path (burned-in subtitles, other containers): frame-by-frame re-encode with WebCodecs.
-//  Every output is verified by parsing it again.
 import { Muxer, ArrayBufferTarget, FileSystemWritableFileStreamTarget } from 'mp4-muxer';
 import { store, runtime, getVideoUrl, getMediaBlob } from './store';
 import { demux, isMp4, readSamples } from '../core/demux';
@@ -29,14 +23,14 @@ async function pickVideoCodec(w: number, h: number, fps: number): Promise<{ cfg:
   const cands: [string, 'avc' | 'vp9'][] = [['avc1.640028', 'avc'], ['avc1.4D4028', 'avc'], ['avc1.42E028', 'avc'], ['avc1.42001f', 'avc'], ['vp09.00.40.08', 'vp9']];
   for (const [codec, mux] of cands) {
     const cfg: VideoEncoderConfig = { codec, width: w, height: h, bitrate, framerate: fps, ...(mux === 'avc' ? { avc: { format: 'avc' } } : {}) } as VideoEncoderConfig;
-    try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) return { cfg, mux }; } catch { /* next */ }
+    try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) return { cfg, mux }; } catch { }
   }
   throw new Error('No supported video encoder (H.264/VP9) in this browser');
 }
 async function pickAudioCodec(rate: number): Promise<{ cfg: AudioEncoderConfig; mux: 'aac' | 'opus' }> {
   for (const [codec, mux] of [['mp4a.40.2', 'aac'], ['opus', 'opus']] as const) {
     const cfg: AudioEncoderConfig = { codec, sampleRate: rate, numberOfChannels: 2, bitrate: 192000 };
-    try { if ((await AudioEncoder.isConfigSupported(cfg)).supported) return { cfg, mux }; } catch { /* next */ }
+    try { if ((await AudioEncoder.isConfigSupported(cfg)).supported) return { cfg, mux }; } catch { }
   }
   throw new Error('No supported audio encoder (AAC/Opus)');
 }
@@ -55,7 +49,6 @@ type ExportOpts = { burn: 'none' | 'cues' | 'subtitles'; onProgress?: (f: number
 const MUX_CODEC = (c: string): 'avc' | 'hevc' | 'vp9' | 'av1' | null =>
   /^avc[13]/.test(c) ? 'avc' : /^(hvc1|hev1)/.test(c) ? 'hevc' : /^vp09/.test(c) ? 'vp9' : /^av01/.test(c) ? 'av1' : null;
 
-/** Outputs above this size are written to disk while muxing instead of being built in memory. */
 const DISK_THRESHOLD = 700 << 20;
 
 export async function exportVideo(opts: ExportOpts): Promise<VideoExportResult> {
@@ -72,7 +65,6 @@ async function exportCopy(opts: ExportOpts): Promise<VideoExportResult | null> {
   if (!p || !w || !p.video) throw new Error('Project has no video reference');
   const blob = await getMediaBlob(p.video.mediaId);
   if (!blob || !(await isMp4(blob))) return null;
-  // Ask where to save first (the browser only allows the file picker right after the click).
   const pick = (window as unknown as { showSaveFilePicker?: (o: unknown) => Promise<FileSystemFileHandle> }).showSaveFilePicker;
   let handle: FileSystemFileHandle | undefined;
   if (blob.size > DISK_THRESHOLD) {
@@ -93,16 +85,13 @@ async function exportCopy(opts: ExportOpts): Promise<VideoExportResult | null> {
   const aenc = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: e => (encError = e as Error) });
   aenc.configure(ac.cfg);
   const start = p.video.offset, len = Math.round(durSec * p.sampleRate);
-  // Long films keep their original sound in the video file (not in the engine): stream-decode it and
-  // mix it in, block by block, exactly as it plays from the video during editing.
   let src: { blob: Blob; track: typeof d.audio } = { blob, track: d.audio };
-  if (p.video.audioMode === 'element' && p.video.altAudioId) {   // background without voices replaces the film's sound
+  if (p.video.audioMode === 'element' && p.video.altAudioId) {
     const ab = await getMediaBlob(p.video.altAudioId);
     if (ab) { const ad = await demux(ab); if (ad.audio) src = { blob: ab, track: ad.audio }; }
   }
   const origGain = p.video.volume ?? 1;
   const element = p.video.audioMode === 'element' && !!src.track;
-  /** A fresh pass over the final mix (engine render + the film's own sound), block by block. */
   const mixSource = () => {
     const audio = renderBlocks(w, p, id => runtime.pcm.get(id), start, start + len);
     const orig = element ? audioStream(src.blob, src.track!, w, p.sampleRate) : null;
@@ -115,8 +104,6 @@ async function exportCopy(opts: ExportOpts): Promise<VideoExportResult | null> {
       },
     };
   };
-  // Loudness to the project's delivery profile: measure the whole mix first, then encode with gain and a
-  // true-peak limiter (two passes, constant memory).
   const prof = LOUDNESS_PROFILES.find(x => x.id === p.settings.loudnessProfile) ?? LOUDNESS_PROFILES[0];
   let norm: StreamNormaliser | null = null, loud: LoudnessReport | undefined;
   if (p.settings.normalizeExport !== false) {
@@ -132,8 +119,8 @@ async function exportCopy(opts: ExportOpts): Promise<VideoExportResult | null> {
     if (Number.isFinite(before)) { norm = new StreamNormaliser(p.sampleRate, plan.gainDb, plan.ceilingDb); loud = { profile: prof.name, target: prof.targetLufs, before, after: before, truePeakDb: tp, gainDb: plan.gainDb, limited: plan.limit }; }
   }
   const mix = mixSource();
-  let outPos = 0;       // samples sent to the encoder
-  let audioUpTo = 0;    // seconds of audio already sent to the encoder
+  let outPos = 0;
+  let audioUpTo = 0;
   const encodeBlock = async (l: Float32Array, r: Float32Array) => {
     const n = Math.min(l.length, len - outPos); if (n <= 0) return;
     for (let o = 0; o < n; o += 4800) {
@@ -160,7 +147,7 @@ async function exportCopy(opts: ExportOpts): Promise<VideoExportResult | null> {
   for await (const { s, data } of readSamples(blob, vt.samples)) {
     if (opts.signal?.aborted) { await stream?.abort().catch(() => {}); throw new DOMException('Export cancelled', 'AbortError'); }
     if (encError) throw encError;
-    await pushAudioUntil(s.time - t0v + 10);   // keep audio ~10 s ahead: tracks stay interleaved
+    await pushAudioUntil(s.time - t0v + 10);
     muxer.addVideoChunkRaw(data, s.key ? 'key' : 'delta', Math.round((s.time - t0v) * 1e6), Math.round(s.dur * 1e6), i === 0 ? meta : undefined, Math.max(0, Math.round((s.time - s.dts) * 1e6)));
     if (++i % 200 === 0) opts.onProgress?.((norm ? 0.3 : 0) + (norm ? 0.7 : 1) * i / vt.samples.length, 'Copying video, encoding sound');
   }
@@ -173,7 +160,6 @@ async function exportCopy(opts: ExportOpts): Promise<VideoExportResult | null> {
   let bytes = new Uint8Array(0), checkBlob: Blob;
   if (stream) { await stream.close(); checkBlob = await handle!.getFile(); }
   else { bytes = new Uint8Array((target as ArrayBufferTarget).buffer); checkBlob = new Blob([bytes as BlobPart]); }
-  // Verification: parse the produced file again and compare tracks and durations.
   const back = await demux(checkBlob);
   const bv = back.video, ba = back.audio;
   const checks = [
@@ -209,7 +195,6 @@ async function exportReencode(opts: ExportOpts): Promise<VideoExportResult> {
   const aenc = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: e => (encError = e as Error) });
   aenc.configure(ac.cfg);
 
-  // Audio: render the mix over the video span with the shared engine.
   opts.onProgress?.(0, 'Rendering audio');
   const start = p.video.offset, len = Math.round(durSec * p.sampleRate);
   const mix = renderProject(w, p, id => runtime.pcm.get(id), start, start + len).channels;
@@ -221,7 +206,6 @@ async function exportReencode(opts: ExportOpts): Promise<VideoExportResult> {
     aenc.encode(ad); ad.close();
   }
 
-  // Video: seek each frame centre, draw, optional subtitles, encode.
   const v = document.createElement('video');
   v.muted = true; v.preload = 'auto'; v.src = url; v.playsInline = true;
   await new Promise<void>((res, rej) => { v.onloadeddata = () => res(); v.onerror = () => rej(new Error('cannot load video')); });

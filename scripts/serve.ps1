@@ -1,13 +1,8 @@
-# INKBEAT DUB STUDIO - dependency-free static file server for the prebuilt
-# workbench (dist\). Uses a raw TcpListener bound to 127.0.0.1 only, so it
-# needs no admin rights / URL ACL and is not reachable from the network.
-# Only GET/HEAD, no directory listing, path traversal rejected.
 param(
   [int]$Port = 8765,
   [string]$Root = ''
 )
 $ErrorActionPreference = 'Stop'
-# Resolve dist\ here (not in the param default): older Windows PowerShell leaves $PSScriptRoot empty there.
 if (-not $Root) {
   $here = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
   $Root = Join-Path (Split-Path -Parent $here) 'dist'
@@ -52,7 +47,6 @@ try {
       $ctype = if ($types.ContainsKey($ext)) { $types[$ext] } else { 'application/octet-stream' }
       Send $stream 200 'OK' $ctype ([System.IO.File]::ReadAllBytes($full)) ($method -eq 'HEAD')
     } catch {
-      # client disconnected or timed out; keep serving
     } finally {
       $client.Close()
     }

@@ -1,10 +1,8 @@
 apply plugin: 'com.android.application'
 
-// Version comes from the single source of truth: <repo>/version.json
 def appVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../../version.json')).version as String
 def vParts = appVersion.tokenize('-')[0].tokenize('.').collect { it as int }
 def appVersionCode = vParts[0] * 10000 + vParts[1] * 100 + vParts[2]
-// Release signing only from environment (GitHub Actions secrets); the key is never committed.
 def ksFile = System.getenv('ANDROID_KEYSTORE_FILE')
 def hasReleaseKey = ksFile != null && file(ksFile).exists()
 
@@ -19,8 +17,6 @@ android {
         versionName appVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
-             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
-             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }

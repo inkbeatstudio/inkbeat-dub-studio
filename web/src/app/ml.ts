@@ -1,7 +1,3 @@
-// Optional ML: model registry, consent, worker client and project actions
-// (transcribe cues, translate cues, re-detect voices with embeddings).
-// Model sizes are approximate and must be confirmed on first download; model
-// availability on the hub and licenses are listed as "to verify" until checked.
 import { t as tr } from '../ui/i18n';
 import { OverallProgress } from '../core/progress';
 import { store, runtime, edit, toast, getKv, setKv } from './store';
@@ -23,11 +19,7 @@ export const MODEL_REGISTRY: ModelEntry[] = [
   { id: 'wavlm-sv', task: 'speaker', hf: 'Xenova/wavlm-base-plus-sv', approxMb: 100, tiers: ['pro'], license: 'MIT (WavLM) — to verify', note: 'Speaker embeddings (x-vector) for voice grouping', dtype: 'q8' },
 ];
 
-/** Default speech-recognition model for a device class: fast on weak devices, more accurate on strong ones. */
-/** Measured on real speech (ML online CI, 4 lines): base with line packing 2.4 s and 80 % of words, tiny line by
- * line 3.4 s and 63 %, so base is the default even on weak devices; small (92 %) on powerful ones. */
 export function defaultAsr(tier: 'lite' | 'standard' | 'pro'): string { return tier === 'pro' ? 'whisper-small' : 'whisper-base'; }
-/** Line packing loses a little accuracy with the smallest model (CI: 63 % → 58 %), so tiny goes line by line. */
 export const packFor = (id: string) => id !== 'whisper-tiny';
 
 let worker: Worker | null = null;
@@ -36,16 +28,13 @@ function getWorker(): Worker {
   if (!worker) {
     worker = new Worker('ml-worker.js', { type: 'module' });
     worker.onmessage = ev => { for (const l of listeners) l(ev.data); };
-    // Desktop app: model files go through the app so they are stored in <install folder>/models.
     const host = (window as unknown as { inkbeatDesktop?: { modelHost?: string } }).inkbeatDesktop?.modelHost;
     if (host) worker.postMessage({ type: 'config', remoteHost: host });
-    // A missing ml-worker.js (not committed to git; built by BUILD_WEB.bat) must fail loudly, not hang.
     worker.onerror = () => { for (const l of [...listeners]) l({ type: 'error', message: 'ML worker not available (dist/ml-worker.js missing) — run BUILD_WEB.bat (needs Node.js) to build it' }); worker = null; };
   }
   return worker;
 }
 
-/** All models are part of the app (installed with it or automatically at first start): no per-model consent. */
 export async function consentedModels(): Promise<string[]> { return MODEL_REGISTRY.map(m => m.id); }
 export async function setConsent(id: string, on: boolean) {
   const c = new Set(await consentedModels()); on ? c.add(id) : c.delete(id); await setKv('ml.consent', [...c]);
@@ -56,7 +45,6 @@ export const preferredDevice = async (): Promise<'webgpu' | 'wasm'> => {
   try { const g = (navigator as any).gpu; return g && (await g.requestAdapter()) ? 'webgpu' : 'wasm'; } catch { return 'wasm'; }
 };
 
-/** Network failures while a module downloads on first use → a message a user can act on. */
 export function friendlyMlError(msg: string): string {
   if (/failed to fetch|networkerror|load failed|err_internet|err_name_not_resolved|http (403|5\d\d)/i.test(msg))
     return tr('The module could not be downloaded (no internet?). Connect to the internet once — it installs by itself and then works offline.') + ` (${msg})`;
@@ -65,7 +53,6 @@ export function friendlyMlError(msg: string): string {
 
 function call(msg: any, transfer: Transferable[] = [], onProgress?: (stage: string, f: number) => void): Promise<any> {
   const w = getWorker();
-  // One smooth, monotonic progress for the whole task (all model files + the work), see core/progress.ts.
   const agg = new OverallProgress(msg.type === 'load' ? 1 : 0.12);
   let workStage = 'Working';
   const emit = () => onProgress?.(agg.stage === 'loading' ? 'Loading the model' : workStage, agg.value());
@@ -85,7 +72,7 @@ function call(msg: any, transfer: Transferable[] = [], onProgress?: (stage: stri
 }
 export function cancelMl() { worker?.postMessage({ type: 'cancel' }); }
 
-async function ensure(_entry: ModelEntry) { /* every module is enabled; missing files download on first use */ }
+async function ensure(_entry: ModelEntry) { }
 
 export async function downloadModel(entry: ModelEntry, onProgress?: (stage: string, f: number) => void) {
   await setConsent(entry.id, true);
@@ -94,10 +81,9 @@ export async function downloadModel(entry: ModelEntry, onProgress?: (stage: stri
 }
 export async function deleteModel(entry: ModelEntry) {
   await setConsent(entry.id, false);
-  try { for (const name of await caches.keys()) { const c = await caches.open(name); for (const req of await c.keys()) if (req.url.includes(entry.hf)) await c.delete(req); } } catch { /* no cache api */ }
+  try { for (const name of await caches.keys()) { const c = await caches.open(name); for (const req of await c.keys()) if (req.url.includes(entry.hf)) await c.delete(req); } } catch { }
 }
 
-/** Long films (sound kept in the video file): 16 kHz audio decoded by the analysis, or decoded now. */
 async function longFilmAudio(p: Project): Promise<{ x16: Float32Array; offset: number } | null> {
   if (!p.video || p.video.audioMode !== 'element') return null;
   const ap = await import('./autoprep');
@@ -122,9 +108,6 @@ function cueAudio(p: Project, cueId: string, long?: { x16: Float32Array; offset:
   return resampleTo(mixToMono(pcm).slice(oc.srcOffset + a - oc.start, oc.srcOffset + b - oc.start), p.sampleRate, 16000);
 }
 
-/** CI self-test of the desktop app: speech recognition and translation through the app's model folder.
- * The audio is a synthetic 2 s signal: it checks that the whole pipeline (feature extractor, encoder, decoder)
- * runs, not recognition quality (that is measured in the browser ML test with real speech). */
 export async function mlSelftest(asrIds: string[] = ['whisper-tiny']): Promise<{ asr: Record<string, string>; translation: string; isolated: boolean; ms: Record<string, number> }> {
   const ms: Record<string, number> = {};
   const mt = MODEL_REGISTRY.find(m => m.id === 'opus-mt-en-uk')!;
@@ -141,7 +124,6 @@ export async function mlSelftest(asrIds: string[] = ['whisper-tiny']): Promise<{
   return { asr, translation: String(t.items[0]?.text ?? ''), isolated: !!(globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated, ms };
 }
 
-/** Statistics of the last recognition (windows, lines recognised alone again, time, threads) — diagnostics/CI. */
 export let lastAsrStats: { windows: number; retried: number; lines: number; ms: number; threads: number } | null = null;
 
 export async function transcribeCues(entry: ModelEntry, language: string, onProgress?: (s: string, f: number) => void, opts: { pack?: boolean } = {}): Promise<number> {
@@ -168,7 +150,6 @@ export async function translateCues(entry: ModelEntry, onProgress?: (s: string, 
   return n;
 }
 
-/** Voice embeddings of raw 16 kHz clips (self-test and regrouping). */
 export async function speakerEmbeddings(items: { id: string; pcm: Float32Array }[], entry: ModelEntry): Promise<{ id: string; vec: number[] }[]> {
   const r = await call({ type: 'speaker', model: entry.hf, device: 'wasm', dtype: entry.dtype, items }, items.map(i => i.pcm.buffer));
   return r.items;

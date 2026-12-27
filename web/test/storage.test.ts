@@ -31,7 +31,6 @@ describe('storage', () => {
     const s = await Store.open(f, 'c');
     const p = createProject('ok'); await s.saveProject(p);
     p.name = 'newer'; await s.saveProject(p);
-    // corrupt revision 2 directly
     const db: IDBDatabase = (s as any).db;
     await new Promise<void>((res) => { const tx = db.transaction('revisions', 'readwrite'); tx.objectStore('revisions').put({ json: '{"broken', checksum: 1 }, [p.id, 2]); tx.oncomplete = () => res(); });
     const r = await s.loadProject(p.id);
@@ -48,7 +47,7 @@ describe('storage', () => {
     const s = await Store.open(f, 'j');
     await s.beginSession({ sessionId: 'rec1', projectId: 'p', cueId: 'c', sampleRate: 48000, channels: 1, recordStart: 0, latencyMs: 0, startedAt: '', input: 'microphone', finished: false });
     for (let i = 0; i < 5; i++) await s.appendChunk('rec1', i, [Float32Array.from({ length: 4096 }, (_, k) => i + k / 1e6)]);
-    s.close(); // simulate tab crash: no finishSession
+    s.close();
     const s2 = await Store.open(f, 'j');
     const open = await s2.unfinishedSessions();
     expect(open.map(x => x.sessionId)).toEqual(['rec1']);

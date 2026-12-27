@@ -1,6 +1,3 @@
-// Anti-aliased polyphase windowed-sinc resampler for analysis (any rate ratio).
-// Only output samples are computed (a 48k->16k pass costs n/3 dot products of 64 taps), and the
-// inner dot product is a plain loop the compiler vectorises (wasm SIMD128 / host SSE/NEON).
 #pragma once
 #include "ib_platform.h"
 
@@ -8,8 +5,8 @@ namespace ib {
 
 struct SincTable {
   static constexpr int kTaps = 64, kPhases = 512;
-  float* h = nullptr;  // [kPhases + 1][kTaps]
-  void build(double cutoff /* cycles per input sample, < 0.5 */) {
+  float* h = nullptr;
+  void build(double cutoff) {
     h = allocArray<float>((size_t)(kPhases + 1) * kTaps);
     const double pi = 3.14159265358979323846;
     for (int p = 0; p <= kPhases; ++p) {
@@ -17,10 +14,10 @@ struct SincTable {
       float* row = h + (size_t)p * kTaps;
       double sum = 0;
       for (int k = 0; k < kTaps; ++k) {
-        const double x = (k - (kTaps / 2 - 1)) - frac;           // distance from the output position
+        const double x = (k - (kTaps / 2 - 1)) - frac;
         const double s = x == 0 ? 2 * cutoff : sin(2 * pi * cutoff * x) / (pi * x);
-        const double wpos = (x + kTaps / 2.0) / kTaps;           // 0..1 across the window
-        const double w = 0.42 - 0.5 * cos(2 * pi * wpos) + 0.08 * cos(4 * pi * wpos);  // Blackman
+        const double wpos = (x + kTaps / 2.0) / kTaps;
+        const double w = 0.42 - 0.5 * cos(2 * pi * wpos) + 0.08 * cos(4 * pi * wpos);
         row[k] = (float)(s * w); sum += s * w;
       }
       for (int k = 0; k < kTaps; ++k) row[k] = (float)(row[k] / sum);
@@ -29,9 +26,6 @@ struct SincTable {
   void destroy() { dealloc(h); h = nullptr; }
 };
 
-/** Resample x (n samples at `from` Hz) into y (capacity m) at `to` Hz. Output sample i sits at input
- *  position start + i * from / to, which lets callers process long audio in chunks with context.
- *  Returns samples written. */
 inline int resampleSinc(const float* x, int n, double from, double to, float* y, int m, double start = 0) {
   if (n <= 0 || m <= 0 || from <= 0 || to <= 0) return 0;
   const double ratio = from / to;
@@ -62,4 +56,4 @@ inline int resampleSinc(const float* x, int n, double from, double to, float* y,
   return out;
 }
 
-}  // namespace ib
+}

@@ -1,4 +1,3 @@
-// Plain-language texts for take quality issues (core/takeqc), shared by toasts and the take list.
 import { t } from './i18n';
 import type { TakeIssue } from '../core/takeqc';
 

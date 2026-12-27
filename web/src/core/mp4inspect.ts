@@ -1,5 +1,3 @@
-// Minimal ISO-BMFF (MP4/MOV) inspector used to verify exported videos:
-// lists tracks with handler type, codec fourcc, timescale and duration.
 export interface Mp4Track { handler: string; codec: string; timescale: number; durationSec: number; width?: number; height?: number; sampleRate?: number; channels?: number }
 export interface Mp4Info { brand: string; durationSec: number; tracks: Mp4Track[]; fastStart: boolean }
 
@@ -52,7 +50,7 @@ export function inspectMp4(u8: Uint8Array): Mp4Info {
       t.durationSec = t.timescale ? dur / t.timescale : 0;
     }
     if (stsd) {
-      const entry = stsd.body + 8; // version/flags(4) + count(4)
+      const entry = stsd.body + 8;
       t.codec = String.fromCharCode(...u8.subarray(entry + 4, entry + 8));
       if (t.handler === 'vide') { t.width = v.getUint16(entry + 32); t.height = v.getUint16(entry + 34); }
       if (t.handler === 'soun') { t.channels = v.getUint16(entry + 24); t.sampleRate = v.getUint32(entry + 32) >>> 16; }

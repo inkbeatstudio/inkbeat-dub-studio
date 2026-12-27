@@ -1,5 +1,3 @@
-// INKBEAT DUB STUDIO — versioned C ABI over the shared engine.
-// Used by: web (wasm32 via WebAssembly), host tests, future Dart FFI.
 #include "ib_engine.h"
 #include "ib_restore.h"
 #include "ib_resample.h"
@@ -9,7 +7,7 @@
 
 using namespace ib;
 
-static constexpr int kAbiVersion = 6;  // 6: pan automation
+static constexpr int kAbiVersion = 6;
 
 IB_API int ib_abi_version() { return kAbiVersion; }
 IB_API int ib_fx_param_count() { return P_COUNT; }
@@ -31,8 +29,6 @@ IB_API Engine* ib_engine_create(double sampleRate, int maxBlock) {
 }
 IB_API void ib_engine_destroy(Engine* e) { if (!e) return; e->destroy(); ib::dealloc(e); }
 
-// Allocate an engine-owned PCM buffer; returns id. Write samples via the
-// pointers from ib_engine_buffer_ptr(e, id, ch).
 IB_API int ib_engine_buffer_alloc(Engine* e, int frames, int channels) { return e && frames > 0 ? e->allocBuffer(frames, channels) : -1; }
 IB_API float* ib_engine_buffer_ptr(Engine* e, int id, int ch) {
   if (!e || id < 0 || id >= Engine::kMaxBuffers) return nullptr;
@@ -41,7 +37,6 @@ IB_API float* ib_engine_buffer_ptr(Engine* e, int id, int ch) {
 IB_API int ib_engine_buffer_frames(Engine* e, int id) { return (e && id >= 0 && id < Engine::kMaxBuffers) ? e->buffers[id].frames : 0; }
 IB_API void ib_engine_buffer_free(Engine* e, int id) {
   if (!e || id < 0 || id >= Engine::kMaxBuffers) return;
-  // Remove clips that reference this buffer first.
   int w = 0;
   for (int i = 0; i < e->clipCount; ++i) if (e->clips[i].buffer != id) e->clips[w++] = e->clips[i];
   e->clipCount = w;
@@ -83,7 +78,6 @@ IB_API void ib_engine_set_bus_gain(Engine* e, int bus, float db) {
   if (!e || bus < 0 || bus >= Engine::kBuses) return;
   e->buses[bus].gain = db <= -96 ? 0.f : dbToLin(clampf(db, -96, 12));
 }
-// FX target ids: track >= 0, -1 master, -2 bus A, -3 bus B
 static FxChain* fxTarget(Engine* e, int track) {
   if (track == -1) return &e->master;
   if (track <= -2 && track >= -1 - Engine::kBuses) return &e->buses[-2 - track].fx;
@@ -113,7 +107,6 @@ IB_API void ib_engine_render(Engine* e, double pos, int frames, float* outL, flo
   if (!e || frames <= 0 || !outL || !outR) return;
   e->render(pos, frames, outL, outR);
 }
-// meters: [track0 peakL, peakR, rms, gr, track1 ...] for kMaxTracks, then master peakL, peakR, rms, gr
 IB_API int ib_engine_meters(Engine* e, float* out) {
   if (!e || !out) return 0;
   int k = 0;
@@ -123,7 +116,6 @@ IB_API int ib_engine_meters(Engine* e, float* out) {
   return k;
 }
 
-// ---- Stateless offline utilities ----------------------------------------
 IB_API void ib_analyze(const float* L, const float* R, int frames, double fs, float* out) {
   AnalysisResult r; analyze(L, R, frames, fs, r); ib::copy(out, &r, sizeof(r));
 }
@@ -131,7 +123,6 @@ IB_API int ib_peaks(const float* x, int frames, int spp, float* out) { return co
 IB_API int ib_denoise(float* x, int frames, int noiseStart, int noiseLen, float reductionDb, float sensitivity) {
   return spectralDenoise(x, frames, noiseStart, noiseLen, reductionDb, sensitivity);
 }
-// Process a standalone buffer through an FX parameter block (offline clip FX).
 IB_API int ib_process_fx(const float* params, float* L, float* R, int frames, double fs) {
   if (!params || !L || !R || frames <= 0) return -1;
   FxChain* c = (FxChain*)ib::alloc(sizeof(FxChain));
@@ -147,13 +138,11 @@ IB_API int ib_process_fx(const float* params, float* L, float* R, int frames, do
 }
 IB_API void ib_fx_defaults(float* p) { fxDefaults(p); }
 
-// ---- Restoration / editing (offline, in place or into y) ------------------
 IB_API int ib_dehum(float* x, int n, double fs, double f0, int harmonics, double q) { return dehum(x, n, fs, f0, harmonics, q); }
 IB_API int ib_declick(float* x, int n, float threshold, int maxWidth) { return declick(x, n, threshold, maxWidth); }
 IB_API int ib_time_stretch(const float* x, int n, float* y, int m, int win) { return timeStretch(x, n, y, m, win); }
 IB_API int ib_pitch_shift(const float* x, int n, float* y, double semitones, int win) { return pitchShift(x, n, y, semitones, win); }
 IB_API int ib_resample(const float* x, int n, float* y, int m) { resampleCubic(x, n, y, m); return 0; }
-/** Time-stretch (pitch preserved) of 1 or 2 planar channels. Returns output length. */
 IB_API int ib_stretch_stereo(const float* l, const float* r, int n, double rate, double factor, float* ol, float* orr, int m) {
   const float* in[2] = { l, r ? r : l }; float* out[2] = { ol, orr ? orr : ol };
   return timeStretchSpeech(in, r ? 2 : 1, n, rate, factor, out, m);

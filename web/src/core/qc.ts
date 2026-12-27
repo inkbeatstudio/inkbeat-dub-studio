@@ -1,4 +1,3 @@
-// Quality control: project-level checks producing reviewable issues.
 import { Project, byId, cueText } from './model';
 import { checkSubtitles } from './subtitles';
 import { checkGlossary } from './library';
@@ -10,8 +9,6 @@ export interface QcIssue {
 }
 
 export interface LoudnessProfile { id: string; name: string; targetLufs: number; tolerance: number; maxTruePeak: number; note: string }
-// Targets are commonly published values; verify against the delivery spec you
-// actually receive. EBU R128: -23 LUFS integrated, max -1 dBTP.
 export const LOUDNESS_PROFILES: LoudnessProfile[] = [
   { id: 'ebu-r128', name: 'Broadcast EBU R128', targetLufs: -23, tolerance: 0.5, maxTruePeak: -1, note: 'EBU R128 (2020): -23 LUFS ±0.5 LU, ≤ -1 dBTP' },
   { id: 'atsc-a85', name: 'Broadcast ATSC A/85', targetLufs: -24, tolerance: 2, maxTruePeak: -2, note: 'ATSC A/85: -24 LKFS ±2' },
@@ -45,13 +42,11 @@ export function runQc(p: Project, opts: { mix?: MixAnalysis; clips?: ClipAnalysi
       if (clip.start > c.end || clipEnd < c.start) add({ severity: 'warning', category: 'sync', message: `${label}: selected take does not overlap the cue`, pos: c.start, cueId: c.id, clipId: clip.id });
     }
   }
-  // Same-character overlapping cues
   const sorted = [...p.cues].sort((a, b) => a.start - b.start);
   for (let i = 0; i < sorted.length; i++) for (let j = i + 1; j < sorted.length && sorted[j].start < sorted[i].end; j++) {
     if (sorted[i].characterId && sorted[i].characterId === sorted[j].characterId)
       add({ severity: 'warning', category: 'script', message: `Cues ${sorted[i].number} and ${sorted[j].number} overlap for the same character`, pos: sorted[j].start, cueId: sorted[j].id });
   }
-  // Clips: missing media, fades, analysis
   const mediaIds = new Set(p.media.map(m => m.id));
   for (const c of p.clips) {
     if (!mediaIds.has(c.mediaId)) add({ severity: 'error', category: 'media', message: `Clip "${c.name}": media missing (relink required)`, pos: c.start, clipId: c.id, trackId: c.trackId });
@@ -65,12 +60,10 @@ export function runQc(p: Project, opts: { mix?: MixAnalysis; clips?: ClipAnalysi
     if (a.peakDb < -30) add({ severity: 'warning', category: 'level', message: `Clip "${c.name}": very low level (peak ${a.peakDb.toFixed(1)} dBFS)`, pos: c.start, clipId: c.id });
   }
   for (const g of checkGlossary(p)) add({ severity: 'warning', category: 'glossary', message: `Cue ${String(g.number).padStart(3, '0')}: ${g.message}`, pos: byId(p.cues, g.cueId)?.start, cueId: g.cueId, fix: 'Edit the adapted/approved line' });
-  // Subtitles
   for (const s of checkSubtitles(p.subtitles, r)) {
     const sub = byId(p.subtitles, s.cueId);
     add({ severity: s.severity, category: 'subtitles', message: `Subtitle: ${s.message}`, pos: sub?.start });
   }
-  // Mix loudness
   if (opts.mix) {
     const prof = LOUDNESS_PROFILES.find(x => x.id === p.settings.loudnessProfile) ?? LOUDNESS_PROFILES[0];
     const m = opts.mix;

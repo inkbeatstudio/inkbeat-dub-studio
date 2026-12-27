@@ -1,4 +1,3 @@
-/** Settings of the whole app, opened from the ⚙ button in every mode (also the expert "Settings" tab). */
 import { useEffect, useState } from 'preact/hooks';
 import { store, useStore, edit, openMic, savePrefs, setUi, toast, saveNow, runtime, getKv, setKv } from '../app/store';
 import { t } from './i18n';
@@ -276,7 +275,6 @@ export function SettingsContent({ initial = 'general' as SettingsSection }) {
   );
 }
 
-/** Overlay window (all modes). */
 export function SettingsWindow() {
   const open = useStore(s => s.settingsOpen);
   useEffect(() => {
@@ -298,7 +296,6 @@ export function SettingsWindow() {
   );
 }
 
-/** Header button: update state at a glance; click opens Settings → Updates (and checks). */
 export function UpdateButton() {
   const st = useUpdates();
   const avail = st.state === 'available' || st.state === 'ready';

@@ -1,6 +1,3 @@
-// Export actions: WAV/BWF mix, stems, selection, subtitles, cue sheets,
-// REAPER package, project archive, actor package. Every audio file is decoded
-// back and checked before success is reported.
 import { store, runtime, toast, getDb } from './store';
 import { normaliseInPlace } from '../core/loudness';
 import { LOUDNESS_PROFILES } from '../core/qc';
@@ -40,7 +37,6 @@ export async function exportAudio(opts: { range: [number, number]; format: WavFo
   const run = (name: string, soloTrackId?: string): RenderResult => {
     store.set({ busy: `Rendering ${name}…` });
     const r = renderProject(w, p, id => runtime.pcm.get(id), start, end, { soloTrackId });
-    // The full mix is brought to the delivery loudness (stems keep their relative levels untouched).
     if (normalise && !soloTrackId) {
       const n = normaliseInPlace(r.channels as [Float32Array, Float32Array], p.sampleRate, prof.targetLufs, prof.maxTruePeak);
       report.loudness = { profile: prof.name, target: prof.targetLufs, ...n };
@@ -92,7 +88,6 @@ export function exportCueSheet() {
   downloadBytes(JSON.stringify({ schema: p.schema, project: p.name, sampleRate: p.sampleRate, fps: p.fps, cues: p.cues, characters: p.characters }, null, 1), `${slug(p.name)}_cues.json`, 'application/json');
 }
 
-/** REAPER package: .RPP + WAV for each referenced media (decoded PCM). */
 export async function exportReaper(): Promise<ExportReport> {
   const p = store.state.project; if (!p) throw new Error('No project');
   const entries: ZipEntryIn[] = [{ name: `${slug(p.name)}.RPP`, data: toRPP(p) }];
@@ -139,7 +134,6 @@ function scriptLabels(): ScriptLabels {
   const o: any = {}; for (const [k, v] of Object.entries(EN_LABELS)) o[k] = tr(v); return o as ScriptLabels;
 }
 
-/** Actor script as PDF: the desktop app writes a real PDF; browsers and Android open the print dialog ("Save as PDF"). */
 export async function exportActorPdf(characterId?: string): Promise<'pdf' | 'print' | undefined> {
   const p = store.state.project; if (!p) return;
   const html = actorScriptHtml(p, characterId, scriptLabels(), store.state.lang === 'en' ? 'en' : 'uk');
@@ -160,5 +154,4 @@ export async function exportActorPdf(characterId?: string): Promise<'pdf' | 'pri
   return 'print';
 }
 
-/** Render selected take clip through its track FX into a new processed media (non-destructive). */
 export function wavBytes(chs: Float32Array[], rate: number) { return encodeWav(chs, rate, 'pcm24'); }
