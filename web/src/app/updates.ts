@@ -116,6 +116,24 @@ export function initUpdates() {
 }
 
 export function dismissUpdate() { set({ dismissed: true }); }
+
+/** "Check for updates" button: asks right now (desktop: the app's updater; Android/web: the GitHub release). */
+export async function checkForUpdates(): Promise<UpdateStatus> {
+  set({ state: 'checking', error: undefined, dismissed: false });
+  try {
+    if (status.platform === 'desktop') {
+      await window.inkbeatDesktop!.check();
+      // The updater answers through onUpdate; wait for it (max 30 s).
+      const t0 = Date.now();
+      while (status.state === 'checking' && Date.now() - t0 < 30000) await new Promise(r => setTimeout(r, 250));
+      if (status.state === 'checking') set({ state: 'error', error: 'no answer from the update server' });
+    } else {
+      await checkGithub(new URLSearchParams(location.search).get('updateManifest') ?? undefined);
+      if (status.state === 'checking') set({ state: 'none' });
+    }
+  } catch (e) { set({ state: 'error', error: (e as Error).message }); }
+  return status;
+}
 /** Stop the automatic launch-time update (it stays available in the banner). */
 export function postponeAutoUpdate() { set({ auto: false, dismissed: false }); }
 

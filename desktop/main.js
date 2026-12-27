@@ -94,8 +94,10 @@ function createWindow() {
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 
 let MODELS = null;
+// Models shipped with the installer (read-only): <resources>/models-bundled/hf/<repo>/resolve/main/<file>.
+const BUNDLED_MODELS = app.isPackaged ? path.join(process.resourcesPath, 'models-bundled') : path.join(__dirname, 'bundled-models');
 const SELFTEST = ['start', 'ml'].includes(process.env.INKBEAT_SELFTEST || '');
-ipcMain.handle('inkbeat:models-info', () => MODELS && { dir: MODELS.dir, nextToApp: MODELS.nextToApp, bytes: dirSize(MODELS.dir) });
+ipcMain.handle('inkbeat:models-info', () => MODELS && { dir: MODELS.dir, nextToApp: MODELS.nextToApp, bytes: dirSize(MODELS.dir), bundledBytes: dirSize(BUNDLED_MODELS) });
 // Actor script PDF: an offscreen, sandboxed window without scripts or network renders the HTML the app built.
 async function renderPdf(html) {
   if (typeof html !== 'string' || html.length > 20e6) return null;
@@ -120,17 +122,23 @@ app.whenReady().then(async () => {
     app.exit(pdf ? 0 : 1); return;
   }
   MODELS = modelsDir(app.getPath('exe'), app.getPath('userData'));
+  // Cross-origin isolation (COOP/COEP) on every response of our origin: enables SharedArrayBuffer, so speech
+  // recognition and translation run multithreaded. Everything the page loads comes from app:// itself.
+  const ISOLATION = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' };
+  const isolate = (r) => { try { for (const [k, v] of Object.entries(ISOLATION)) r.headers.set(k, v); return r; } catch { return new Response(r.body, { status: r.status, headers: { ...Object.fromEntries(r.headers), ...ISOLATION } }); } };
   protocol.handle('app', async (req) => {
-    if (new URL(req.url).pathname.startsWith('/__hf/')) return serveModel(req, MODELS.dir, (u, init) => net.fetch(u, init));
+    if (new URL(req.url).pathname.startsWith('/__hf/')) return isolate(await serveModel(req, [BUNDLED_MODELS, MODELS.dir], (u, init) => net.fetch(u, init), process.env.INKBEAT_OFFLINE === '1'));
     const file = resolveAppUrl(WEB_ROOT, req.url);
     if (!file) return new Response('Forbidden', { status: 403 });
     try {
       const data = await fs.promises.readFile(file);
-      return new Response(data, { status: 200, headers: { 'Content-Type': mimeFor(file), 'Cache-Control': 'no-cache' } });
+      return new Response(data, { status: 200, headers: { 'Content-Type': mimeFor(file), 'Cache-Control': 'no-cache', ...ISOLATION } });
     } catch { return new Response('Not found', { status: 404 }); }
   });
   // Microphone/camera only for our own origin; everything else is denied.
   const ses = session.defaultSession;
+  // CI offline check: no network at all (proves that recognition needs nothing from the internet).
+  if (process.env.INKBEAT_OFFLINE === '1') ses.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (d, cb) => { console.log('selftest: blocked network request', d.url.slice(0, 120)); cb({ cancel: true }); });
   ses.setPermissionRequestHandler((wc, perm, cb, details) => cb((perm === 'media' || perm === 'clipboard-sanitized-write' || perm === 'fullscreen') && String(details.requestingUrl || '').startsWith(ORIGIN)));
   ses.setPermissionCheckHandler((wc, perm, origin) => (perm === 'media' || perm === 'clipboard-sanitized-write') && String(origin).startsWith(ORIGIN));
   if (process.platform === 'darwin') {
@@ -151,10 +159,18 @@ app.whenReady().then(async () => {
         if (ok && ML) {
           // Speech recognition + translation through app://studio/__hf/ (models stored in MODELS.dir).
           try {
-            const r = await win.webContents.executeJavaScript('window.__inkbeatMlSelftest()');
+            if (process.env.INKBEAT_SELFTEST_MODULES === '1') {
+              // Automatic installation of the modules that are not in the installer, then the voice model works.
+              const m = await win.webContents.executeJavaScript('window.__inkbeatModulesSelftest()');
+              console.log('selftest modules:', JSON.stringify(m), 'downloaded bytes', dirSize(MODELS.dir));
+              const allReady = Object.values(m.modules).every(v => v === 'ready');
+              app.exit(allReady && m.speaker > 0 ? 0 : 6); return;
+            }
+            const ids = JSON.stringify((process.env.INKBEAT_SELFTEST_ASR || 'whisper-tiny').split(','));
+            const r = await win.webContents.executeJavaScript(`window.__inkbeatMlSelftest(${ids})`);
             const stored = dirSize(MODELS.dir);
             console.log('selftest ml:', JSON.stringify(r), 'stored bytes', stored);
-            app.exit(/[а-яіїєґ]/i.test(r.translation) && stored > 50e6 ? 0 : 4);
+            app.exit(/[а-яіїєґ]/i.test(r.translation) ? 0 : 4);
           } catch (e) { console.error('selftest ml failed:', e && e.message || e); app.exit(5); }
           return;
         }
