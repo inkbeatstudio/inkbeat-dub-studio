@@ -17,9 +17,10 @@ describe('parallel voice separation plan', () => {
   });
   it('one worker on short films and phones get at most two', () => {
     expect(separationWorkers({ cores: 8, durationSec: 120 })).toBe(1);
-    expect(separationWorkers({ cores: 8, durationSec: 1800 })).toBe(4);
+    expect(separationWorkers({ cores: 8, durationSec: 1800 })).toBe(3);
+    expect(separationWorkers({ cores: 8, durationSec: 1800, memoryGb: 4 })).toBe(1);
     expect(separationWorkers({ cores: 8, durationSec: 1800, mobile: true })).toBe(2);
-    expect(separationWorkers({ cores: 4, durationSec: 1800, memoryGb: 2 })).toBe(2);
+    expect(separationWorkers({ cores: 4, durationSec: 1800, memoryGb: 8 })).toBe(3);
     expect(separationWorkers({ cores: 2, durationSec: 1800 })).toBe(2);
   });
 });

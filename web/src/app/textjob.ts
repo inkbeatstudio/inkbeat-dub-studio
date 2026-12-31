@@ -20,6 +20,7 @@ export async function startTextJob(modelId: string, translate: boolean, auto = f
   try {
     upd(0, { state: 'run', f: 0 });
     let asrDone = false, mtErr: Error | null = null;
+    const alongside = translate && await ml.nativeAvailable(asr.id);
     const pid = p.id;
     const todo = () => { const q = store.state.project; return q && q.id === pid ? q.cues.filter(c => c.original.trim() && !c.translation.trim()).map(c => c.id) : []; };
     const mtProgress = () => { const q = store.state.project; if (!q) return; const has = q.cues.filter(c => c.original.trim()); upd(1, { state: 'run', f: has.length ? has.filter(c => c.translation.trim()).length / has.length : 0 }); };
@@ -27,6 +28,7 @@ export async function startTextJob(modelId: string, translate: boolean, auto = f
       while (!mtErr) {
         const ids = todo();
         if (!ids.length && asrDone) break;
+        if (!asrDone && !alongside) { await new Promise(r => setTimeout(r, 500)); continue; }
         if (ids.length >= 8 || (asrDone && ids.length)) {
           const sent = ids.slice(0, 48);
           let n = 0;

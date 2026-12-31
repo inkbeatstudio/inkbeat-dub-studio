@@ -50,6 +50,7 @@ function poolOf(n: number): Worker[] {
   while (extra.length < n - 1) extra.push(makeWorker(currentPlan?.threads));
   return [getWorker(), ...extra.slice(0, n - 1)];
 }
+export function releasePoolNow() { if (idleTimer) clearTimeout(idleTimer); idleTimer = null; for (const w of extra) w.terminate(); extra = []; }
 function releasePoolLater() {
   if (idleTimer) clearTimeout(idleTimer);
   idleTimer = setTimeout(() => { for (const w of extra) w.terminate(); extra = []; }, 120000);

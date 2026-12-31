@@ -23,6 +23,7 @@ export async function runVoiceRemoval(auto = false) {
   const busyBefore = store.state.bgTask;
   if (!busyBefore) store.set({ bgTask: 'Separating voices from the background' });
   try {
+    if (!store.state.textJob?.running) await import('./ml').then(m => m.releasePoolNow()).catch(() => {});
     const { removeOriginalVoices } = await import('./autoprep');
     await removeOriginalVoices((stage, f) => {
       const cur = store.state.voiceJob; if (!cur) return;

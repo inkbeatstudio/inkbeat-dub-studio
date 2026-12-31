@@ -22,6 +22,8 @@ async def main():
         await ctx.route("**/__bench_film.mp4", lambda r: r.fulfill(status=200, body=film, headers={"content-type": "video/mp4"}))
         pg = await ctx.new_page()
         pg.on("console", lambda m: print("console:", m.text[:200]) if m.type == "error" else None)
+        pg.on("crash", lambda: print("PAGE CRASHED"))
+        if os.environ.get("BENCH_CORES"): await ctx.add_init_script(f"Object.defineProperty(navigator, 'hardwareConcurrency', {{ get: () => {os.environ['BENCH_CORES']} }})")
         await pg.goto(a.url + "?lang=en&tour=0&selftest=1&autojobs=1")
         await pg.wait_for_function("!!window.__inkbeatPipelineBench", timeout=30000)
         t0 = time.time()

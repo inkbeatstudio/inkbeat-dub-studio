@@ -26,6 +26,7 @@ jobs:
         run: python tests/bench/make_bench_film.py /tmp/film30.mp4 30
       - name: Browser
         timeout-minutes: 50
+        shell: bash
         run: |
           (node scripts/serve.mjs 8799 > /dev/null 2>&1 &) ; sleep 2
           python tests/bench/bench_pipeline.py --film=/tmp/film30.mp4 | tee /tmp/browser.json
