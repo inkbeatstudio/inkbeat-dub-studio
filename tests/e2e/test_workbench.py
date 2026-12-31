@@ -449,12 +449,28 @@ async def main():
         await sp.click("[data-testid=step-export]")
         await sp.wait_for_selector("[data-testid=simple-export-video]", timeout=5000)
         await sp.screenshot(path=str(PREV / "15_simple_export.png"))
-        await sp.click("[data-testid=ui-mode]")
-        tabs_back = await sp.locator("[data-testid=tab-projects]").count() == 1
-        await sp.reload(); await sp.wait_for_selector("[data-testid=tab-projects]", timeout=15000)
+        no_switch = await sp.locator("[data-testid=ui-mode]").count() == 0
+        auto_check = await sp.locator("[data-testid=auto-check]").count() == 1
+        sheets_ok = True
+        await sp.click("[data-testid=open-formats]")
+        sheets_ok = sheets_ok and await sp.locator("[data-sheet=formats] [data-testid=export-wav]").count() + await sp.locator("[data-sheet=formats]").count() >= 1
+        await sp.click("[data-testid=sheet-close]")
+        await sp.click("[data-testid=step-studio]")
+        for key, probe in [("script", "textarea"), ("timeline", ".track, .tl, canvas"), ("mixer", ".strip, .mixer, input[type=range]"), ("roles", "input, select")]:
+            await sp.click(f"[data-testid=open-{key}]")
+            await sp.wait_for_selector("[data-testid=sheet]", timeout=5000)
+            sheets_ok = sheets_ok and await sp.locator(f"[data-testid=sheet] :is({probe})").count() > 0
+            await sp.keyboard.press("Escape")
+            sheets_ok = sheets_ok and await sp.locator("[data-testid=sheet]").count() == 0
+        await sp.click("[data-testid=step-home]")
+        await sp.click("[data-testid=home-projects]")
+        sheets_ok = sheets_ok and await sp.locator("[data-sheet=projects] [data-testid=recent-project], [data-sheet=projects] button").count() > 0
+        await sp.click("[data-testid=sheet-close]")
+        await sp.reload(); await sp.wait_for_selector("[data-testid=open-settings]", timeout=15000)
         remembered = await sp.locator("[data-testid=tour]").count() == 0
-        record("simple mode: tour, auto-created project from a dropped video, step checklist, result, record hint, one-button export, expert switch remembered",
-               "відео" in tour_ok.lower() and no_tabs and saw_progress and stats.split()[0] == "4" and tabs_back and remembered, f"{tour_ok} | {stats.replace(chr(10), ' ')}")
+        no_tabs_after = await sp.locator("[data-testid=tab-projects]").count() == 0
+        record("one simple interface: tour, auto-created project from a dropped video, step checklist, result, record hint, one-button export with auto check; text, editing, sound, roles, formats and projects open in place; no mode switch",
+               "відео" in tour_ok.lower() and no_tabs and saw_progress and stats.split()[0] == "4" and no_switch and auto_check and sheets_ok and remembered and no_tabs_after, f"{tour_ok} | {stats.replace(chr(10), ' ')} | sheets {sheets_ok}")
         await sp.click("[data-testid=open-settings]")
         await sp.wait_for_selector("[data-testid=settings-window]", timeout=5000)
         secs_ok = True
@@ -465,8 +481,6 @@ async def main():
         await sp.select_option("select[aria-label=asr-default]", "whisper-base")
         await sp.keyboard.press("Escape")
         esc_closed = await sp.locator("[data-testid=settings-window]").count() == 0
-        await sp.click("[data-testid=ui-mode]")
-        await sp.wait_for_selector("[data-testid=open-settings]", timeout=5000)
         await sp.click("[data-testid=update-button]")
         await sp.wait_for_selector("[data-testid=settings-updates]", timeout=5000)
         ver = (await sp.inner_text("[data-testid=settings-version]")).strip()
@@ -476,7 +490,7 @@ async def main():
         x_closed = await sp.locator("[data-testid=settings-window]").count() == 0
         await sp.reload(); await sp.wait_for_selector("[data-testid=open-settings]", timeout=15000)
         kept = await sp.evaluate("JSON.parse(localStorage.getItem('inkbeat.appPrefs') || '{}').asrModel")
-        record("settings window: opens from the header in both modes, 11 sections, Esc and ✕ close it, app preference kept after reload; update button opens Updates",
+        record("settings window: opens from the header, 11 sections, Esc and ✕ close it, app preference kept after reload; update button opens Updates",
                secs_ok and esc_closed and x_closed and kept == "whisper-base" and nmods == 6 and ver != "", f"version {ver}, modules {nmods}, asr {kept}")
         await sp.screenshot(path=str(PREV / "16_settings_header.png"))
         await ctx2.close()

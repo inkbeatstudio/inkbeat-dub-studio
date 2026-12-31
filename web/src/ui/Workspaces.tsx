@@ -56,7 +56,7 @@ export function Script() {
           <span class="spacer" />
           <div style={{ minWidth: '160px' }}><Select label="filter" value={onlyChar} options={[['', t('All characters')], ...p.characters.map(c => [c.id, c.name] as [string, string])]} onChange={setOnlyChar} /></div>
         </div>
-        <div class="small muted" style={{ marginTop: '6px' }}>{t('Machine translation and ASR are not installed (no local model approved yet) — translation is manual. Workflow: Original → Translation → Adapted (lip-sync) → Approved.')}</div>
+        <div class="small muted" style={{ marginTop: '6px' }}>{t('The text and the translation can be filled in automatically (step 1, “Get the text of the lines”); check them here. Workflow: Original → Translation → Adapted (lip-sync) → Approved.')}</div>
       </Panel>
       <Glossary />
       {!cues.length ? <Empty>{t('No cues.')}</Empty> :

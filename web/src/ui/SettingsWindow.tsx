@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { store, useStore, edit, openMic, savePrefs, setUi, toast, saveNow, runtime, getKv, setKv } from '../app/store';
+import { store, useStore, edit, openMic, savePrefs, toast, saveNow, runtime, getKv, setKv } from '../app/store';
 import { t } from './i18n';
 import { Btn, Toggle, Select, NumIn, Badge, Spinner, ProgressBar } from './widgets';
 import { getAppPrefs, setAppPrefs, onAppPrefs, resetAppPrefs, AppPrefs } from '../app/appprefs';
@@ -25,14 +25,11 @@ const Row = ({ label, hint, children }: { label: string; hint?: string; children
 );
 
 function General() {
-  const lang = useStore(s => s.lang), theme = useStore(s => s.theme), scale = useStore(s => s.textScale), ui = useStore(s => s.ui);
+  const lang = useStore(s => s.lang), theme = useStore(s => s.theme), scale = useStore(s => s.textScale);
   return <>
     <Row label={t('Language')}><Select label="lang" value={lang} options={[['uk', 'Українська'], ['en', 'English']]} onChange={v => { store.set({ lang: v as Lang }); savePrefs(); }} /></Row>
     <Row label={t('Theme')}><Select label="theme" value={theme} options={[['dark', t('Dark')], ['light', t('Light')], ['contrast', t('High contrast')]]} onChange={v => { store.set({ theme: v as Theme }); savePrefs(); }} /></Row>
     <Row label={t('Text size')}><Select label="scale" value={String(scale)} options={[['0.9', '90%'], ['1', '100%'], ['1.15', '115%'], ['1.3', '130%'], ['1.5', '150%']]} onChange={v => { store.set({ textScale: Number(v) }); savePrefs(); }} /></Row>
-    <Row label={t('Mode')} hint={t('Simple: three steps. All tools: timeline, mixer, effects, QC.')}>
-      <Select label="ui-mode-select" value={ui} options={[['simple', t('Simple (3 steps)')], ['expert', t('All tools')]]} onChange={v => setUi(v as 'simple' | 'expert')} />
-    </Row>
     <Row label={t('Introduction')} hint={t('The short tour shown at the first start.')}><Btn onClick={() => store.set({ tour: true, settingsOpen: false })}>{t('Show again')}</Btn></Row>
   </>;
 }
@@ -106,6 +103,10 @@ function Recording() {
       <Toggle label={t('Visual countdown')} value={d.countdown} onChange={v => nd({ countdown: v })} />
     </Row>
     <Row label={t('Analysis')}><Toggle label={t('Analyse a video automatically as soon as it is added')} value={prefs.autoAnalyse} onChange={v => setAppPrefs({ autoAnalyse: v })} /></Row>
+    <Row label={t('After the analysis')}>
+      <Toggle label={t('Recognise the text of the lines by itself')} value={prefs.autoText} onChange={v => setAppPrefs({ autoText: v })} />
+      <Toggle label={t('Remove the original voices by itself')} value={prefs.autoVoices} onChange={v => setAppPrefs({ autoVoices: v })} />
+    </Row>
   </>;
 }
 
@@ -319,6 +320,6 @@ export function UpdateButton() {
   const label = st.state === 'downloading' ? `${Math.round(st.progress ?? 0)}%` : avail ? t('Update') : t('Updates');
   return <Btn small data-testid="update-button" class={avail ? 'update-avail' : ''} title={avail ? `${t('A new version is available')}: ${st.latest ?? ''}` : t('Check for updates')}
     onClick={() => { store.set({ settingsOpen: 'updates' }); if (!avail && st.state !== 'checking' && st.state !== 'downloading') checkForUpdates(); }}>
-    {st.state === 'checking' || st.state === 'downloading' ? <Spinner size={12} /> : '⟳'} <span class={avail ? '' : 'hide-phone'}>{label}</span>{avail && <span class="dot" aria-hidden="true" />}
+    {st.state === 'checking' || st.state === 'downloading' ? <Spinner size={12} /> : '⟳'} <span class={avail ? '' : 'hide-phone hide-tablet'}>{label}</span>{avail && <span class="dot" aria-hidden="true" />}
   </Btn>;
 }

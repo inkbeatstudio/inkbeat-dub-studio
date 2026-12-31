@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'preact/hooks';
-import { store, useStore, importFiles, openProject, finishTour, setUi, AnalysisStep, Workspace, toast, runAutoPrepare, edit } from '../app/store';
+import { store, useStore, importFiles, openProject, finishTour, AnalysisStep, Workspace, toast, runAutoPrepare, edit, closeProject, undo, redo, historyInfo } from '../app/store';
+import { openSheet } from './Sheet';
+import { runQc, QcIssue } from '../core/qc';
+import { formatClock } from '../core/time';
+import type { Project } from '../core/model';
 import { pickFiles, downloadBytes } from '../app/media';
 import { exportVideo, videoExportSupported } from '../app/videoexport';
 import { exportAudio, exportRange, exportSubtitles } from '../app/exporter';
@@ -120,6 +124,7 @@ export function SimpleHome() {
             </button>
           ))}
         </div>
+        <div class="row small" style={{ marginTop: '10px' }}><Btn small data-testid="open-projects" onClick={() => openSheet('projects')}>📁 {t('All projects')}</Btn></div>
       </section>}
     </div>
   );
@@ -137,12 +142,10 @@ export function SimpleHome() {
             <div class="muted small">{running ? t('You can already look around — this runs in the background.') : fresh ? `${t('Took')} ${last!.sec.toFixed(0)} ${t('s')}` : ''}</div>
           </div>
         </div>
-        <StepList steps={steps.length ? steps : []} />
+        {running && <StepList steps={steps.length ? steps : []} />}
         {running && <ProgressBar f={overall(steps)} />}
         {running && bg && <div class="prep-ctl"><TaskControls task={bg} /></div>}
       </section>}
-      {hasVideo && !running && p.cues.length > 0 && <TextAssist />}
-      {hasVideo && !running && <VoiceRemoval />}
       {hasVideo && !running && <section class="card result" data-testid="result-card">
         <div class="result-stats">
           <div><b class="big-num">{p.cues.length}</b><span>{t('lines')}</span></div>
@@ -155,9 +158,13 @@ export function SimpleHome() {
               <div class="row" style={{ marginTop: '8px' }}><Btn onClick={chooseAndImport}>{t('Add subtitles')}</Btn><Btn onClick={() => runAutoPrepare()}>{t('Analyse again')}</Btn></div></div>}
         <div class="row small muted" style={{ marginTop: '10px', gap: '14px' }}>
           <a href="#" onClick={e => { e.preventDefault(); chooseAndImport(); }}>{t('Add subtitles or another file')}</a>
-          <a href="#" onClick={e => { e.preventDefault(); store.set({ workspace: 'projects', ui: 'expert' }); }}>{t('Other projects')}</a>
+          {p.cues.length > 0 && <a href="#" data-testid="home-roles" onClick={e => { e.preventDefault(); openSheet('characters'); }}>{t('Voices and roles')}</a>}
+          <a href="#" data-testid="home-new" onClick={e => { e.preventDefault(); closeProject(); }}>{t('Dub another video')}</a>
+          <a href="#" data-testid="home-projects" onClick={e => { e.preventDefault(); openSheet('projects'); }}>{t('My projects')}</a>
         </div>
       </section>}
+      {hasVideo && !running && p.cues.length > 0 && <TextAssist />}
+      {hasVideo && !running && <VoiceRemoval />}
     </div>
   );
 }
@@ -198,36 +205,27 @@ function TextAssist() {
 
 export function VoiceRemoval({ compact = false }: { compact?: boolean }) {
   const p = useStore(s => s.project)!;
-  const [f, setF] = useState<number | null>(null);
-  const [stage, setStage] = useState('');
-  const [err, setErr] = useState('');
+  const job = useStore(s => s.voiceJob);
+  const [v, setV] = useState<typeof import('../app/voicejob') | null>(null);
+  useEffect(() => { import('../app/voicejob').then(setV); }, []);
+  if (!v) return null;
+  const mine = job && job.projectId === p.id ? job : undefined;
   const long = p.video?.audioMode === 'element';
-  const done = long ? !!p.video?.altAudioId : p.tracks.some(x => x.name === 'Background (no voices)' && p.clips.some(c => c.trackId === x.id));
-  const hasOrig = long || p.clips.some(c => p.tracks.find(x => x.id === c.trackId)?.kind === 'original');
-  if (!hasOrig && !done) return null;
-  const [t0, setT0] = useState(0);
-  const eta = f !== null && f > 0.03 && t0 ? ((performance.now() - t0) / 1000) * (1 - f) / f : null;
-  const run = async () => {
-    setErr(''); setF(0); setT0(performance.now());
-    store.set({ bgTask: 'Separating voices from the background' });
-    try {
-      const { removeOriginalVoices } = await import('../app/autoprep');
-      await removeOriginalVoices((s2, x) => { setStage(s2); setF(x); store.set({ bgTask: `${s2} ${Math.round(x * 100)}%` }); });
-      toast(t('Done: the original voices are removed. The original track is muted (unmute it in the mixer to compare).'), 'ok', 10000);
-    } catch (e) { if ((e as Error).name !== 'AbortError') setErr((e as Error).message); }
-    finally { setF(null); store.set({ bgTask: undefined }); }
-  };
+  const done = v.voiceRemovalDone();
+  if (!done && !mine && !v.voiceRemovalNeeded()) return null;
+  const f = mine?.running ? mine.f : null;
+  const eta = mine?.running && mine.f > 0.03 ? ((performance.now() - mine.startedAt) / 1000) * (1 - mine.f) / mine.f : null;
   return (
     <section class={compact ? '' : 'card'} data-testid="voice-removal">
       {!compact && <h3 style={{ margin: '0 0 6px' }}>🎚 {t('Background without the original voices')}</h3>}
       {done ? <div class="row small"><span class="check">✓</span> {long ? t('Ready: the background without voices plays instead of the film’s sound (in the editor and in the saved video).') : t('Ready: a “Background (no voices)” track replaces the original sound in your mix.')}
           {long && <Btn small onClick={() => edit('Restore the film sound', d => { if (d.video) d.video.altAudioId = undefined; })}>{t('Use the original sound again')}</Btn>}</div>
-        : f !== null ? <div class="row" style={{ gap: '10px' }}><ProgressRing f={f} size={34} stroke={4} /><div><b>{t(stage || 'Preparing')}</b> <span class="mono small">{Math.round(f * 100)}%{eta !== null ? ` · ~${eta < 90 ? Math.round(eta) + ' ' + t('s') : Math.round(eta / 60) + ' ' + t('min')}` : ''}</span><div class="small muted">{t('Runs in the background; you can keep working.')}</div></div></div>
+        : f !== null ? <div class="row" style={{ gap: '10px' }}><ProgressRing f={f} size={34} stroke={4} /><div><b>{t(mine!.stage || 'Preparing')}</b> <span class="mono small">{Math.round(f * 100)}%{eta !== null ? ` · ~${eta < 90 ? Math.round(eta) + ' ' + t('s') : Math.round(eta / 60) + ' ' + t('min')}` : ''}</span><div class="small muted">{t('Runs in the background; you can keep working.')}</div></div></div>
         : <>
           {!compact && <div class="muted small">{t('Removes the voices from the original sound and keeps music, steps and ambience, so only your voice-over is heard. The model downloads once (about 20–40 MB). Quality depends on the film; some voice residue or music loss is possible.')}</div>}
-          <div style={{ marginTop: compact ? 0 : '10px' }}><Btn kind={compact ? '' : 'primary'} data-testid="voice-removal-run" onClick={run}>{t('Remove the original voices')}</Btn></div>
+          <div style={{ marginTop: compact ? 0 : '10px' }}><Btn kind={compact ? '' : 'primary'} data-testid="voice-removal-run" onClick={() => v.runVoiceRemoval()}>{mine?.err ? t('Try again') : t('Remove the original voices')}</Btn></div>
         </>}
-      {err && <div class="hint" style={{ borderLeftColor: 'var(--err)', marginTop: '8px' }}>{err}</div>}
+      {mine?.err && <div class="hint" style={{ borderLeftColor: 'var(--err)', marginTop: '8px' }}>{mine.err}</div>}
     </section>
   );
 }
@@ -241,18 +239,82 @@ function overall(steps: AnalysisStep[]): number {
 export function RecordHint() {
   const [hide, setHide] = useState(() => { try { return localStorage.getItem('inkbeat.recHint') === '0'; } catch { return false; } });
   const p = useStore(s => s.project);
-  if (hide || !p) return null;
+  if (!p) return null;
   const close = () => { setHide(true); try { localStorage.setItem('inkbeat.recHint', '0'); } catch { } };
-  return (
-    <div class="rec-hint" data-testid="rec-hint">
+  const show = () => { setHide(false); try { localStorage.removeItem('inkbeat.recHint'); } catch { } };
+  return <>
+    {!hide && <div class="rec-hint" data-testid="rec-hint">
       <span class="rec-hint-step"><b>1</b> {t('Pick a line in the list')}</span>
       <span class="rec-hint-step"><b>2</b> {t('Press')} <span class="kbd rec">●</span> {t('or the key')} <span class="kbd">{keyName(getKeys().record)}</span></span>
       <span class="rec-hint-step"><b>3</b> {t('Speak with the video; the countdown helps you start')}</span>
       <span class="rec-hint-step"><b>4</b> {t('Stop with')} <span class="kbd">■</span> / {keyName(getKeys().stop)}</span>
       <span class="spacer" />
-      {p.takes.length > 0 && <Btn small kind="primary" onClick={() => store.set({ workspace: 'export' })}>{t('Finished?')} {t('Get the video')} →</Btn>}
       <Btn small icon title={t('Hide')} onClick={close}>✕</Btn>
+    </div>}
+    <StudioBar onHelp={hide ? show : undefined} />
+  </>;
+}
+
+function StudioBar({ onHelp }: { onHelp?: () => void }) {
+  const p = useStore(s => s.project)!;
+  useStore(s => s.saveState);
+  const hi = historyInfo();
+  const recorded = new Set(p.takes.map(x => x.cueId)).size;
+  const left = p.cues.length - recorded;
+  return (
+    <div class="studio-bar" data-testid="studio-bar">
+      <span class="studio-bar-group">
+        <Btn small icon disabled={!hi.canUndo} title={t('Undo')} data-testid="undo" onClick={undo}>↶</Btn>
+        <Btn small icon disabled={!hi.canRedo} title={t('Redo')} onClick={redo}>↷</Btn>
+      </span>
+      <span class="studio-bar-group" role="group" aria-label={t('Edit')}>
+        <Btn small data-testid="open-script" title={t('Correct the recognised text and the translation. Changes are saved by themselves.')} onClick={() => openSheet('script')}>✎ <span class="hide-phone">{t('Text of the lines')}</span></Btn>
+        <Btn small data-testid="open-timeline" title={t('Move, trim and split clips on the tracks.')} onClick={() => openSheet('timeline')}>✂ <span class="hide-phone">{t('Editing')}</span></Btn>
+        <Btn small data-testid="open-mixer" title={t('Volume, pan and effects of each track.')} onClick={() => openSheet('mixer')}>🎚 <span class="hide-phone">{t('Sound')}</span></Btn>
+        <Btn small data-testid="open-roles" title={t('Names of the characters found in the video and who voices them.')} onClick={() => openSheet('characters')}>🎭 <span class="hide-phone">{t('Roles')}</span></Btn>
+        {onHelp && <Btn small icon title={t('How to record')} onClick={onHelp}>?</Btn>}
+      </span>
+      <span class="spacer" />
+      <span class="small muted studio-bar-count" data-testid="studio-left">{p.cues.length ? (left > 0 ? `${recorded} / ${p.cues.length} ${t('recorded')}` : t('All lines are recorded')) : ''}</span>
+      <Btn small kind={left <= 0 && recorded > 0 ? 'primary' : ''} data-testid="studio-finish" onClick={() => store.set({ workspace: 'export' })}>{t('Get the video')} →</Btn>
     </div>
+  );
+}
+
+type Remark = { kind: 'error' | 'warning'; text: string; n: number; pos?: number; cueId?: string; clipId?: string };
+function remarksOf(p: Project): Remark[] {
+  const out: Remark[] = [];
+  const taken = new Set(p.takes.map(x => x.cueId));
+  const sorted = p.cues.slice().sort((a, b) => a.start - b.start);
+  const none = sorted.filter(c => !taken.has(c.id));
+  if (none.length && none.length < p.cues.length) out.push({ kind: 'warning', text: 'Lines without your voice (the original sound stays there)', n: none.length, pos: none[0].start, cueId: none[0].id });
+  const retake = sorted.filter(c => c.status === 'retake');
+  if (retake.length) out.push({ kind: 'warning', text: 'Lines marked for a new take', n: retake.length, pos: retake[0].start, cueId: retake[0].id });
+  let qc: QcIssue[] = [];
+  try { qc = runQc(p, {}); } catch { }
+  const missing = qc.filter(i => i.category === 'media' && i.severity === 'error');
+  if (missing.length) out.push({ kind: 'error', text: 'Files are missing from this computer — add them again', n: missing.length, pos: missing[0].pos, clipId: missing[0].clipId });
+  const off = qc.filter(i => i.category === 'sync');
+  if (off.length) out.push({ kind: 'warning', text: 'Takes moved away from their line', n: off.length, pos: off[0].pos, cueId: off[0].cueId });
+  return out;
+}
+
+function AutoCheck() {
+  const p = useStore(s => s.project)!;
+  const [list, setList] = useState<Remark[]>([]);
+  useEffect(() => { const id = setTimeout(() => setList(remarksOf(p)), 120); return () => clearTimeout(id); }, [p]);
+  const go = (r: Remark) => { store.set({ sel: { ...store.state.sel, cueId: r.cueId ?? store.state.sel.cueId, clipId: r.clipId }, workspace: 'studio', sheet: r.cueId ? undefined : 'timeline' }); if (r.pos !== undefined) import('../app/store').then(m => m.seek(r.pos!)); };
+  return (
+    <section class="card autocheck" data-testid="auto-check">
+      <div class="row" style={{ justifyContent: 'space-between' }}>
+        <b>{list.length ? `${t('Worth a look before saving')}` : `✓ ${t('Automatic check: no problems found')}`}</b>
+        <Btn small data-testid="open-qc" onClick={() => openSheet('qc')}>{t('Detailed check')}</Btn>
+      </div>
+      {list.length > 0 && <ul class="autocheck-list">
+        {list.map(r => <li class={`sev-${r.kind}`}><span>{r.kind === 'error' ? '⚠' : '•'} {t(r.text)}: <b>{r.n}</b></span>
+          {r.pos !== undefined && <Btn small onClick={() => go(r)}>{t('Show')} {formatClock(r.pos, p.sampleRate)} ↗</Btn>}</li>)}
+      </ul>}
+    </section>
   );
 }
 
@@ -317,7 +379,12 @@ export function SimpleExport() {
         </>}
         {done && <div class="export-done" data-testid="export-done"><span class="check big">✓</span> {done}</div>}
       </section>
-      <div class="small muted center">{t('More formats (stems, REAPER, actor packages):')} <a href="#" onClick={e => { e.preventDefault(); setUi('expert'); store.set({ workspace: 'export' }); }}>{t('all tools')}</a></div>
+      <AutoCheck />
+      <div class="row" style={{ justifyContent: 'center' }}>
+        <Btn data-testid="open-formats" onClick={() => openSheet('formats')}>⤓ {t('Other formats')}</Btn>
+        {p.subtitles.length > 0 && <Btn onClick={() => openSheet('subtitles')}>💬 {t('Subtitles')}</Btn>}
+        <Btn onClick={() => store.set({ workspace: 'studio' })}>← {t('Back to the voice-over')}</Btn>
+      </div>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { SettingsWindow, SettingsContent, UpdateButton } from './SettingsWindow';
 import { useEffect, useState } from 'preact/hooks';
-import { store, useStore, undo, redo, historyInfo, togglePlay, runtime, saveNow, importFiles, stopTake, startTake, seek, Workspace, setUi, closeToast } from '../app/store';
+import { store, useStore, undo, redo, historyInfo, togglePlay, runtime, saveNow, importFiles, stopTake, startTake, seek, Workspace, closeToast } from '../app/store';
 import { samplesToTimecode, FPS, formatClock } from '../core/time';
 import { byId } from '../core/model';
 import * as E from '../core/edit';
@@ -20,6 +20,7 @@ import { UpdateBanner } from './UpdateBanner';
 import { BackgroundTask, translateProgress } from './BackgroundTask';
 import { Stepper, Tour, SimpleHome, SimpleExport, RecordHint } from './Simple';
 import { Shortcuts } from './Shortcuts';
+import { SheetHost } from './Sheet';
 import { actionFor } from '../app/keymap';
 import { initUpdates } from '../app/updates';
 import { t } from './i18n';
@@ -131,7 +132,7 @@ export function App() {
   const needProject = !['home', 'projects', 'models', 'settings', 'help', 'lab'].includes(s.workspace);
   const hi = historyInfo();
   return (
-    <div class="app" data-layout={layout}
+    <div class="app" data-layout={layout} data-ws={s.workspace}
       onDragOver={e => { e.preventDefault(); setDrop(true); }} onDragLeave={e => { if (e.target === e.currentTarget) setDrop(false); }}
       onDrop={e => { e.preventDefault(); setDrop(false); const files = Array.from(e.dataTransfer?.files ?? []); if (files.length) importFiles(files); }}>
       <header class="topbar">
@@ -148,8 +149,7 @@ export function App() {
           {simple && <Btn small icon title={t('How it works')} data-testid="open-tour" onClick={() => store.set({ tour: true })}>?</Btn>}
           {!simple && <Btn small icon class="hide-phone" title={`${t('Keyboard shortcuts')} (?)`} data-testid="open-shortcuts" onClick={() => store.set({ shortcuts: true })}>⌨</Btn>}
           <UpdateButton />
-          <Btn small data-testid="open-settings" title={t('Settings of the whole program')} onClick={() => store.set({ settingsOpen: true })}>⚙ <span class="hide-phone">{t('Settings')}</span></Btn>
-          <Btn small data-testid="ui-mode" title={simple ? t('Show every tool: timeline, mixer, effects, QC…') : t('Back to the simple three steps')} onClick={() => setUi(simple ? 'expert' : 'simple')}>{simple ? '▦' : '✦'} <span class="hide-phone">{simple ? t('All tools') : t('Simple mode')}</span></Btn>
+          <Btn small data-testid="open-settings" title={t('Settings of the whole program')} onClick={() => store.set({ settingsOpen: true })}>⚙ <span class="hide-phone hide-tablet">{t('Settings')}</span></Btn>
         </span>
       </header>
       {!simple ? <nav class="tabs" role="tablist" onWheel={e => { const el = e.currentTarget as HTMLElement; if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { el.scrollLeft += e.deltaY; e.preventDefault(); } }}>
@@ -158,7 +158,7 @@ export function App() {
       <UpdateBanner />
       <main class="ws" key={s.workspace}>
         {needProject && !s.project ? <div class="empty"><p>{t('No project open.')}</p><Btn kind="primary" onClick={() => store.set({ workspace: simple ? 'home' : 'projects' })}>{simple ? t('Add a video') : t('Go to Projects')}</Btn></div> :
-          s.workspace === 'home' ? <SimpleHome /> :
+          s.workspace === 'home' || (simple && !['studio', 'export'].includes(s.workspace)) ? <SimpleHome /> :
           simple && s.workspace === 'export' ? <SimpleExport /> :
           simple && s.workspace === 'studio' ? <><RecordHint /><Studio /></> :
           s.workspace === 'projects' ? <Projects /> :
@@ -183,6 +183,7 @@ export function App() {
       {s.busy && <div class="busy"><div class="busy-card"><Spinner size={22} /><span>{translateProgress(s.busy)}</span></div></div>}
       <Tour />
       <Shortcuts />
+      <SheetHost />
       <SettingsWindow />
       {drop && <div class="drop-hint">{t('Drop video, audio or subtitle files to import')}</div>}
     </div>

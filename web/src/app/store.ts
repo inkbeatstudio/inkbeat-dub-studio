@@ -39,6 +39,8 @@ export interface AppState {
   shortcuts?: boolean;
   tour: boolean;
   settingsOpen?: boolean | string;
+  sheet?: Sheet;
+  voiceJob?: import('./voicejob').VoiceJob;
   /** Background speech recognition / translation (see app/textjob.ts). */
   textJob?: import('./textjob').TextJob;
   steps: AnalysisStep[];
@@ -52,6 +54,7 @@ export interface AppState {
   autoModes?: Record<string, import('../core/autowrite').AutoMode>;
 }
 
+export type Sheet = 'projects' | 'script' | 'timeline' | 'mixer' | 'formats' | 'qc' | 'characters' | 'subtitles';
 export type StepId = 'import' | 'decode' | 'speech' | 'voices' | 'scenes' | 'cues';
 export interface AnalysisStep { id: StepId; state: 'wait' | 'run' | 'done' | 'skip' | 'error'; f?: number; note?: string }
 
@@ -73,11 +76,13 @@ export const store = new AppStore({
   textScale: Number(params.get('scale')) || savedPrefs.textScale || 1,
   sel: {}, toasts: [], saveState: 'saved', zoom: 80, scroll: 0,
   mic: { open: false, label: '', simulated: false }, rec: { active: false }, unfinished: 0, embed: params.has('embed'), peaksV: 0, autoEdit: false,
-  ui: (params.get('ui') as 'simple' | 'expert') || (params.has('ws') || params.has('embed') ? 'expert' : savedPrefs.ui || 'simple'),
+  ui: params.get('ui') === 'expert' || params.has('ws') || params.has('embed') ? 'expert' : 'simple',
   tour: !savedPrefs.toured && params.get('tour') !== '0' && !params.has('ws') && !params.has('embed') && !params.has('ui'),
   steps: [],
 });
 if (store.state.ui === 'simple' && !params.has('ws')) store.state.workspace = 'home';
+
+export function autoJobsAllowed() { return params.has('autojobs') || !(navigator as Navigator & { webdriver?: boolean }).webdriver; }
 
 export function setStep(id: StepId, state: AnalysisStep['state'], f?: number, note?: string) {
   const steps = store.state.steps.map(x => x.id === id ? { ...x, state, f, note: note ?? x.note } : x);
@@ -151,7 +156,7 @@ export async function newProject(name: string, fps: FpsId = '25', template = 'fi
   p.settings = applyTemplate(p.settings, template);
   setProject(p);
   await saveNow();
-  store.set({ workspace: store.state.ui === 'simple' ? 'home' : 'studio', sel: {}, lastAuto: undefined, steps: [] });
+  store.set({ workspace: store.state.ui === 'simple' ? 'home' : 'studio', sel: {}, lastAuto: undefined, steps: [], sheet: undefined });
   await refreshProjects();
 }
 
@@ -164,7 +169,7 @@ export async function openProject(id: string) {
     const { project, rev, recoveredFrom } = await db.loadProject(id);
     for (const id2 of [...runtime.pcm.keys()]) runtime.dropPcm(id2);
     setProject(project);
-    store.set({ rev, saveState: 'saved', workspace: store.state.workspace === 'projects' ? 'studio' : store.state.workspace, sel: {} });
+    store.set({ rev, saveState: 'saved', workspace: store.state.workspace === 'projects' ? 'studio' : store.state.ui === 'simple' && store.state.workspace !== 'home' ? 'home' : store.state.workspace, sel: {}, sheet: undefined });
     if (recoveredFrom) toast(`Latest revision ${recoveredFrom} was damaged; opened revision ${rev}.`, 'warn', 9000);
     await db.kvSet('lastProject', id);
     await loadProjectMedia(project);
@@ -193,13 +198,24 @@ async function loadProjectMedia(p: Project) {
   if (missing) toast(`${missing} media file(s) missing from browser storage — relink by re-importing.`, 'warn', 8000);
 }
 
+export async function closeProject() {
+  if (store.state.rec.active) await stopTake();
+  runtime.stop();
+  await saveNow();
+  for (const id2 of [...runtime.pcm.keys()]) runtime.dropPcm(id2);
+  store.set({ project: null, workspace: store.state.ui === 'simple' ? 'home' : 'projects', videoUrl: undefined, sheet: undefined, sel: {}, steps: [], lastAuto: undefined });
+  history = null;
+  syncGraph();
+  await refreshProjects();
+}
+
 export async function deleteProject(id: string) {
   if (!db) return;
   const isOpen = store.state.project?.id === id;
   let mediaIds: string[] = [];
   try { mediaIds = (await db.loadProject(id)).project.media.map(m => m.id); } catch { }
   await db.deleteProject(id, mediaIds);
-  if (isOpen) { store.set({ project: null, workspace: 'projects', videoUrl: undefined }); history = null; }
+  if (isOpen) { store.set({ project: null, workspace: store.state.ui === 'simple' ? 'home' : 'projects', videoUrl: undefined, sheet: undefined }); history = null; }
   await refreshProjects();
 }
 
@@ -332,9 +348,8 @@ export async function runAutoPrepare() {
   try {
     store.set({ bgTask: 'Auto-preparing project…' });
     const r = await autoPrepare(undefined, s => store.set({ bgTask: s || 'Auto-preparing project…' }));
-    // The lines have no text yet: load the speech model now, so "Recognise the text" starts at once.
     const pj = store.state.project;
-    if (pj && pj.cues.length && pj.cues.every(c => !c.original.trim()) && !(navigator as Navigator & { webdriver?: boolean }).webdriver) import('./textjob').then(m => m.warmUpRecognition());
+    if (pj && autoJobsAllowed()) import('./textjob').then(m => m.autoAfterPrepare(pj.id));
     store.set({ lastAuto: { cues: store.state.project?.cues.length ?? 0, voices: r.speakers.k, scenes: r.sceneCuts.length, regions: r.speechRegions.length, sec: r.ms / 1000, projectId: store.state.project?.id ?? '' } });
     if (store.state.ui !== 'simple' || store.state.workspace !== 'home') toast(`${tr('Auto-prepare')}: ${r.speechRegions.length} ${tr('speech regions')}, ${r.cuesCreated ? r.cuesCreated + ' ' + tr('cues created') : r.cuesAligned + ' ' + tr('cues aligned')}, ${r.speakers.k} ${tr('voices')}, ${r.sceneCuts.length} ${tr('scene cuts')}`, 'ok', 9000);
     return r;

@@ -11,10 +11,12 @@ export interface AppPrefs {
   asrModel: 'auto' | 'whisper-tiny' | 'whisper-base' | 'whisper-small';
   translateAfterAsr: boolean;
   autoAnalyse: boolean;
+  autoText: boolean;
+  autoVoices: boolean;
   newProject: NewProjectDefaults;
 }
 export const DEFAULT_APP_PREFS: AppPrefs = {
-  mlDevice: 'auto', asrEngine: 'auto', asrModel: 'auto', translateAfterAsr: true, autoAnalyse: true,
+  mlDevice: 'auto', asrEngine: 'auto', asrModel: 'auto', translateAfterAsr: true, autoAnalyse: true, autoText: true, autoVoices: true,
   newProject: { preRollMs: 2000, postRollMs: 1000, beeps: true, countdown: true, loudnessProfile: 'ebu-r128', normalizeExport: true, recordFormat: 'wav24' },
 };
 const KEY = 'inkbeat.appPrefs';
