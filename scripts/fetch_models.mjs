@@ -37,7 +37,7 @@ for (const m of bundled) {
   console.log(`${m.id} (${m.repo})`);
   for (const f of m.files) {
     const rel = `${m.repo}/resolve/main/${f}`;
-    const dest = join(out, 'hf', ...rel.split('/'));
+    const dest = m.kind === 'ggml' ? join(out, 'ggml', f) : join(out, 'hf', ...rel.split('/'));
     if (!existsSync(dest) || statSync(dest).size === 0) await download(`https://huggingface.co/${rel}`, dest);
     const size = statSync(dest).size; total += size;
     manifest.files.push({ module: m.id, path: rel, size, sha256: await sha256(dest) });

@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { resolveAppUrl, mimeFor } = require('./paths');
 const { modelsDir, serveModel, dirSize } = require('./models');
+const { NativeAsr, findEngine } = require('./native-asr');
 
 const ORIGIN = 'app://studio';
 const RELEASES_URL = 'https://github.com/inkbeatstudio/inkbeat-dub-studio/releases/latest';
@@ -95,6 +96,22 @@ async function renderPdf(html) {
   } catch { return null; } finally { w.destroy(); }
 }
 ipcMain.handle('inkbeat:print-pdf', (_e, html) => renderPdf(html));
+let nativeAsr = null;
+function getNativeAsr() {
+  if (nativeAsr === null) {
+    const tag = { win32: 'win', darwin: 'mac', linux: 'linux' }[process.platform] + '-' + process.arch;
+    const res = app.isPackaged ? process.resourcesPath : path.join(__dirname, 'native-bin', tag);
+    const engine = findEngine(res, [BUNDLED_MODELS, MODELS?.dir].filter(Boolean));
+    nativeAsr = new NativeAsr(engine);
+  }
+  return nativeAsr;
+}
+ipcMain.handle('inkbeat:asr-native-info', () => getNativeAsr().info());
+ipcMain.handle('inkbeat:asr-native', async (_e, modelId, pcm, language) => {
+  if (!(pcm instanceof Float32Array) || pcm.length > 16000 * 600) throw new Error('bad audio');
+  return getNativeAsr().transcribe(String(modelId), pcm, String(language || ''));
+});
+app.on('will-quit', () => { try { nativeAsr?.stop(); } catch { } });
 ipcMain.handle('inkbeat:models-open', () => MODELS && shell.openPath(MODELS.dir));
 
 app.whenReady().then(async () => {
@@ -135,6 +152,11 @@ app.whenReady().then(async () => {
         const ok = await win.webContents.executeJavaScript("!!document.querySelector('#app *')").catch(() => false);
         if (ok && ML) {
           try {
+            if (process.env.INKBEAT_SELFTEST_NATIVE) {
+              const m = await win.webContents.executeJavaScript(`window.__inkbeatNativeSelftest(${JSON.stringify(process.env.INKBEAT_SELFTEST_NATIVE)})`);
+              console.log('selftest native:', JSON.stringify(m));
+              app.exit(m.recall >= 0.6 ? 0 : 7); return;
+            }
             if (process.env.INKBEAT_SELFTEST_MODULES === '1') {
               const m = await win.webContents.executeJavaScript('window.__inkbeatModulesSelftest()');
               console.log('selftest modules:', JSON.stringify(m), 'downloaded bytes', dirSize(MODELS.dir));

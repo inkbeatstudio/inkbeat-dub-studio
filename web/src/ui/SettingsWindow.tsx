@@ -111,6 +111,10 @@ function Recording() {
 
 function Text() {
   const prefs = usePrefs();
+  const desk = !!window.inkbeatDesktop?.nativeAsr;
+  const hasProject = !!useStore(s => s.project);
+  const [running, setRunning] = useState('');
+  const [result, setResult] = useState<{ id: string; label: string; s: number | null; error?: string }[] | null>(null);
   return <>
     <Row label={t('Accuracy of speech recognition')} hint={t('Auto picks by the power of this device.')}>
       <Select label="asr-default" value={prefs.asrModel} options={[['auto', t('Auto')], ['whisper-tiny', t('fast')], ['whisper-base', t('better')], ['whisper-small', t('best, slower')]]} onChange={v => setAppPrefs({ asrModel: v as AppPrefs['asrModel'] })} />
@@ -118,6 +122,19 @@ function Text() {
     <Row label={t('Translation')}><Toggle label={t('Translate English lines into Ukrainian right after recognition')} value={prefs.translateAfterAsr} onChange={v => setAppPrefs({ translateAfterAsr: v })} /></Row>
     <Row label={t('Computing')} hint={t('The processor is measured and reliable. The video card can be faster on some computers; check it with your video.')}>
       <Select label="ml-device" value={prefs.mlDevice === 'gpu' ? 'gpu' : 'auto'} options={[['auto', t('Processor, several threads (recommended)')], ['gpu', t('Video card (experimental, downloads ~200 MB more)')]]} onChange={v => setAppPrefs({ mlDevice: v as AppPrefs['mlDevice'] })} />
+    </Row>
+    {desk && <Row label={t('Recognition engine')} hint={t('The fast engine (whisper.cpp) comes with the desktop app; the built-in one is the fallback.')}>
+      <Select label="asr-engine" value={prefs.asrEngine} options={[['auto', t('Fast engine (recommended)')], ['wasm', t('Built-in engine')]]} onChange={v => setAppPrefs({ asrEngine: v as AppPrefs['asrEngine'] })} />
+    </Row>}
+    <Row label={t('Speed test')} hint={t('Recognises up to 8 lines of the open video in every available way and switches on the fastest.')}>
+      <Btn data-testid="speed-test" disabled={!!running || !hasProject} onClick={async () => {
+        setResult(null); setRunning(t('Starting…'));
+        try { const ml = await import('../app/ml'); setResult(await ml.speedTest((l, f) => setRunning(l ? `${t(l)} · ${Math.round(f * 100)}%` : ''))); }
+        catch (e) { setResult([{ id: 'x', label: (e as Error).message, s: null }]); }
+        finally { setRunning(''); }
+      }}>{running ? <><Spinner size={12} /> {running}</> : t('Check the speed')}</Btn>
+      {!hasProject && <div class="small muted">{t('Open a project with a video first.')}</div>}
+      {result && <table class="t small" data-testid="speed-result"><tbody>{result.map(r => <tr><td>{t(r.label)}</td><td class="mono">{r.s !== null ? `${r.s} ${t('s')}` : '—'}</td><td>{r.s !== null && result.filter(x => x.s !== null).every(x => x.s! >= r.s!) ? <span class="ok">✓ {t('switched on')}</span> : r.s === null && r.error ? <span class="muted">{r.error}</span> : ''}</td></tr>)}</tbody></table>}
     </Row>
     <div class="small muted">{t('The language of the original is detected automatically.')}</div>
   </>;

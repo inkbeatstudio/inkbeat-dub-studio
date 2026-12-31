@@ -44,3 +44,25 @@ export function assignChunks(w: PackWindow, chunks: TimedChunk[], windowSec: num
   }
   return { texts, ambiguous };
 }
+
+/** Cut a line's audio down to its speech (20 ms frames louder than −35 dB below the loudest frame and above
+ * −50 dBFS), keeping 0.25 s around it. Returns null when there is no speech at all (the line is not recognised). */
+export function trimToSpeech(x: Float32Array, rate: number, padSec = 0.25): Float32Array | null {
+  const hop = Math.max(1, Math.round(rate * 0.02)), n = Math.floor(x.length / hop);
+  if (!n) return null;
+  const db = new Float32Array(n);
+  let peak = -120;
+  for (let f = 0; f < n; f++) {
+    let e = 0; for (let i = f * hop; i < (f + 1) * hop; i++) e += x[i] * x[i];
+    db[f] = 10 * Math.log10(e / hop + 1e-12); if (db[f] > peak) peak = db[f];
+  }
+  const thr = Math.max(peak - 35, -50);
+  let a = -1, b = -1;
+  for (let f = 0; f < n; f++) if (db[f] >= thr) { if (a < 0) a = f; b = f; }
+  if (a < 0 || peak < -50) return null;
+  let voiced = 0; for (let f = a; f <= b; f++) if (db[f] >= thr) voiced++;
+  if (voiced * 0.02 < 0.12) return null;                                   // a click or a single bang, not speech
+  const pad = Math.round(padSec * rate);
+  const s = Math.max(0, a * hop - pad), e = Math.min(x.length, (b + 1) * hop + pad);
+  return s === 0 && e === x.length ? x : x.slice(s, e);
+}

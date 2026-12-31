@@ -49,3 +49,20 @@ describe('recognition cache key', () => {
     expect(audioKey(a)).not.toBe(audioKey(b.map((x, i) => i % 8 === 0 ? x + 0.1 : x)));
   });
 });
+
+import { trimToSpeech } from '../src/core/asrpack';
+describe('trimming lines to speech', () => {
+  const R = 16000;
+  const tone = (sec: number, amp: number) => Float32Array.from({ length: sec * R }, (_, i) => amp * Math.sin(i * 0.2));
+  const cat = (...xs: Float32Array[]) => { const o = new Float32Array(xs.reduce((n, x) => n + x.length, 0)); let k = 0; for (const x of xs) { o.set(x, k); k += x.length; } return o; };
+  it('cuts long silence around speech, keeps 0.25 s', () => {
+    const y = trimToSpeech(cat(tone(2, 0.0002), tone(1, 0.3), tone(3, 0.0002)), R)!;
+    expect(y.length / R).toBeGreaterThan(1.4); expect(y.length / R).toBeLessThan(1.6);
+  });
+  it('no speech or a single click → null; full-length speech is returned as is', () => {
+    expect(trimToSpeech(tone(2, 0.00005), R)).toBeNull();
+    const click = tone(2, 0); click[16000] = 0.9;
+    expect(trimToSpeech(click, R)).toBeNull();
+    const sp = tone(2, 0.3); expect(trimToSpeech(sp, R)).toBe(sp);
+  });
+});

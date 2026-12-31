@@ -71,3 +71,7 @@ Copyright (c) 2012-2025 Telecom Paris / GPAC. https://github.com/gpac/mp4box.js/
 ## Spleeter pretrained models — MIT (Deezer Research). ONNX export by sherpa-onnx (k2-fsa) — Apache-2.0
 Downloaded on demand only after the user clicks "Remove the original voices"; cached in the browser/app storage.
 Hennequin et al., Spleeter: a fast and efficient music source separation tool with pre-trained models, JOSS 5(50):2154, 2020.
+
+## whisper.cpp (desktop app: fast speech-recognition engine)
+- Source: https://github.com/ggml-org/whisper.cpp (v1.9.6), built from source in CI. License: MIT, Copyright (c) 2023-2026 The ggml authors. The license text ships next to the engine (`whisper/LICENSE-whisper.cpp.txt`).
+- Models: `ggml-tiny-q8_0.bin`, `ggml-base-q8_0.bin`, `ggml-small-q8_0.bin` from https://huggingface.co/ggerganov/whisper.cpp (MIT); converted from OpenAI Whisper weights (Apache-2.0).
