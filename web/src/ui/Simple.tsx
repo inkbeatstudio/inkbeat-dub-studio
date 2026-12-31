@@ -162,54 +162,35 @@ export function SimpleHome() {
   );
 }
 
-type TStep = { label: string; state: 'wait' | 'run' | 'done' | 'error'; f?: number };
 function TextAssist() {
   const p = useStore(s => s.project)!;
   const lang = useStore(s => s.lang);
+  const job = useStore(s => s.textJob);
   const [translate, setTranslate] = useState(lang === 'uk');
-  const [model, setModel] = useState('whisper-tiny');
-  useEffect(() => { Promise.all([import('../app/device'), import('../app/ml'), import('../app/appprefs')]).then(([d, ml, ap]) => { const a = ap.getAppPrefs(); setTranslate(t => t && a.translateAfterAsr); if (a.asrModel !== 'auto') setModel(a.asrModel); else d.detectDevice().then(x => setModel(ml.defaultAsr(x.tier))); }).catch(() => {}); }, []);
-  const [steps, setSteps] = useState<TStep[] | null>(null);
-  const [err, setErr] = useState('');
+  const [model, setModel] = useState('whisper-base');
+  useEffect(() => { Promise.all([import('../app/ml'), import('../app/appprefs')]).then(([ml, ap]) => { const a = ap.getAppPrefs(); setTranslate(t => t && a.translateAfterAsr); setModel(a.asrModel !== 'auto' ? a.asrModel : ml.defaultAsr('standard')); }).catch(() => {}); }, []);
+  const mine = job && job.projectId === p.id ? job : undefined;
   const empty = p.cues.length > 0 && p.cues.every(c => !c.original.trim() && !c.translation.trim());
-  if (!empty && !steps) return null;
-  const run = async () => {
-    const ml = await import('../app/ml');
-    const asr = ml.MODEL_REGISTRY.find(m => m.id === model) ?? ml.MODEL_REGISTRY.find(m => m.id === 'whisper-tiny')!, mt = ml.MODEL_REGISTRY.find(m => m.task === 'translate')!;
-    const have = await ml.consentedModels();
-    const plan: [string, () => Promise<unknown>][] = [];
-    const st: TStep[] = [];
-    const upd = (i: number, x: Partial<TStep>) => { st[i] = { ...st[i], ...x }; setSteps([...st]); };
-    const add = (label: string, fn: (on: (f: number) => void) => Promise<unknown>) => { const i = st.length; st.push({ label, state: 'wait' }); plan.push([label, async () => { upd(i, { state: 'run', f: 0 }); await fn(f => upd(i, { f })); upd(i, { state: 'done', f: 1 }); }]); };
-    if (!have.includes(asr.id)) add('Downloading speech recognition (once)', on => ml.downloadModel(asr, (_s, f) => on(f)));
-    add('Recognising the lines', on => ml.transcribeCues(asr, '', (_s, f) => on(f)));
-    if (translate) {
-      if (!have.includes(mt.id)) add('Downloading the translator (once)', on => ml.downloadModel(mt, (_s, f) => on(f)));
-      add('Translating to Ukrainian', on => ml.translateCues(mt, (_s, f) => on(f)));
-    }
-    setSteps([...st]); setErr('');
-    for (const [, fn] of plan) {
-      try { await fn(); }
-      catch (e) { const i = st.findIndex(x => x.state === 'run'); if (i >= 0) upd(i, { state: 'error' }); setErr((e as Error).message); return; }
-    }
-    toast(t('Text added to the lines. Please check it — automatic recognition makes mistakes.'), 'ok', 9000);
-  };
+  if (!empty && !mine) return null;
+  const filled = p.cues.filter(c => c.original.trim()).length;
   return (
     <section class="card" data-testid="text-assist">
       <h3 style={{ margin: '0 0 6px' }}>✨ {t('Get the text of the lines')}</h3>
-      {!steps ? <>
-        <div class="muted small">{t('The program can listen to the lines and write them down in their language (it is detected automatically) and translate English lines. The model downloads once and then works offline.')}</div>
+      {!mine ? <>
+        <div class="muted small">{t('The program listens to the lines and writes them down in their language (it is detected automatically) and translates English lines. Works without internet.')}</div>
         <label class="row small" style={{ marginTop: '8px', gap: '6px' }}>{t('Accuracy')}:
           <select data-testid="text-assist-model" value={model} onChange={e => setModel((e.target as HTMLSelectElement).value)}>
-            <option value="whisper-tiny">{t('fast')} (~45 MB)</option><option value="whisper-base">{t('better')} (~80 MB)</option><option value="whisper-small">{t('best, slower')} (~250 MB)</option>
+            <option value="whisper-tiny">{t('fast')}</option><option value="whisper-base">{t('better (recommended)')}</option><option value="whisper-small">{t('best, slower')}</option>
           </select></label>
         <label class="row small" style={{ marginTop: '8px', gap: '6px' }}><input type="checkbox" checked={translate} onChange={e => setTranslate((e.target as HTMLInputElement).checked)} /> {t('also translate English lines to Ukrainian')}</label>
-        <div style={{ marginTop: '10px' }}><AsyncBtn kind="primary" data-testid="text-assist-run" onClick={run}>{t('Recognise the text')}</AsyncBtn></div>
+        <div style={{ marginTop: '10px' }}><AsyncBtn kind="primary" data-testid="text-assist-run" onClick={() => import('../app/textjob').then(m => m.startTextJob(model, translate))}>{t('Recognise the text')}</AsyncBtn></div>
       </> : <>
-        <ol class="steplist">{steps.map(x => <li class={`steplist-item ${x.state}`}>
+        <ol class="steplist">{mine.steps.map(x => <li class={`steplist-item ${x.state}`}>
           <span class="steplist-icon">{x.state === 'done' ? <span class="check">✓</span> : x.state === 'run' ? <ProgressRing f={x.f ?? 0} size={22} /> : x.state === 'error' ? '!' : '○'}</span>
           <span class="steplist-label">{t(x.label)}</span><span class="steplist-val mono">{x.state === 'run' ? `${Math.round((x.f ?? 0) * 100)}%` : ''}</span></li>)}</ol>
-        {err && <div class="hint" style={{ borderLeftColor: 'var(--err)' }}>{err}<div style={{ marginTop: '6px' }}><Btn small onClick={() => setSteps(null)}>{t('Back')}</Btn></div></div>}
+        {mine.running && <div class="small muted" data-testid="text-assist-live">{t('Lines with text')}: {filled} / {p.cues.length}. {t('You can start dubbing now — the text appears on the lines as it is ready.')}</div>}
+        {!mine.running && mine.done !== undefined && <div class="small muted">{t('Done in')} {Math.round(mine.done / 1000)} {t('s')}</div>}
+        {mine.err && <div class="hint" style={{ borderLeftColor: 'var(--err)' }}>{mine.err}<div style={{ marginTop: '6px' }}><Btn small onClick={() => import('../app/textjob').then(m => m.clearTextJob())}>{t('Back')}</Btn></div></div>}
       </>}
     </section>
   );
