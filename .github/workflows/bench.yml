@@ -29,7 +29,7 @@ jobs:
         shell: bash
         run: |
           (node scripts/serve.mjs 8799 > /dev/null 2>&1 &) ; sleep 2
-          python tests/bench/bench_pipeline.py --film=/tmp/film30.mp4 | tee /tmp/browser.json
+          python tests/bench/bench_pipeline.py --film=/tmp/film30.mp4 --serve-dir=dist | tee /tmp/browser.json
           echo "::notice title=Browser, $(nproc) cores::$(tail -1 /tmp/browser.json | cut -c1-900)"
       - name: Cache the models shipped with the installer
         uses: actions/cache@v4
