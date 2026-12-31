@@ -116,8 +116,8 @@ function Text() {
       <Select label="asr-default" value={prefs.asrModel} options={[['auto', t('Auto')], ['whisper-tiny', t('fast')], ['whisper-base', t('better')], ['whisper-small', t('best, slower')]]} onChange={v => setAppPrefs({ asrModel: v as AppPrefs['asrModel'] })} />
     </Row>
     <Row label={t('Translation')}><Toggle label={t('Translate English lines into Ukrainian right after recognition')} value={prefs.translateAfterAsr} onChange={v => setAppPrefs({ translateAfterAsr: v })} /></Row>
-    <Row label={t('Computing')} hint={t('The video card is faster when the computer has one; the processor always works.')}>
-      <Select label="ml-device" value={prefs.mlDevice} options={[['auto', t('Auto (video card if available)')], ['gpu', t('Video card')], ['cpu', t('Processor only')]]} onChange={v => setAppPrefs({ mlDevice: v as AppPrefs['mlDevice'] })} />
+    <Row label={t('Computing')} hint={t('The processor is measured and reliable. The video card can be faster on some computers; check it with your video.')}>
+      <Select label="ml-device" value={prefs.mlDevice === 'gpu' ? 'gpu' : 'auto'} options={[['auto', t('Processor, several threads (recommended)')], ['gpu', t('Video card (experimental, downloads ~200 MB more)')]]} onChange={v => setAppPrefs({ mlDevice: v as AppPrefs['mlDevice'] })} />
     </Row>
     <div class="small muted">{t('The language of the original is detected automatically.')}</div>
   </>;

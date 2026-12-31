@@ -33,7 +33,14 @@ export function assignChunks(w: PackWindow, chunks: TimedChunk[], windowSec: num
     if (!ov.length || ov[0].o <= 0) continue;
     if (ov[1] && ov[1].o > 0.25 && ov[1].o > 0.3 * dur) { ambiguous.add(ov[0].id); ambiguous.add(ov[1].id); continue; }
     const t = c.text.trim(); if (!t) continue;
-    texts.set(ov[0].id, texts.has(ov[0].id) ? `${texts.get(ov[0].id)} ${t}` : t);
+    const prev = texts.get(ov[0].id);
+    const norm = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    if (prev && norm(prev).endsWith(norm(t))) continue;
+    texts.set(ov[0].id, prev ? `${prev} ${t}` : t);
+  }
+  for (const it of w.items) {
+    const tx = texts.get(it.id);
+    if (tx && tx.replace(/\s+/g, '').length > 25 * Math.max(0.5, it.end - it.start) + 10) { ambiguous.add(it.id); texts.delete(it.id); }
   }
   return { texts, ambiguous };
 }

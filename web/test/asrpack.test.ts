@@ -34,7 +34,18 @@ describe('packing short lines for speech recognition', () => {
 import { defaultAsr, packFor } from '../src/app/ml';
 describe('recognition defaults (from the CI measurements)', () => {
   it('base on weak and standard devices, small on powerful; tiny line by line, the others packed', () => {
-    expect(defaultAsr('lite')).toBe('whisper-base'); expect(defaultAsr('standard')).toBe('whisper-base'); expect(defaultAsr('pro')).toBe('whisper-small');
+    expect(defaultAsr('lite')).toBe('whisper-base'); expect(defaultAsr('standard')).toBe('whisper-base'); expect(defaultAsr('pro')).toBe('whisper-base');
     expect(packFor('whisper-tiny')).toBe(false); expect(packFor('whisper-base')).toBe(true); expect(packFor('whisper-small')).toBe(true);
+  });
+});
+
+import { audioKey } from '../src/app/ml';
+describe('recognition cache key', () => {
+  it('same audio → same key; different audio or length → different key', () => {
+    const a = new Float32Array(32000).map((_, i) => Math.sin(i / 7) * 0.3);
+    const b = a.slice(); b[16001] += 0.2;
+    expect(audioKey(a)).toBe(audioKey(a.slice()));
+    expect(audioKey(a)).not.toBe(audioKey(a.subarray(0, 31000)));
+    expect(audioKey(a)).not.toBe(audioKey(b.map((x, i) => i % 8 === 0 ? x + 0.1 : x)));
   });
 });

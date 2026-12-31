@@ -96,12 +96,29 @@ async def main():
             for mode in ["pack", "single"]:
                 await page.evaluate("window.__inkbeat.store.state.project.cues.forEach(c => { c.original = '' })")
                 r = await page.evaluate("""async (pack) => { const ml = await window.__inkbeat.ml(); const e = ml.MODEL_REGISTRY.find(m => m.id === 'whisper-base');
-                    const t0 = performance.now(); await ml.transcribeCues(e, '', undefined, { pack }); const ms = performance.now() - t0;
+                    const t0 = performance.now(); await ml.transcribeCues(e, '', undefined, { pack, cache: false }); const ms = performance.now() - t0;
                     return { ms: Math.round(ms), stats: ml.lastAsrStats, cues: window.__inkbeat.store.state.project.cues.slice().sort((a,b)=>a.start-b.start).map(c => c.original) }; }""", mode == "pack")
                 rc = [recall(TRUTH[i], r["cues"][i]) for i in range(4)]
                 report[f"asr_{mode}"] = {"ms": r["ms"], "stats": r["stats"], "mean_recall": sum(rc) / 4, "cues": r["cues"]}
         except Exception as e:
             report["asr_pack_error"] = str(e)[:300]
+        try:
+            await page.evaluate("""() => { const p = window.__inkbeat.store.state.project; const base = p.cues.slice(0, 4);
+                for (let k = 1; k < 9; k++) for (const c of base) p.cues.push({ ...c, id: c.id + '_x' + k, number: p.cues.length + 1 }); }""")
+            bench = {}
+            for name, pack, cache, workers in [("base_1_copy", True, False, 1), ("base_parallel_auto", True, False, 0), ("base_line_by_line_1_copy", False, False, 1), ("base_cached", True, True, 0)]:
+                if name == "base_cached":
+                    await page.evaluate("window.__inkbeat.store.state.project.cues.forEach(c => { c.original = '' })")
+                    await page.evaluate("""async () => { const ml = await window.__inkbeat.ml(); await ml.transcribeCues(ml.MODEL_REGISTRY.find(m => m.id === 'whisper-base'), '', undefined, { pack: true }); }""")
+                await page.evaluate("window.__inkbeat.store.state.project.cues.forEach(c => { c.original = '' })")
+                r = await page.evaluate("""async ([pack, cache, workers]) => { const ml = await window.__inkbeat.ml(); const e = ml.MODEL_REGISTRY.find(m => m.id === 'whisper-base');
+                    const t0 = performance.now(); await ml.transcribeCues(e, '', undefined, { pack, cache, workers: workers || undefined }); return { ms: Math.round(performance.now() - t0), stats: ml.lastAsrStats, cores: navigator.hardwareConcurrency,
+                    filled: window.__inkbeat.store.state.project.cues.filter(c => c.original.trim()).length, lines: window.__inkbeat.store.state.project.cues.length }; }""", [pack, cache, workers])
+                bench[name] = r
+            report["bench36"] = bench
+            await page.evaluate("() => { const p = window.__inkbeat.store.state.project; p.cues = p.cues.filter(c => !c.id.includes('_x')); }")
+        except Exception as e:
+            report["bench36_error"] = str(e)[:300]
         try:
             await page.click("[data-testid=tab-models]")
             report["download_s"]["whisper-small"] = await download(page, "whisper-small", 1500)

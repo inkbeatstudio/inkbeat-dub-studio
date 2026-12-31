@@ -39,6 +39,8 @@ export interface AppState {
   shortcuts?: boolean;
   tour: boolean;
   settingsOpen?: boolean | string;
+  /** Background speech recognition / translation (see app/textjob.ts). */
+  textJob?: import('./textjob').TextJob;
   steps: AnalysisStep[];
   lastAuto?: { cues: number; voices: number; scenes: number; regions: number; sec: number; projectId: string };
   storage?: { usage: number; quota: number; persisted: boolean } | null;
@@ -330,6 +332,9 @@ export async function runAutoPrepare() {
   try {
     store.set({ bgTask: 'Auto-preparing project…' });
     const r = await autoPrepare(undefined, s => store.set({ bgTask: s || 'Auto-preparing project…' }));
+    // The lines have no text yet: load the speech model now, so "Recognise the text" starts at once.
+    const pj = store.state.project;
+    if (pj && pj.cues.length && pj.cues.every(c => !c.original.trim()) && !(navigator as Navigator & { webdriver?: boolean }).webdriver) import('./textjob').then(m => m.warmUpRecognition());
     store.set({ lastAuto: { cues: store.state.project?.cues.length ?? 0, voices: r.speakers.k, scenes: r.sceneCuts.length, regions: r.speechRegions.length, sec: r.ms / 1000, projectId: store.state.project?.id ?? '' } });
     if (store.state.ui !== 'simple' || store.state.workspace !== 'home') toast(`${tr('Auto-prepare')}: ${r.speechRegions.length} ${tr('speech regions')}, ${r.cuesCreated ? r.cuesCreated + ' ' + tr('cues created') : r.cuesAligned + ' ' + tr('cues aligned')}, ${r.speakers.k} ${tr('voices')}, ${r.sceneCuts.length} ${tr('scene cuts')}`, 'ok', 9000);
     return r;
