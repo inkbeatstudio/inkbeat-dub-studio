@@ -50,6 +50,7 @@ function poolOf(n: number): Worker[] {
   while (extra.length < n - 1) extra.push(makeWorker(currentPlan?.threads));
   return [getWorker(), ...extra.slice(0, n - 1)];
 }
+export function releasePoolNow() { if (idleTimer) clearTimeout(idleTimer); idleTimer = null; for (const w of extra) w.terminate(); extra = []; }
 function releasePoolLater() {
   if (idleTimer) clearTimeout(idleTimer);
   idleTimer = setTimeout(() => { for (const w of extra) w.terminate(); extra = []; }, 120000);
@@ -340,6 +341,17 @@ export async function translateCues(entry: ModelEntry, onProgress?: (s: string, 
   const r = await call({ type: 'translate', model: entry.hf, device: 'wasm', dtype: entry.dtype, items }, [], onProgress);
   let n = 0;
   edit('MT: translate cues', d => { n = applyTexts(d, r.items.map((x: any) => ({ cueId: x.id, text: x.text })), 'translation', `MT (${entry.id}) — adapt & approve`); });
+  return n;
+}
+
+export async function translateSome(entry: ModelEntry, ids: string[]): Promise<number> {
+  await ensure(entry);
+  const p = store.state.project!; const want = new Set(ids);
+  const items = p.cues.filter(c => want.has(c.id) && c.original.trim() && !c.translation.trim()).map(c => ({ id: c.id, text: c.original }));
+  if (!items.length) return 0;
+  const r = await call({ type: 'translate', model: entry.hf, device: 'wasm', dtype: entry.dtype, items }, []);
+  let n = 0;
+  edit('MT: translate cues', d => { n = applyTexts(d, r.items.map((x: any) => ({ cueId: x.id, text: x.text })), 'translation', `MT (${entry.id}) — adapt & approve`); }, 'asr-run');
   return n;
 }
 

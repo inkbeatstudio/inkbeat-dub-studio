@@ -2,6 +2,7 @@ import type { AnalysisResult } from '../engine/analysis.worker';
 import { regionsFromProbabilities, SILERO_FRAME } from '../core/silero';
 import type { VadRegion } from '../core/vad';
 import { analysisWorkers, classify } from './device';
+import { planRanges, separationWorkers, TimeRange } from '../core/parallel';
 
 export type { AnalysisResult };
 export interface AnalysisJob { promise: Promise<AnalysisResult>; pause(): void; resume(): void; cancel(): void; workers: () => number }
@@ -154,3 +155,96 @@ export const startThumbs = (blob: Blob, times: number[]) =>
 
 export const startSeparationLong = (blob: Blob, onProgress?: (stage: string, f: number) => void) =>
   single<{ blob: Blob; codec: string; seconds: number }>({ type: 'separateLong', blob, wasmUrl: new URL('ib_engine.wasm', location.href).href, ortPath: new URL('ort/', location.href).href, models: modelUrls() }, 'separatedFile', m => ({ blob: m.blob as Blob, codec: m.codec as string, seconds: m.seconds as number }), onProgress);
+
+type Chunk = { data: ArrayBuffer; ts: number; dur: number; key: boolean };
+
+function multi<R>(ranges: TimeRange[], make: (r: TimeRange) => [Record<string, unknown>, Transferable[]], want: string, onProgress?: (stage: string, f: number) => void) {
+  const tasks: Task[] = [];
+  const fr = ranges.map(() => 0);
+  const share = ranges.map(r => (Math.min(r.to, r.end) - r.from) || 1);
+  const total = share.reduce((a, b) => a + b, 0);
+  let cancelled = false, rej: (e: Error) => void = () => {};
+  const one = (i: number, onSeparating?: () => void) => {
+    const t = new Task(); tasks.push(t); if (cancelled) t.post({ type: 'cancel' });
+    const [msg, tr] = make(ranges[i]);
+    return t.run<Record<string, unknown>>(msg, tr, (s, f) => {
+      if (/^Separating/.test(s)) { onSeparating?.(); onSeparating = undefined; fr[i] = f; onProgress?.(s, fr.reduce((a, x, k) => a + x * share[k], 0) / total); }
+      else if (i === 0) onProgress?.(s, f);
+    }, want) as Promise<R>;
+  };
+  const inner = (async () => {
+    let ready: () => void = () => {};
+    const separating = new Promise<void>(r => { ready = r; });
+    const p0 = one(0, () => ready());
+    await Promise.race([separating, p0]);
+    return Promise.all([p0, ...ranges.slice(1).map((_, k) => one(k + 1))]);
+  })();
+  const promise = new Promise<R[]>((resolve, reject) => {
+    rej = reject;
+    inner.then(resolve, reject);
+  }).finally(() => tasks.forEach(t => t.kill()));
+  return {
+    promise,
+    pause: () => tasks.forEach(t => t.post({ type: 'pause' })),
+    resume: () => tasks.forEach(t => t.post({ type: 'resume' })),
+    cancel: () => { cancelled = true; tasks.forEach(t => t.post({ type: 'cancel' })); setTimeout(() => rej(new DOMException('Analysis cancelled', 'AbortError')), 1500); },
+  };
+}
+
+async function deviceForSeparation(durationSec: number) {
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent);
+  return separationWorkers({ cores: nav.hardwareConcurrency || 2, memoryGb: nav.deviceMemory, mobile, durationSec });
+}
+
+export async function separationCodec(): Promise<'aac' | 'opus'> {
+  const ok = await AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 160000 }).then(r => !!r.supported).catch(() => false);
+  return ok ? 'aac' : 'opus';
+}
+
+export async function startSeparationParallel(blob: Blob, durationSec: number, onProgress?: (stage: string, f: number) => void, workers?: number) {
+  const n = workers ?? await deviceForSeparation(durationSec);
+  if (n <= 1 || typeof AudioEncoder === 'undefined') return { ...startSeparationLong(blob, onProgress), workers: 1 };
+  const codec = await separationCodec();
+  const frame = codec === 'aac' ? 1024 : 960;
+  const ranges = planRanges(durationSec, n, frame, 48000);
+  const common = { blob, codec, frame, wasmUrl: new URL('ib_engine.wasm', location.href).href, ortPath: new URL('ort/', location.href).href, models: modelUrls() };
+  const job = multi<{ chunks: Chunk[]; meta?: EncodedAudioChunkMetadata }>(ranges, r => [{ type: 'separateRange', ...common, base: r.base, from: r.from, to: Number.isFinite(r.to) ? r.to : 1e9, end: r.end }, []], 'separatedRange', onProgress);
+  const promise = job.promise.then(async parts => {
+    const { Muxer, ArrayBufferTarget } = await import('mp4-muxer');
+    const target = new ArrayBufferTarget();
+    const mux = new Muxer({ target, audio: { codec, numberOfChannels: 2, sampleRate: 48000 }, fastStart: 'in-memory', firstTimestampBehavior: 'offset' });
+    const meta = parts.find(p => p.meta)?.meta;
+    let last = -1, seconds = 0, first = true;
+    for (const p of parts) for (const c of p.chunks) {
+      if (c.ts <= last) continue;
+      mux.addAudioChunkRaw(new Uint8Array(c.data), c.key ? 'key' : 'delta', c.ts, c.dur, first ? meta : undefined);
+      first = false; last = c.ts; seconds = (c.ts + c.dur) / 1e6;
+    }
+    mux.finalize();
+    return { blob: new Blob([target.buffer], { type: 'audio/mp4' }), codec, seconds };
+  });
+  return { promise, pause: job.pause, resume: job.resume, cancel: job.cancel, workers: n };
+}
+
+export async function startSeparationParallelPcm(L: Float32Array, R: Float32Array, rate: number, onProgress?: (stage: string, f: number) => void, workers?: number) {
+  const dur = L.length / rate;
+  const n = workers ?? await deviceForSeparation(dur);
+  if (n <= 1) return { ...startSeparation(L, R, rate, onProgress), workers: 1 };
+  const ranges = planRanges(dur, n, 1, rate);
+  const base = new URL('.', location.href).href;
+  const idx = (s: number) => Math.min(L.length, Math.round(s * rate));
+  const job = multi<{ L: Float32Array; R: Float32Array }>(ranges, r => {
+    const l = L.slice(idx(r.base), idx(r.end)), rr = R.slice(idx(r.base), idx(r.end));
+    return [{ type: 'separate', L: l, R: rr, rate, wasmUrl: base + 'ib_engine.wasm', ortPath: base + 'ort/', models: modelUrls() }, [l.buffer, rr.buffer]];
+  }, 'separated', onProgress);
+  const promise = job.promise.then(parts => {
+    const oL = new Float32Array(L.length), oR = new Float32Array(R.length);
+    parts.forEach((p, i) => {
+      const r = ranges[i], a = idx(r.from), b = Number.isFinite(r.to) ? idx(r.to) : L.length, off = a - idx(r.base);
+      oL.set(p.L.subarray(off, off + (b - a)), a); oR.set(p.R.subarray(off, off + (b - a)), a);
+    });
+    return [oL, oR] as [Float32Array, Float32Array];
+  });
+  return { promise, pause: job.pause, resume: job.resume, cancel: job.cancel, workers: n };
+}

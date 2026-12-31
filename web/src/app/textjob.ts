@@ -19,11 +19,33 @@ export async function startTextJob(modelId: string, translate: boolean, auto = f
   const bg = (label: string, f: number) => store.set({ bgTask: `${t(label)} ${Math.round(f * 100)}%` });
   try {
     upd(0, { state: 'run', f: 0 });
-    await ml.transcribeCues(asr, '', (_s, f) => { upd(0, { f }); bg('Recognising the lines', f); });
+    let asrDone = false, mtErr: Error | null = null;
+    const alongside = translate && await ml.nativeAvailable(asr.id);
+    const pid = p.id;
+    const todo = () => { const q = store.state.project; return q && q.id === pid ? q.cues.filter(c => c.original.trim() && !c.translation.trim()).map(c => c.id) : []; };
+    const mtProgress = () => { const q = store.state.project; if (!q) return; const has = q.cues.filter(c => c.original.trim()); upd(1, { state: 'run', f: has.length ? has.filter(c => c.translation.trim()).length / has.length : 0 }); };
+    const mtLoop = translate ? (async () => {
+      while (!mtErr) {
+        const ids = todo();
+        if (!ids.length && asrDone) break;
+        if (!asrDone && !alongside) { await new Promise(r => setTimeout(r, 500)); continue; }
+        if (ids.length >= 8 || (asrDone && ids.length)) {
+          const sent = ids.slice(0, 48);
+          let n = 0;
+          try { n = await ml.translateSome(mt, sent); } catch (e) { mtErr = e as Error; break; }
+          mtProgress();
+          if (asrDone) bg('Translating to Ukrainian', store.state.textJob?.steps[1]?.f ?? 0);
+          if (!n) break;
+        } else await new Promise(r => setTimeout(r, 1200));
+      }
+    })() : Promise.resolve();
+    try {
+      await ml.transcribeCues(asr, '', (_s, f) => { upd(0, { f }); bg('Recognising the lines', f); });
+    } finally { asrDone = true; }
     upd(0, { state: 'done', f: 1 });
     if (translate) {
-      upd(1, { state: 'run', f: 0 });
-      await ml.translateCues(mt, (_s, f) => { upd(1, { f }); bg('Translating to Ukrainian', f); });
+      await mtLoop;
+      if (mtErr) throw mtErr;
       upd(1, { state: 'done', f: 1 });
     }
     const cur = store.state.textJob;

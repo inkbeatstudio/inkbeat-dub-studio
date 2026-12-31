@@ -85,6 +85,7 @@ export class StreamResampler {
   private readonly ratio: number;
   constructor(private w: IbWasm, private from: number, private to = 16000) { this.ratio = from / to; }
   push(x: Float32Array) {
+    if (this.from === this.to) { if (x.length) { this.parts.push(x); this.total += x.length; } return; }
     this.queue.push(x); this.queued += x.length;
     if (this.queued > this.from * 10) this.run(false);
   }
@@ -95,6 +96,7 @@ export class StreamResampler {
     this.pend = n; this.queue = []; this.queued = 0;
   }
   private run(final: boolean) {
+    if (this.from === this.to) return;
     this.gather();
     const avail = this.inBase + this.pend.length;
     const gEnd = final ? Math.floor(avail / this.ratio + 1e-9) : Math.floor((avail - 40) / this.ratio);
@@ -125,21 +127,30 @@ export class StreamResampler {
   }
 }
 
-export function audioStream(blob: Blob, t: DemuxTrack, w: IbWasm, rate: number) {
+export function audioStream(blob: Blob, t: DemuxTrack, w: IbWasm, rate: number, startSec = 0) {
   const cfg: AudioDecoderConfig = { codec: t.codec, sampleRate: t.sampleRate ?? 48000, numberOfChannels: t.channels ?? 2, description: t.description };
   const rs = [new StreamResampler(w, cfg.sampleRate, rate), new StreamResampler(w, cfg.sampleRate, rate)];
+  let skipUntil = startSec > 0 ? startSec : -1;
   let error: Error | null = null, ended = false, wake: (() => void) | null = null;
   const poke = () => { if (wake) { const f = wake; wake = null; f(); } };
   const dec = new AudioDecoder({
     output: a => {
       const n = a.numberOfFrames, ch = a.numberOfChannels, tmp = new Float32Array(n);
-      for (let c = 0; c < 2; c++) { a.copyTo(tmp, { planeIndex: Math.min(c, ch - 1), format: 'f32-planar' }); rs[c].push(tmp.slice()); }
+      let from = 0;
+      if (skipUntil >= 0) {
+        from = Math.max(0, Math.round((skipUntil - a.timestamp / 1e6) * a.sampleRate));
+        if (from >= n) { a.close(); poke(); return; }
+        skipUntil = -1;
+      }
+      for (let c = 0; c < 2; c++) { a.copyTo(tmp, { planeIndex: Math.min(c, ch - 1), format: 'f32-planar' }); rs[c].push(tmp.slice(from)); }
       a.close(); poke();
     },
     error: e => { error = e as Error; poke(); },
   });
   dec.configure(cfg);
-  const it = readSamples(blob, t.samples);
+  let first = 0;
+  if (startSec > 0) { while (first < t.samples.length && t.samples[first].time + t.samples[first].dur < startSec - 0.1) first++; }
+  const it = readSamples(blob, first ? t.samples.slice(first) : t.samples);
   const fill = async (need: number) => {
     while (!ended && rs[0].available() < need) {
       if (error) throw error;

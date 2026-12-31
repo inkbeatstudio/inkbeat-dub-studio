@@ -36,9 +36,12 @@ export function* renderBlocks(w: IbWasm, p: Project, pcm: PcmProvider, start: nu
     const g = buildGraph(p, opt);
     for (const c of g.clips) { if (ids.has(c.mediaId)) continue; const data = pcm(c.mediaId); if (data) ids.set(c.mediaId, eng.loadBuffer(data)); }
     applyGraph(eng, g, id => ids.get(id));
+    const tail = p.sampleRate * 12;
+    const active = g.clips.filter(c => !c.muted && ids.has(c.mediaId)).map(c => [c.start, c.start + c.length + tail] as [number, number]);
+    const busy = (a: number, b: number) => active.some(([s0, e0]) => s0 < b && e0 > a);
     for (let o = 0; o < end - start; o += block) {
       const n = Math.min(block, end - start - o);
-      yield { channels: eng.render(start + o, n), offset: o };
+      yield { channels: busy(start + o, start + o + n) ? eng.render(start + o, n) : [new Float32Array(n), new Float32Array(n)], offset: o };
     }
   } finally { eng.destroy(); }
 }

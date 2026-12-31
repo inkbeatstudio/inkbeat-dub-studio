@@ -5,9 +5,10 @@ import { assignChunks } from '../src/core/asrpack';
 describe('parallel recognition plan', () => {
   it('uses several model copies on multi-core devices, respects memory, keeps one core free', () => {
     expect(planParallel({ cores: 2, isolated: false, modelMb: 80 })).toEqual({ workers: 2, threads: 1 });
-    expect(planParallel({ cores: 8, isolated: true, modelMb: 80 })).toEqual({ workers: 4, threads: 1 });
-    expect(planParallel({ cores: 8, isolated: false, modelMb: 80 })).toEqual({ workers: 4, threads: 1 });
-    expect(planParallel({ cores: 16, isolated: true, modelMb: 80 })).toEqual({ workers: 4, threads: 3 });
+    expect(planParallel({ cores: 8, isolated: true, modelMb: 80 })).toEqual({ workers: 2, threads: 3 });
+    expect(planParallel({ cores: 8, isolated: false, modelMb: 80 })).toEqual({ workers: 2, threads: 1 });
+    expect(planParallel({ cores: 8, isolated: false, modelMb: 250 })).toEqual({ workers: 1, threads: 1 });
+    expect(planParallel({ cores: 16, isolated: true, modelMb: 80 })).toEqual({ workers: 2, threads: 4 });
     expect(planParallel({ cores: 4, isolated: true, modelMb: 80 })).toEqual({ workers: 2, threads: 1 });
     expect(planParallel({ cores: 8, isolated: false, memoryGb: 2, modelMb: 250 }).workers).toBe(1);
   });

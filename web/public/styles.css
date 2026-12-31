@@ -414,3 +414,5 @@ table.t input, table.t select, table.t textarea { min-height: 28px; padding: 3px
 .app[data-layout="phone"] .rec-hint .rec-hint-step:nth-child(n+3) { display: none; }
 .app[data-layout="phone"] .rec-hint { padding: 6px 8px; gap: 4px 10px; }
 .app[data-layout="phone"] .studio-bar [data-testid=studio-finish] { margin-left: auto; }
+[data-testid=script-table] tbody tr { content-visibility: auto; contain-intrinsic-size: auto 96px; }
+.cuelist > * { content-visibility: auto; contain-intrinsic-size: auto 50px; }

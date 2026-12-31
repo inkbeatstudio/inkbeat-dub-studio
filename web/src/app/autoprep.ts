@@ -10,7 +10,7 @@ import { msToSamples } from '../core/time';
 import * as E from '../core/edit';
 import type { Analysis } from '../engine/wasm';
 import { originalReference } from './process';
-import { startAnalysis, AnalysisJob, startSceneScan, startAudioDecode, startSeparation, startSeparationLong } from './analysisClient';
+import { startAnalysis, AnalysisJob, startSceneScan, startAudioDecode, startSeparationParallel, startSeparationParallelPcm } from './analysisClient';
 import { DEFAULT_POLICY, ProcessingPolicy } from './device';
 
 export let currentJob: AnalysisJob | null = null;
@@ -319,8 +319,8 @@ export async function removeOriginalVoices(onProgress?: (stage: string, f: numbe
   if ((!orig || !pcm) && p.video?.audioMode === 'element') {
     const blob = await getMediaBlob(p.video.mediaId);
     if (!blob) throw new Error('The video file is not available — open it again (Media → Relink).');
-    const res = await tracked(audioJobs, startSeparationLong(blob, onProgress));
     const vm = byId(p.media, p.video.mediaId);
+    const res = await tracked(audioJobs, await startSeparationParallel(blob, vm?.durationSec ?? 0, onProgress));
     const asset: MediaAsset = { id: uid(), name: `${(vm?.name ?? 'film').replace(/\.[^.]+$/, '')}_background.m4a`, kind: 'audio', mime: 'audio/mp4', size: res.blob.size, sampleRate: 48000, channels: 2, frames: 0, durationSec: res.seconds, source: 'process', parentId: p.video.mediaId, createdAt: new Date().toISOString(), note: `Spleeter 2-stems, processed in parts (${res.codec}); plays instead of the film's sound` };
     await storeMedia(asset, res.blob);
     edit('Remove original voices', d => { E.addMedia(d, asset); if (d.video) d.video.altAudioId = asset.id; });
@@ -329,7 +329,7 @@ export async function removeOriginalVoices(onProgress?: (stage: string, f: numbe
   }
   if (!orig || !pcm) throw new Error('The original sound is not loaded.');
   const L = pcm[0].subarray(orig.srcOffset, orig.srcOffset + orig.length), R = (pcm[1] ?? pcm[0]).subarray(orig.srcOffset, orig.srcOffset + orig.length);
-  const job = startSeparation(L, R, p.sampleRate, onProgress);
+  const job = await startSeparationParallelPcm(L, R, p.sampleRate, onProgress);
   const [bl, br] = await tracked(audioJobs, job);
   const r = p.sampleRate;
   const bytes = encodeWav([bl, br], r, 'float32', { description: 'Background without original voices (Spleeter 2-stems)' });

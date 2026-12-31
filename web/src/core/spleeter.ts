@@ -44,6 +44,35 @@ export function istftAdd(re: Float32Array, im: Float32Array, f0: number, n: numb
   }
 }
 
+export function stft2(xl: Float32Array, xr: Float32Array, f0: number, n: number): [{ re: Float32Array; im: Float32Array }, { re: Float32Array; im: Float32Array }] {
+  const lre = new Float32Array(n * NB), lim = new Float32Array(n * NB), rre = new Float32Array(n * NB), rim = new Float32Array(n * NB);
+  const zr = new Float32Array(NFFT), zi = new Float32Array(NFFT);
+  for (let f = 0; f < n; f++) {
+    const o = (f0 + f) * HOP;
+    for (let i = 0; i < NFFT; i++) { const j = o + i; if (j < xl.length) { zr[i] = xl[j] * win[i]; zi[i] = xr[j] * win[i]; } else { zr[i] = 0; zi[i] = 0; } }
+    fft(zr, zi);
+    const b = f * NB;
+    for (let k = 0; k < NB; k++) {
+      const m = k === 0 ? 0 : NFFT - k;
+      lre[b + k] = (zr[k] + zr[m]) * 0.5; lim[b + k] = (zi[k] - zi[m]) * 0.5;
+      rre[b + k] = (zi[k] + zi[m]) * 0.5; rim[b + k] = (zr[m] - zr[k]) * 0.5;
+    }
+  }
+  return [{ re: lre, im: lim }, { re: rre, im: rim }];
+}
+
+export function istft2Add(l: { re: Float32Array; im: Float32Array }, r: { re: Float32Array; im: Float32Array }, f0: number, n: number, yl: Float32Array, yr: Float32Array, wsum: Float32Array) {
+  const zr = new Float32Array(NFFT), zi = new Float32Array(NFFT);
+  for (let f = 0; f < n; f++) {
+    const b = f * NB;
+    for (let k = 0; k < NB; k++) { zr[k] = l.re[b + k] - r.im[b + k]; zi[k] = l.im[b + k] + r.re[b + k]; }
+    for (let k = NB; k < NFFT; k++) { const q = b + NFFT - k; zr[k] = l.re[q] + r.im[q]; zi[k] = r.re[q] - l.im[q]; }
+    fft(zr, zi, true);
+    const o = (f0 + f) * HOP;
+    for (let i = 0; i < NFFT; i++) { const j = o + i; if (j < yl.length) { yl[j] += zr[i] * win[i]; yr[j] += zi[i] * win[i]; wsum[j] += win[i] * win[i]; } }
+  }
+}
+
 export interface SpleeterModels { vocals: OrtSession & { inputNames?: string[]; outputNames?: string[] }; accompaniment: OrtSession & { inputNames?: string[]; outputNames?: string[] } }
 
 async function maskChunk(ort: OrtLike, m: SpleeterModels, sl: { re: Float32Array; im: Float32Array }, sr: { re: Float32Array; im: Float32Array }, n: number) {
@@ -83,11 +112,11 @@ export class SpleeterStream {
     while (this.bl.length > 0) { const n = Math.min(T, Math.ceil(this.bl.length / HOP)); await this.chunk(n, this.bl.length <= T * HOP); }
   }
   private async chunk(n: number, last: boolean) {
-    const sl = stft(this.bl, 0, n), sr = stft(this.br, 0, n);
+    const [sl, sr] = stft2(this.bl, this.br, 0, n);
     await maskChunk(this.ort, this.m, sl, sr, n);
     const len = n * HOP + NFFT;
-    const ol = new Float32Array(len), or = new Float32Array(len), ws = new Float32Array(len), ws2 = new Float32Array(len);
-    istftAdd(sl.re, sl.im, 0, n, ol, ws); istftAdd(sr.re, sr.im, 0, n, or, ws2);
+    const ol = new Float32Array(len), or = new Float32Array(len), ws = new Float32Array(len);
+    istft2Add(sl, sr, 0, n, ol, or, ws);
     for (let i = 0; i < NFFT; i++) { ol[i] += this.tl[i]; or[i] += this.tr[i]; ws[i] += this.tw[i]; }
     const done = last ? Math.min(len, this.pushed - this.emitted) : n * HOP;
     const el = new Float32Array(done), er = new Float32Array(done);

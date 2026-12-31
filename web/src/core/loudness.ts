@@ -16,7 +16,7 @@ class Biquad {
 }
 
 class TruePeak {
-  private hist: Float32Array; private pos = 0; peak = 0;
+  peak = 0;
   private static taps = (() => {
     const N = 12, P = 4, t: Float32Array[] = [];
     for (let p = 1; p < P; p++) {
@@ -30,17 +30,26 @@ class TruePeak {
     }
     return t;
   })();
-  constructor() { this.hist = new Float32Array(24); }
-  private quiet = 0;
-  push(x: number) {
-    this.hist[this.pos] = x; this.pos = (this.pos + 1) % 24;
-    const a = Math.abs(x); if (a > this.peak) this.peak = a;
-    if (a * 2 < this.peak) { if (++this.quiet > 24) return; } else this.quiet = 0;
-    for (const row of TruePeak.taps) {
-      let y = 0;
-      for (let k = 0; k < 24; k++) y += row[k] * this.hist[(this.pos + k) % 24];
-      const ay = Math.abs(y); if (ay > this.peak) this.peak = ay;
+  private static l1 = Math.max(...TruePeak.taps.map(r => r.reduce((n, v) => n + Math.abs(v), 0)));
+  private tail = new Float32Array(23);
+  pushBlock(x: Float32Array) {
+    const n = x.length, H = 23;
+    const buf = new Float32Array(H + n); buf.set(this.tail); buf.set(x, H);
+    let peak = this.peak;
+    for (let i = 0; i < n; i++) { const a = Math.abs(x[i]); if (a > peak) peak = a; }
+    const [r1, r2, r3] = TruePeak.taps, L1 = TruePeak.l1, S = 256;
+    for (let s0 = 0; s0 < n; s0 += S) {
+      const s1 = Math.min(n, s0 + S);
+      let m = 0; for (let j = s0; j < s1 + H; j++) { const a = Math.abs(buf[j]); if (a > m) m = a; }
+      if (m * L1 <= peak) continue;
+      for (let i = s0; i < s1; i++) {
+        let y1 = 0, y2 = 0, y3 = 0;
+        for (let k = 0; k < 24; k++) { const v = buf[i + k]; y1 += r1[k] * v; y2 += r2[k] * v; y3 += r3[k] * v; }
+        const a = Math.max(Math.abs(y1), Math.abs(y2), Math.abs(y3)); if (a > peak) peak = a;
+      }
     }
+    this.peak = peak;
+    this.tail = buf.slice(n, n + H);
   }
 }
 
@@ -59,13 +68,12 @@ export class LoudnessMeter {
   }
   push(ch: Float32Array[]) {
     const n = ch[0].length;
+    if (this.withTruePeak) for (let c = 0; c < ch.length; c++) this.tp[c].pushBlock(ch[c]);
     for (let i = 0; i < n; i++) {
       let e = 0;
       for (let c = 0; c < ch.length; c++) {
-        const x = ch[c][i];
-        const y = this.fl[c][1].run(this.fl[c][0].run(x));
+        const y = this.fl[c][1].run(this.fl[c][0].run(ch[c][i]));
         e += y * y;
-        if (this.withTruePeak) this.tp[c].push(x);
       }
       this.subSum += e; this.subN++;
       if (this.subN === this.subLen) {
@@ -94,19 +102,24 @@ export function normalisationPlan(measuredLufs: number, measuredTpDb: number, ta
 export class LookaheadLimiter {
   private la: number; private bufL: Float32Array; private bufR: Float32Array; private w = 0; private filled = 0;
   private env = 1; private readonly rel: number; private readonly g: number; private readonly ceil: number;
-  private peaks: Float32Array;
+  private qi: Float64Array; private qv: Float32Array; private qh = 0; private qt = 0; private t = 0;
+  engaged = false;
   constructor(fs: number, gainDb: number, ceilingDb: number, lookaheadMs = 5, releaseMs = 120) {
     this.la = Math.max(1, Math.round(fs * lookaheadMs / 1000));
-    this.bufL = new Float32Array(this.la); this.bufR = new Float32Array(this.la); this.peaks = new Float32Array(this.la);
+    this.bufL = new Float32Array(this.la); this.bufR = new Float32Array(this.la); this.qi = new Float64Array(this.la + 1); this.qv = new Float32Array(this.la + 1);
     this.rel = Math.exp(-1 / (fs * releaseMs / 1000)); this.g = 10 ** (gainDb / 20); this.ceil = 10 ** (ceilingDb / 20);
   }
   process(L: Float32Array, R: Float32Array) {
     for (let i = 0; i < L.length; i++) {
       const l = L[i] * this.g, r = R[i] * this.g;
       const pk = Math.max(Math.abs(l), Math.abs(r));
-      this.peaks[this.w] = pk;
-      let mx = 0; for (let k = 0; k < this.la; k++) if (this.peaks[k] > mx) mx = this.peaks[k];
+      const Q = this.la + 1, t = this.t++;
+      while (this.qt !== this.qh && this.qv[(this.qt - 1 + Q) % Q] <= pk) this.qt = (this.qt - 1 + Q) % Q;
+      this.qi[this.qt] = t; this.qv[this.qt] = pk; this.qt = (this.qt + 1) % Q;
+      while (this.qi[this.qh] <= t - this.la) this.qh = (this.qh + 1) % Q;
+      const mx = this.qv[this.qh];
       const need = mx > this.ceil ? this.ceil / mx : 1;
+      if (need < 1) this.engaged = true;
       this.env = need < this.env ? need : need + (this.env - need) * this.rel;
       const ol = this.bufL[this.w], or = this.bufR[this.w];
       this.bufL[this.w] = l; this.bufR[this.w] = r; this.w = (this.w + 1) % this.la;
@@ -144,5 +157,5 @@ export class StreamNormaliser {
     return out;
   }
   drain(): [Float32Array, Float32Array] { const z = new Float32Array(this.lim.latency()); return this.process(z, z.slice()); }
-  report() { return { after: this.meter.integrated(), truePeakDb: this.meter.truePeakDb() }; }
+  report() { return { after: this.meter.integrated(), truePeakDb: this.meter.truePeakDb(), limited: this.lim.engaged }; }
 }

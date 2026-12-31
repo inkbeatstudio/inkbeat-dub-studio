@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { separateBackground, stft, istftAdd, HOP, SpleeterStream } from '../src/core/spleeter';
+import { separateBackground, stft, istftAdd, stft2, istft2Add, HOP, SpleeterStream } from '../src/core/spleeter';
 
 class Tensor { constructor(public type: string, public data: Float32Array, public dims: number[]) {} }
 const ort = { Tensor, InferenceSession: { create: async () => { throw new Error('unused'); } } } as any;
@@ -32,5 +32,19 @@ describe('Spleeter pipeline (mock models)', () => {
     expect(out.length).toBe(n);
     let md = 0; for (let i = 8192; i < n - 8192; i++) md = Math.max(md, Math.abs(out[i] - L[i]));
     expect(md).toBeLessThan(1e-3);
+  });
+  it('both channels in one FFT give the same spectra and the same reconstruction as one FFT per channel', () => {
+    const n = 12, len = n * HOP + 4096;
+    const a = new Float32Array(len).map((_, i) => Math.sin(i * 0.013) + 0.3 * Math.sin(i * 0.31));
+    const b = new Float32Array(len).map((_, i) => 0.5 * Math.cos(i * 0.007) - 0.2 * Math.sin(i * 0.9));
+    const [pl, pr] = stft2(a, b, 0, n), sl = stft(a, 0, n), sr = stft(b, 0, n);
+    let e = 0; for (let i = 0; i < sl.re.length; i++) e = Math.max(e, Math.abs(pl.re[i] - sl.re[i]), Math.abs(pl.im[i] - sl.im[i]), Math.abs(pr.re[i] - sr.re[i]), Math.abs(pr.im[i] - sr.im[i]));
+    expect(e).toBeLessThan(1e-3);
+    const yl = new Float32Array(len), yr = new Float32Array(len), w = new Float32Array(len);
+    istft2Add(pl, pr, 0, n, yl, yr, w);
+    const zl = new Float32Array(len), zr = new Float32Array(len), w1 = new Float32Array(len), w2 = new Float32Array(len);
+    istftAdd(sl.re, sl.im, 0, n, zl, w1); istftAdd(sr.re, sr.im, 0, n, zr, w2);
+    let d = 0; for (let i = 0; i < len; i++) d = Math.max(d, Math.abs(yl[i] - zl[i]), Math.abs(yr[i] - zr[i]), Math.abs(w[i] - w1[i]));
+    expect(d).toBeLessThan(1e-4);
   });
 });
