@@ -37,3 +37,28 @@ jobs:
           print('::notice title=ML online report::' + json.dumps(short, ensure_ascii=False).replace('%', '%25').replace('\n', ' '))
           PY
           exit $code
+      - name: Speech set (36 distinct lines) for the speed benchmark
+        if: always()
+        run: python tests/bench/make_speech_set.py /tmp/speech_set
+      - name: Benchmark — built-in engine in the browser (as on phones and the web)
+        if: always()
+        run: |
+          node scripts/serve.mjs 8766 > /dev/null 2>&1 &
+          sleep 2
+          python tests/bench/bench_asr.py --url=http://127.0.0.1:8766/ --set=/tmp/speech_set --configs=base_single1,base_pack1,base_par,tiny_pack_par,small_par --out=bench_wasm.json
+          echo "::notice title=Benchmark built-in (36 lines)::$(python -c "import json;r=json.load(open('bench_wasm.json'));print(json.dumps({k:{'s':v['s'],'recall':v['recall'],'workers':(v['stats'] or {}).get('workers')} for k,v in r.items()}))")"
+      - name: Cache the native recognition engine
+        if: always()
+        uses: actions/cache@v4
+        with:
+          path: desktop/native-bin
+          key: whisper-v1.9.6-${{ runner.os }}-${{ hashFiles('scripts/build_whisper.sh') }}
+      - name: Benchmark — fast engine whisper.cpp (as in the desktop app)
+        if: always()
+        run: |
+          test -f desktop/native-bin/linux-x64/whisper/whisper-server || bash scripts/build_whisper.sh linux-x64
+          mkdir -p /tmp/ggml
+          for m in tiny base small; do curl -sL -o /tmp/ggml/ggml-$m-q8_0.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$m-q8_0.bin; done
+          S=desktop/native-bin/linux-x64/whisper/whisper-server
+          for m in tiny base small; do python tests/bench/bench_native.py --server=$S --model=/tmp/ggml/ggml-$m-q8_0.bin --set=/tmp/speech_set --servers=1 --threads=$(( $(nproc) - 1 )) --modes=pack | tee -a bench_native.txt; done
+          echo "::notice title=Benchmark fast engine (36 lines)::$(cut -c1-220 bench_native.txt | tr '\n' ' ')"

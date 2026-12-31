@@ -16,5 +16,9 @@ contextBridge.exposeInMainWorld('inkbeatDesktop', {
   modelsInfo: () => ipcRenderer.invoke('inkbeat:models-info'),
   openModels: () => ipcRenderer.invoke('inkbeat:models-open'),
   printPdf: (html) => ipcRenderer.invoke('inkbeat:print-pdf', String(html)),
+  nativeAsr: {
+    info: () => ipcRenderer.invoke('inkbeat:asr-native-info'),
+    transcribe: (modelId, pcm, language) => ipcRenderer.invoke('inkbeat:asr-native', modelId, pcm, language),
+  },
   modelHost: 'app://studio/__hf/',
 });

@@ -1,6 +1,7 @@
 import { t as tr } from '../ui/i18n';
 import { OverallProgress } from '../core/progress';
 import { planParallel, splitBalanced, ParallelPlan } from '../core/parallel';
+import { packItems, buildWindow, assignChunks, trimToSpeech } from '../core/asrpack';
 import { store, runtime, edit, toast, getKv, setKv } from './store';
 import { byId, Project } from '../core/model';
 import { mixToMono } from '../core/vad';
@@ -10,10 +11,10 @@ import * as E from '../core/edit';
 import type { Tier } from './device';
 
 export type MlTask = 'asr' | 'translate' | 'speaker';
-export interface ModelEntry { id: string; task: MlTask; hf: string; approxMb: number; tiers: Tier[]; license: string; note: string; dtype: string }
+export interface ModelEntry { id: string; task: MlTask; hf: string; approxMb: number; tiers: Tier[]; license: string; note: string; dtype: string | Record<string, string> }
 
 export const MODEL_REGISTRY: ModelEntry[] = [
-  { id: 'whisper-tiny', task: 'asr', hf: 'onnx-community/whisper-tiny', approxMb: 45, tiers: ['lite', 'standard', 'pro'], license: 'Apache-2.0 (openai/whisper-tiny)', note: 'Fastest, lowest accuracy; multilingual. Checked in a real browser (CI): loads, transcribes', dtype: 'q8' },
+  { id: 'whisper-tiny', task: 'asr', hf: 'onnx-community/whisper-tiny', approxMb: 70, tiers: ['lite', 'standard', 'pro'], license: 'Apache-2.0 (openai/whisper-tiny)', note: 'Fastest, lowest accuracy; multilingual. Checked in a real browser (CI): loads, transcribes', dtype: { encoder_model: 'fp32', decoder_model_merged: 'q8' } },
   { id: 'whisper-base', task: 'asr', hf: 'onnx-community/whisper-base', approxMb: 80, tiers: ['standard', 'pro'], license: 'Apache-2.0 (openai/whisper-base)', note: 'Balanced', dtype: 'q8' },
   { id: 'whisper-small', task: 'asr', hf: 'onnx-community/whisper-small', approxMb: 250, tiers: ['pro'], license: 'Apache-2.0 (openai/whisper-small)', note: 'Best quality here; slow on weak devices', dtype: 'q8' },
   { id: 'opus-mt-en-uk', task: 'translate', hf: 'Xenova/opus-mt-en-uk', approxMb: 110, tiers: ['standard', 'pro'], license: 'Apache-2.0 (Helsinki-NLP/opus-mt-en-uk)', note: 'English → Ukrainian. Checked in a real browser (CI): loads, translates', dtype: 'q8' },
@@ -21,7 +22,7 @@ export const MODEL_REGISTRY: ModelEntry[] = [
 ];
 
 export function defaultAsr(_tier: 'lite' | 'standard' | 'pro'): string { return 'whisper-base'; }
-export const packFor = (id: string) => id !== 'whisper-tiny';
+export const packFor = (_id: string) => true;
 
 let worker: Worker | null = null;
 const listeners = new Set<(m: any) => void>();
@@ -158,7 +159,7 @@ export async function mlSelftest(asrIds: string[] = ['whisper-tiny']): Promise<{
   const mt = MODEL_REGISTRY.find(m => m.id === 'opus-mt-en-uk')!;
   const asr: Record<string, string> = {};
   for (const id of asrIds) {
-    const e = MODEL_REGISTRY.find(m => m.id === id)!;
+    const e = MODEL_REGISTRY.find(m => m.id === id); if (!e) continue;
     const pcm = new Float32Array(32000).map((_, i) => 0.3 * Math.sin(2 * Math.PI * 220 * i / 16000) * Math.sin(Math.PI * i / 32000));
     const t0 = performance.now();
     const a = await call({ type: 'asr', model: e.hf, device: 'wasm', dtype: e.dtype, language: 'en', items: [{ id: 'x', pcm }] }, [pcm.buffer]);
@@ -169,9 +170,9 @@ export async function mlSelftest(asrIds: string[] = ['whisper-tiny']): Promise<{
   return { asr, translation: String(t.items[0]?.text ?? ''), isolated: !!(globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated, ms };
 }
 
-export let lastAsrStats: { windows: number; retried: number; lines: number; ms: number; threads: number; workers?: number } | null = null;
+export let lastAsrStats: { windows: number; retried: number; lines: number; ms: number; threads: number; workers?: number; engine?: string } | null = null;
 
-export async function transcribeCues(entry: ModelEntry, language: string, onProgress?: (s: string, f: number) => void, opts: { pack?: boolean; cache?: boolean; budget?: boolean; workers?: number } = {}): Promise<number> {
+export async function transcribeCues(entry: ModelEntry, language: string, onProgress?: (s: string, f: number) => void, opts: { pack?: boolean; cache?: boolean; budget?: boolean; workers?: number; engine?: 'native' | 'wasm'; trim?: boolean } = {}): Promise<number> {
   await ensure(entry);
   const p = store.state.project!; const items: { id: string; pcm: Float32Array }[] = [];
   const long = p.clips.some(c => byId(p.tracks, c.trackId)?.kind === 'original') ? null : await longFilmAudio(p);
@@ -180,7 +181,9 @@ export async function transcribeCues(entry: ModelEntry, language: string, onProg
   const cached: { cueId: string; text: string }[] = [];
   const keys = new Map<string, string>();
   for (const c of order) if (!c.original.trim()) {
-    const a = cueAudio(p, c.id, long); if (!a || a.length <= 1600) continue;
+    const raw = cueAudio(p, c.id, long); if (!raw || raw.length <= 1600) continue;
+    // Only the speech is recognised: silence around it is cut, lines without speech are skipped.
+    const a = opts.trim === false ? raw : trimToSpeech(raw, 16000); if (!a) continue;
     const k = `${entry.id}:${language}:${audioKey(a)}`; keys.set(c.id, k);
     if (cache[k] !== undefined) cached.push({ cueId: c.id, text: cache[k] }); else items.push({ id: c.id, pcm: a });
   }
@@ -190,33 +193,143 @@ export async function transcribeCues(entry: ModelEntry, language: string, onProg
   // Lines recognised before (same audio, same model) come from the cache at once.
   if (cached.length) edit('ASR: transcribe cues', d => { n += applyTexts(d, cached.map(x => ({ cueId: x.cueId, text: cleanTranscript(x.text) })), 'original', label); }, 'asr-run');
   if (items.length) {
-    const rt = await runtimeFor(entry);
     // Text appears on the lines as each part is recognised (one undo step for the whole run).
     const onPartial = (got: { id: string; text: string }[]) => {
       if (!store.state.project) return;
       edit('ASR: transcribe cues', d => { n += applyTexts(d, got.map(x => ({ cueId: x.id, text: cleanTranscript(x.text) })).filter(x => !byId(d.cues, x.cueId)?.original.trim()), 'original', label); }, 'asr-run');
       for (const x of got) { const k = keys.get(x.id); if (k) cache[k] = x.text; }
     };
-    // Several copies of the model on different parts of the film at once (see core/parallel.ts).
-    const plan = opts.workers ? { workers: opts.workers, threads: 1 } : await recognitionPlan(entry);
-    currentPlan = plan;
-    const groups = splitBalanced(items, Math.min(plan.workers, Math.max(1, Math.floor(items.length / 4))), i => i.pcm.length);
-    const pool = poolOf(groups.length);
-    const sizes = groups.map(g => g.reduce((n, i) => n + i.pcm.length, 0)), total = sizes.reduce((a, b) => a + b, 0) || 1;
-    const fs = groups.map(() => 0); let stage = 'ASR';
-    const results = await Promise.all(groups.map((g, k) => call(
-      { type: 'asr', model: entry.hf, device: rt.device, dtype: rt.dtype, language, items: g, pack: opts.pack ?? packFor(entry.id), budget: opts.budget },
-      g.map(i => i.pcm.buffer),
-      (st, f) => { fs[k] = f; stage = st; onProgress?.(stage, fs.reduce((n, x, j) => n + x * sizes[j], 0) / total); },
-      onPartial, pool[k])));
-    releasePoolLater();
-    const st = results.map(r => r.stats).filter(Boolean);
-    lastAsrStats = st.length ? { windows: st.reduce((n, x) => n + x.windows, 0), retried: st.reduce((n, x) => n + x.retried, 0), lines: st.reduce((n, x) => n + x.lines, 0), ms: Math.max(...st.map(x => x.ms)), threads: st[0].threads, workers: groups.length } as any : null;
-    onPartial(results.flatMap(r => r.items));
+    const res = await recognizeItems(entry, items, language, { pack: opts.pack, budget: opts.budget, workers: opts.workers, engine: opts.engine }, onProgress, onPartial);
+    onPartial(res.items);
     const ks = Object.keys(cache); if (ks.length > 5000) for (const k of ks.slice(0, ks.length - 5000)) delete cache[k];
     await setKv('asr.cache', cache).catch(() => {});
   }
   return n;
+}
+
+/** Recognise raw 16 kHz clips (in order) with the chosen engine; partial results as they come. */
+type NativeAsrApi = { info: () => Promise<{ available: boolean; models: string[]; threads: number }>; transcribe: (m: string, pcm: Float32Array, lang: string) => Promise<{ text: string; segments: { start: number; end: number; text: string }[] }> };
+const nativeApi = (): NativeAsrApi | undefined => (window as unknown as { inkbeatDesktop?: { nativeAsr?: NativeAsrApi } }).inkbeatDesktop?.nativeAsr;
+/** Whether the desktop app's native engine (whisper.cpp) can recognise with this model. */
+export async function nativeAvailable(modelId: string): Promise<boolean> {
+  const api = nativeApi(); if (!api) return false;
+  if ((await import('./appprefs')).getAppPrefs().asrEngine === 'wasm') return false;
+  try { const i = await api.info(); return i.available && i.models.includes(modelId); } catch { return false; }
+}
+
+/** Native path: the same packing and text assignment, one window after another through whisper.cpp. */
+async function recognizeNative(api: NativeAsrApi, entry: ModelEntry, items: { id: string; pcm: Float32Array }[], language: string, pack: boolean,
+  onProgress?: (s: string, f: number) => void, onPartial?: (got: { id: string; text: string }[]) => void) {
+  const pcm = new Map(items.map(i => [i.id, i.pcm]));
+  const out = new Map<string, string>();
+  const agg = new OverallProgress(0.03); agg.ready();
+  const tick = onProgress ? setInterval(() => onProgress('ASR', agg.value()), 200) : null;
+  const totalSec = items.reduce((n, i) => n + i.pcm.length, 0) / 16000 || 1; let done = 0;
+  const t0 = performance.now(); let windows = 0, retried = 0;
+  const alone = async (id: string) => { const r = await api.transcribe(entry.id, pcm.get(id)!, language); out.set(id, r.text); onPartial?.([{ id, text: r.text }]); };
+  try {
+    const wins = pack ? packItems(items.map(i => ({ id: i.id, samples: i.pcm.length })), 16000) : items.map(i => ({ items: [{ id: i.id, start: 0, end: i.pcm.length / 16000 }], samples: i.pcm.length }));
+    for (const w of wins) {
+      windows++;
+      const sec = w.items.reduce((n, it) => n + (it.end - it.start), 0);
+      if (w.items.length === 1) await alone(w.items[0].id);
+      else {
+        const r = await api.transcribe(entry.id, buildWindow(w, pcm, 16000), language);
+        const { texts, ambiguous } = assignChunks(w, r.segments, w.samples / 16000);
+        const got = [...texts].filter(([id]) => !ambiguous.has(id)).map(([id, text]) => ({ id, text }));
+        for (const g of got) out.set(g.id, g.text);
+        onPartial?.(got);
+        for (const it of w.items) if (ambiguous.has(it.id) || (!out.has(it.id) && it.end - it.start > 1.2)) { retried++; await alone(it.id); }
+      }
+      done += sec; agg.work(done / totalSec);
+    }
+  } finally { if (tick) clearInterval(tick); }
+  onProgress?.('ASR', 1);
+  lastAsrStats = { windows, retried, lines: items.length, ms: Math.round(performance.now() - t0), threads: (await api.info()).threads, workers: 1, engine: 'native' } as typeof lastAsrStats;
+  return { items: items.filter(i => out.has(i.id)).map(i => ({ id: i.id, text: out.get(i.id)! })) };
+}
+
+export async function recognizeItems(entry: ModelEntry, items: { id: string; pcm: Float32Array }[], language: string,
+  opts: { pack?: boolean; budget?: boolean; workers?: number; engine?: 'native' | 'wasm' } = {}, onProgress?: (s: string, f: number) => void,
+  onPartial?: (got: { id: string; text: string }[]) => void): Promise<{ items: { id: string; text: string }[] }> {
+  const api = nativeApi();
+  if (api && opts.engine !== 'wasm' && (opts.engine === 'native' || await nativeAvailable(entry.id))) {
+    try { return await recognizeNative(api, entry, items.map(i => ({ id: i.id, pcm: i.pcm.slice() })), language, opts.pack ?? true, onProgress, onPartial); }
+    catch (e) { if (opts.engine === 'native') throw e; toast(tr('The fast recognition engine could not start; using the built-in one.') + ` (${(e as Error).message.slice(0, 120)})`, 'warn', 9000); }
+  }
+  const rt = await runtimeFor(entry);
+  const plan = opts.workers ? { workers: opts.workers, threads: 1 } : await recognitionPlan(entry);
+  currentPlan = plan;
+  const groups = splitBalanced(items, Math.min(plan.workers, Math.max(1, Math.floor(items.length / 4))), i => i.pcm.length);
+  const pool = poolOf(groups.length);
+  const sizes = groups.map(g => g.reduce((n, i) => n + i.pcm.length, 0)), total = sizes.reduce((a, b) => a + b, 0) || 1;
+  const fs = groups.map(() => 0); let stage = 'ASR';
+  const results = await Promise.all(groups.map((g, k) => call(
+    { type: 'asr', model: entry.hf, device: rt.device, dtype: rt.dtype, language, items: g, pack: opts.pack ?? packFor(entry.id), budget: opts.budget },
+    g.map(i => i.pcm.buffer),
+    (st, f) => { fs[k] = f; stage = st; onProgress?.(stage, fs.reduce((n, x, j) => n + x * sizes[j], 0) / total); },
+    onPartial, pool[k])));
+  releasePoolLater();
+  const st = results.map(r => r.stats).filter(Boolean);
+  lastAsrStats = st.length ? { windows: st.reduce((n, x) => n + x.windows, 0), retried: st.reduce((n, x) => n + x.retried, 0), lines: st.reduce((n, x) => n + x.lines, 0), ms: Math.max(...st.map(x => x.ms)), threads: st[0].threads, workers: groups.length } : null;
+  return { items: results.flatMap(r => r.items) };
+}
+
+/** Speed test on the user's own lines: every available way of recognising, the same lines; the fastest is
+ * switched on. Returns the measurements. */
+export async function speedTest(onProgress?: (label: string, f: number) => void): Promise<{ id: string; label: string; s: number | null; error?: string }[]> {
+  const p = store.state.project; if (!p) throw new Error('Open a project with a video first');
+  const long = p.clips.some(c => byId(p.tracks, c.trackId)?.kind === 'original') ? null : await longFilmAudio(p);
+  const items: { id: string; pcm: Float32Array }[] = [];
+  for (const c of [...p.cues].sort((a, b) => a.start - b.start)) { const a = cueAudio(p, c.id, long); if (a && a.length > 8000) items.push({ id: c.id, pcm: a }); if (items.length >= 8) break; }
+  if (items.length < 2) throw new Error('The video needs at least two lines with speech');
+  const entry = MODEL_REGISTRY.find(m => m.id === 'whisper-base')!;
+  const ap = await import('./appprefs');
+  const before = ap.getAppPrefs();
+  const ways: { id: string; label: string; set: () => void; run: boolean }[] = [
+    { id: 'native', label: 'Fast engine (processor)', set: () => ap.setAppPrefs({ asrEngine: 'auto', mlDevice: 'auto' }), run: await nativeAvailable(entry.id) || (!!nativeApi() && (await nativeApi()!.info().catch(() => ({ models: [] as string[] }))).models.includes(entry.id)) },
+    { id: 'wasm', label: 'Built-in engine (processor)', set: () => ap.setAppPrefs({ asrEngine: 'wasm', mlDevice: 'auto' }), run: true },
+    { id: 'gpu', label: 'Built-in engine (video card)', set: () => ap.setAppPrefs({ asrEngine: 'wasm', mlDevice: 'gpu' }), run: !!(navigator as any).gpu && !!(await (navigator as any).gpu.requestAdapter().catch(() => null)) },
+  ];
+  const res: { id: string; label: string; s: number | null; error?: string }[] = [];
+  let k = 0;
+  for (const w of ways.filter(x => x.run)) {
+    onProgress?.(w.label, k / ways.length); k++;
+    w.set();
+    try {
+      // Load first, measure the recognition alone.
+      if (w.id !== 'native') await downloadModel(entry);
+      const t0 = performance.now();
+      await recognizeItems(entry, items.map(i => ({ id: i.id, pcm: i.pcm.slice() })), '', { engine: w.id === 'native' ? 'native' : 'wasm' });
+      res.push({ id: w.id, label: w.label, s: +((performance.now() - t0) / 1000).toFixed(1) });
+    } catch (e) { res.push({ id: w.id, label: w.label, s: null, error: (e as Error).message.slice(0, 160) }); }
+  }
+  const best = res.filter(r => r.s !== null).sort((a, b) => a.s! - b.s!)[0];
+  if (best) ways.find(w => w.id === best.id)!.set(); else ap.setAppPrefs({ asrEngine: before.asrEngine, mlDevice: before.mlDevice });
+  onProgress?.('', 1);
+  return res;
+}
+
+/** CI self-test of the desktop app's native engine on the demo episode: speech recognition of its four lines,
+ * word recall against the subtitles. */
+export async function nativeSelftest(modelId = 'whisper-base'): Promise<{ recall: number; ms: number; texts: string[]; stats: unknown }> {
+  const [vid, srt] = await Promise.all([fetch('fixtures/demo_episode.mp4').then(r => r.arrayBuffer()), fetch('fixtures/demo_episode.srt').then(r => r.text())]);
+  const ctx = new OfflineAudioContext(1, 16000 * 20, 16000);
+  const buf = await ctx.decodeAudioData(vid);
+  const mono = buf.getChannelData(0);
+  const cues = [...srt.matchAll(/(\d\d):(\d\d):(\d\d),(\d\d\d) --> (\d\d):(\d\d):(\d\d),(\d\d\d)\s*\n(?:[^:\n]+: )?([^\n]+)/g)].map(m => {
+    const t = (h: string, mi: string, se: string, ms: string) => +h * 3600 + +mi * 60 + +se + +ms / 1000;
+    return { a: t(m[1], m[2], m[3], m[4]), b: t(m[5], m[6], m[7], m[8]), text: m[9] };
+  });
+  const items = cues.map((c, i) => ({ id: 'c' + i, pcm: mono.slice(Math.round((c.a - 0.2) * 16000), Math.round((c.b + 0.3) * 16000)) }));
+  const entry = MODEL_REGISTRY.find(m => m.id === modelId)!;
+  const t0 = performance.now();
+  const r = await recognizeItems(entry, items, 'en', { engine: 'native' });
+  const ms = Math.round(performance.now() - t0);
+  const words = (x: string) => x.toLowerCase().match(/[a-z']+/g) ?? [];
+  const texts = cues.map((_, i) => r.items.find(x => x.id === 'c' + i)?.text ?? '');
+  const rec = cues.map((c, i) => { const h = new Set(words(texts[i])); const w = words(c.text); return w.filter(x => h.has(x)).length / Math.max(1, w.length); });
+  return { recall: rec.reduce((a, b) => a + b, 0) / rec.length, ms, texts, stats: lastAsrStats };
 }
 
 export async function translateCues(entry: ModelEntry, onProgress?: (s: string, f: number) => void): Promise<number> {

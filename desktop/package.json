@@ -1,7 +1,7 @@
 {
   "name": "inkbeat-dub-studio-desktop",
   "productName": "INKBEAT DUB STUDIO",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "INKBEAT DUB STUDIO desktop app",
   "author": {
     "name": "INKBEAT Studio",
@@ -12,7 +12,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "check": "node --check main.js && node --check preload.js && node --check paths.js && node --check models.js && node --test test/paths.test.js test/models.test.js test/package.test.js",
+    "check": "node --check main.js && node --check preload.js && node --check paths.js && node --check models.js && node --test test/paths.test.js test/models.test.js test/package.test.js test/native-asr.test.js",
     "dist:win": "electron-builder --win nsis --x64 --publish never",
     "dist:dir": "electron-builder --dir --publish never",
     "dist:mac": "electron-builder --mac dmg zip --x64 --arm64 --publish never",
@@ -35,10 +35,11 @@
     },
     "files": [
       "main.js",
-      "preload.js",
-      "paths.js",
       "models.js",
-      "package.json"
+      "native-asr.js",
+      "package.json",
+      "paths.js",
+      "preload.js"
     ],
     "extraResources": [
       {
@@ -54,6 +55,13 @@
         "filter": [
           "**/*",
           "!**/*.part"
+        ]
+      },
+      {
+        "from": "native-bin/${os}-${arch}/whisper",
+        "to": "whisper",
+        "filter": [
+          "**/*"
         ]
       }
     ],

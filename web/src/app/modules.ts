@@ -2,10 +2,16 @@ import manifest from '../core/model-files.json';
 import { toast } from './store';
 import { t } from '../ui/i18n';
 
-export interface ModuleDef { id: string; kind: 'transformers' | 'file'; repo: string; bundle: boolean; approxMb: number; license: string; source: string; files: string[] }
-export const MODULES: ModuleDef[] = (manifest as { modules: ModuleDef[] }).modules;
+export interface ModuleDef { id: string; kind: 'transformers' | 'file' | 'ggml'; repo: string; bundle: boolean; desktopOnly?: boolean; for?: string; approxMb: number; license: string; source: string; files: string[] }
+const ALL: ModuleDef[] = (manifest as { modules: ModuleDef[] }).modules;
+const isDesktop = () => !!(window as unknown as { inkbeatDesktop?: unknown }).inkbeatDesktop;
+/** Modules of this platform: the native (whisper.cpp) models exist only in the desktop app. */
+export const MODULES: ModuleDef[] = new Proxy([] as ModuleDef[], { get: (_t, k) => { const list = ALL.filter(m => !m.desktopOnly || isDesktop()); const v = (list as any)[k]; return typeof v === 'function' ? v.bind(list) : v; } });
 
 export const MODULE_TITLES: Record<string, string> = {
+  'whisper-tiny-native': 'Speech recognition — fast (fast engine)',
+  'whisper-base-native': 'Speech recognition — better (fast engine)',
+  'whisper-small-native': 'Speech recognition — best (fast engine)',
   'whisper-tiny': 'Speech recognition — fast',
   'whisper-base': 'Speech recognition — better',
   'whisper-small': 'Speech recognition — best',
@@ -35,10 +41,22 @@ async function fileStored(m: ModuleDef, f: string): Promise<boolean> {
   try { const c = await caches.open(cacheName(m)); return !!(await c.match(HF + rel(m, f))); } catch { return false; }
 }
 
+type NativeInfo = { available: boolean; models: string[] };
+async function nativeInfo(): Promise<NativeInfo | null> {
+  const api = (window as unknown as { inkbeatDesktop?: { nativeAsr?: { info: () => Promise<NativeInfo> } } }).inkbeatDesktop?.nativeAsr;
+  try { return api ? await api.info() : null; } catch { return null; }
+}
+
 export async function checkModules(): Promise<Record<string, ModuleState>> {
   set({ state: 'checking' });
   const mods: Record<string, ModuleState> = {};
-  for (const m of MODULES) mods[m.id] = (await Promise.all(m.files.map(f => fileStored(m, f)))).every(Boolean) ? 'ready' : 'missing';
+  const native = await nativeInfo();
+  for (const m of MODULES) {
+    if (m.kind === 'ggml') { mods[m.id] = native?.available && native.models.includes(m.for ?? '') ? 'ready' : 'missing'; continue; }
+    // Desktop with the native engine: the built-in Whisper copy is only a fallback, not installed in advance.
+    if (m.id.startsWith('whisper-') && native?.available && native.models.includes(m.id)) { mods[m.id] = 'ready'; continue; }
+    mods[m.id] = (await Promise.all(m.files.map(f => fileStored(m, f)))).every(Boolean) ? 'ready' : 'missing';
+  }
   set({ state: 'idle', modules: mods });
   return mods;
 }
@@ -61,7 +79,7 @@ export function installAllModules(): Promise<void> {
   if (running) return running;
   running = (async () => {
     const mods = await checkModules();
-    const todo = MODULES.filter(m => mods[m.id] !== 'ready');
+    const todo = MODULES.filter(m => mods[m.id] !== 'ready' && m.kind !== 'ggml');   // native models come only with the installer
     if (!todo.length) { set({ state: 'done', progress: 1 }); return; }
     const totalBytes = todo.reduce((n, m) => n + m.approxMb * 1048576, 0);
     let done = 0;

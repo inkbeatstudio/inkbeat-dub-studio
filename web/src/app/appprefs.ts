@@ -6,13 +6,15 @@ export interface NewProjectDefaults {
 }
 export interface AppPrefs {
   mlDevice: 'auto' | 'gpu' | 'cpu';
+  /** Speech recognition engine in the desktop app: auto = native whisper.cpp when installed, else built-in. */
+  asrEngine: 'auto' | 'wasm';
   asrModel: 'auto' | 'whisper-tiny' | 'whisper-base' | 'whisper-small';
   translateAfterAsr: boolean;
   autoAnalyse: boolean;
   newProject: NewProjectDefaults;
 }
 export const DEFAULT_APP_PREFS: AppPrefs = {
-  mlDevice: 'auto', asrModel: 'auto', translateAfterAsr: true, autoAnalyse: true,
+  mlDevice: 'auto', asrEngine: 'auto', asrModel: 'auto', translateAfterAsr: true, autoAnalyse: true,
   newProject: { preRollMs: 2000, postRollMs: 1000, beeps: true, countdown: true, loudnessProfile: 'ebu-r128', normalizeExport: true, recordFormat: 'wav24' },
 };
 const KEY = 'inkbeat.appPrefs';

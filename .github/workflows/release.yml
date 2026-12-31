@@ -60,6 +60,14 @@ jobs:
       - name: Models shipped with the installer (speech recognition, translation)
         shell: bash
         run: node scripts/fetch_models.mjs desktop/bundled-models
+      - name: Cache the native recognition engine
+        uses: actions/cache@v4
+        with:
+          path: desktop/native-bin
+          key: whisper-v1.9.6-${{ runner.os }}-${{ hashFiles('scripts/build_whisper.sh') }}
+      - name: Native recognition engine (whisper.cpp)
+        shell: bash
+        run: test -f desktop/native-bin/win-x64/whisper/whisper-server.exe || bash scripts/build_whisper.sh win-x64
       - name: Build installer
         working-directory: desktop
         shell: bash
@@ -79,13 +87,19 @@ jobs:
             Remove-Item Env:INKBEAT_SELFTEST
           }
           Test-Launch 'fresh install'
+          # The fast recognition engine inside the installed app recognises the demo episode (word recall >= 60 %).
+          $env:INKBEAT_SELFTEST = 'ml'; $env:INKBEAT_SELFTEST_NATIVE = 'whisper-base'
+          $p = Start-Process "$dir\INKBEAT DUB STUDIO.exe" -PassThru
+          if (!$p.WaitForExit(300000)) { $p.Kill(); throw 'native recognition self-test hung' }
+          if ($p.ExitCode -ne 0) { throw "native recognition self-test failed with exit code $($p.ExitCode)" }
+          Remove-Item Env:INKBEAT_SELFTEST; Remove-Item Env:INKBEAT_SELFTEST_NATIVE
           New-Item -ItemType Directory -Force "$dir\models\hf" | Out-Null; Set-Content "$dir\models\hf\keep.txt" 'x'
           Start-Process $exe -ArgumentList '--updated', '/S', "/D=$dir" -Wait
           Start-Sleep -Seconds 3
           if (!(Test-Path "$dir\INKBEAT DUB STUDIO.exe")) { throw 'app missing after update' }
           if (!(Test-Path "$dir\models\hf\keep.txt")) { throw 'models were removed by the update' }
           Test-Launch 'after update'
-          Write-Host "::notice title=Installer test::installed into $dir; the installed app starts; downloaded models kept across an update"
+          Write-Host "::notice title=Installer test::installed into $dir; the installed app starts; the fast recognition engine recognises the demo; downloaded models kept across an update"
       - name: Upload to release
         if: env.RELEASE == 'true'
         shell: bash
@@ -111,16 +125,26 @@ jobs:
       - name: Models shipped with the installer (speech recognition, translation)
         shell: bash
         run: node scripts/fetch_models.mjs desktop/bundled-models
+      - name: Cache the native recognition engine
+        uses: actions/cache@v4
+        with:
+          path: desktop/native-bin
+          key: whisper-v1.9.6-${{ runner.os }}-${{ hashFiles('scripts/build_whisper.sh') }}
+      - name: Native recognition engine (whisper.cpp)
+        shell: bash
+        run: (test -f desktop/native-bin/mac-arm64/whisper/whisper-server || bash scripts/build_whisper.sh mac-arm64) && (test -f desktop/native-bin/mac-x64/whisper/whisper-server || bash scripts/build_whisper.sh mac-x64)
       - name: Build dmg + zip (Intel and Apple Silicon)
         working-directory: desktop
         env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
         run: npm ci && npm run check && npx electron-builder --mac dmg zip --x64 --arm64 --publish never
       - name: Launch the packaged app (Apple Silicon)
         working-directory: desktop/release
-        timeout-minutes: 3
+        timeout-minutes: 10
         run: |
           app=$(ls -d mac-arm64/*.app | head -1)
           INKBEAT_SELFTEST=start "$app/Contents/MacOS/INKBEAT DUB STUDIO"
+          INKBEAT_SELFTEST=ml INKBEAT_SELFTEST_NATIVE=whisper-base "$app/Contents/MacOS/INKBEAT DUB STUDIO" 2>&1 | grep "selftest native" || true
+          INKBEAT_SELFTEST=ml INKBEAT_SELFTEST_NATIVE=whisper-base "$app/Contents/MacOS/INKBEAT DUB STUDIO" > /dev/null 2>&1
           echo "::notice title=macOS launch::the packaged app starts"
       - name: Upload to release
         if: env.RELEASE == 'true'
@@ -148,6 +172,14 @@ jobs:
       - name: Models shipped with the installer (speech recognition, translation)
         shell: bash
         run: node scripts/fetch_models.mjs desktop/bundled-models
+      - name: Cache the native recognition engine
+        uses: actions/cache@v4
+        with:
+          path: desktop/native-bin
+          key: whisper-v1.9.6-${{ runner.os }}-${{ hashFiles('scripts/build_whisper.sh') }}
+      - name: Native recognition engine (whisper.cpp)
+        shell: bash
+        run: test -f desktop/native-bin/linux-x64/whisper/whisper-server || bash scripts/build_whisper.sh linux-x64
       - name: Build AppImage + deb
         working-directory: desktop
         run: npm ci && npm run check && npx electron-builder --linux AppImage deb --x64 --publish never
@@ -166,18 +198,27 @@ jobs:
           grep -q "Пошепки" "$RUNNER_TEMP/script.txt"
           pdfinfo "$RUNNER_TEMP/script.pdf" | grep -q "(A4)"
           echo "::notice::Actor script PDF OK: Cyrillic text extracted, A4"
-      - name: Offline self-test — the bundled models alone (no network for models)
+      - name: Offline self-test — the bundled translator alone (no network)
         working-directory: desktop
         timeout-minutes: 20
         run: |
           du -sh release/linux-unpacked/resources/models-bundled
-          INKBEAT_OFFLINE=1 INKBEAT_SELFTEST=ml INKBEAT_SELFTEST_ASR=whisper-tiny,whisper-base,whisper-small \
+          INKBEAT_OFFLINE=1 INKBEAT_SELFTEST=ml INKBEAT_SELFTEST_ASR=none \
             xvfb-run -a release/linux-unpacked/inkbeat-dub-studio --no-sandbox 2>&1 | tee "$RUNNER_TEMP/offline.log" | grep -E "selftest|Error" || true
           grep -q "selftest ml:" "$RUNNER_TEMP/offline.log"
-          INKBEAT_OFFLINE=1 INKBEAT_SELFTEST=ml INKBEAT_SELFTEST_ASR=whisper-tiny,whisper-base,whisper-small \
+          INKBEAT_OFFLINE=1 INKBEAT_SELFTEST=ml INKBEAT_SELFTEST_ASR=none \
             xvfb-run -a release/linux-unpacked/inkbeat-dub-studio --no-sandbox > /dev/null 2>&1
           test ! -d release/linux-unpacked/models/hf || test -z "$(ls -A release/linux-unpacked/models/hf 2>/dev/null)"
           echo "::notice title=Bundled models offline::$(grep 'selftest ml:' "$RUNNER_TEMP/offline.log" | head -1 | cut -c1-240)"
+      - name: Offline self-test — the fast recognition engine (whisper.cpp) with the bundled models
+        working-directory: desktop
+        timeout-minutes: 10
+        run: |
+          for m in whisper-tiny whisper-base whisper-small; do
+            INKBEAT_OFFLINE=1 INKBEAT_SELFTEST=ml INKBEAT_SELFTEST_NATIVE=$m xvfb-run -a release/linux-unpacked/inkbeat-dub-studio --no-sandbox 2>&1 | grep "selftest native" | tee -a "$RUNNER_TEMP/native.log"
+            INKBEAT_OFFLINE=1 INKBEAT_SELFTEST=ml INKBEAT_SELFTEST_NATIVE=$m xvfb-run -a release/linux-unpacked/inkbeat-dub-studio --no-sandbox > /dev/null 2>&1
+          done
+          echo "::notice title=Native engine offline::$(cut -c1-300 "$RUNNER_TEMP/native.log" | tr '\n' ' ')"
       - name: Self-test automatic module installation in the packaged app (modules not in the installer)
         working-directory: desktop
         timeout-minutes: 16

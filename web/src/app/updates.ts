@@ -11,6 +11,7 @@ export interface UpdateStatus { auto?: boolean; manual?: boolean; platform: Plat
 export interface DesktopBridge {
   version: string;
   manualUpdate?: boolean;
+  nativeAsr?: { info(): Promise<{ available: boolean; models: string[]; threads: number }>; transcribe(model: string, pcm: Float32Array, language: string): Promise<{ text: string; segments: { start: number; end: number; text: string }[] }> };
   onUpdate(cb: (e: { type: string; version?: string; notes?: string; percent?: number; message?: string; fallbackUrl?: string }) => void): void;
   check(): Promise<void>; download(): Promise<void>; install(silent?: boolean): Promise<void>;
   modelsInfo?(): Promise<{ dir: string; nextToApp: boolean; bytes: number } | null>;
