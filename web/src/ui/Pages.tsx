@@ -134,7 +134,7 @@ export function QC() {
           <span class={`sev-${i.severity} small`}>{t(i.severity)}</span>
           <span class="small muted">{t(i.category)}</span>
           <span>{i.message}{i.fix && <div class="small muted">→ {i.fix}</div>}</span>
-          {i.pos !== undefined ? <Btn small onClick={() => { seek(i.pos!); store.set({ sel: { ...store.state.sel, cueId: i.cueId ?? store.state.sel.cueId, clipId: i.clipId }, workspace: i.cueId ? 'studio' : 'timeline' }); }}>{formatClock(i.pos, p.sampleRate)} ↗</Btn> : <span />}
+          {i.pos !== undefined ? <Btn small onClick={() => { seek(i.pos!); const sel = { ...store.state.sel, cueId: i.cueId ?? store.state.sel.cueId, clipId: i.clipId }; store.set(store.state.ui === 'simple' ? { sel, workspace: 'studio', sheet: i.cueId ? undefined : 'timeline' } : { sel, workspace: i.cueId ? 'studio' : 'timeline' }); }}>{formatClock(i.pos, p.sampleRate)} ↗</Btn> : <span />}
         </div>)}
       </div>}
     </div>
