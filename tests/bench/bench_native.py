@@ -33,6 +33,15 @@ def pack(lines, max_s=28, gap_s=1.0):
     for w in wins: w["n"] += gap
     return wins
 
+def assign_words(win, segs):
+    out = {}
+    for s in segs:
+        for w in s.get("words", []):
+            t = w.get("t_dtw", -1) / 100 if w.get("t_dtw", -1) >= 0 else (w["start"] + w["end"]) / 2
+            best = min(win["items"], key=lambda it: 0 if it[1] - 0.3 <= t <= it[2] + 0.3 else min(abs(t - it[1]), abs(t - it[2])))
+            out[best[0]] = out.get(best[0], "") + w["word"]
+    return {k: v.strip() for k, v in out.items()}
+
 def assign(win, segs):
     out = {}
     for s in segs:
@@ -46,7 +55,7 @@ def free_port():
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--server"); ap.add_argument("--model"); ap.add_argument("--set", default="/tmp/speech_set")
-    ap.add_argument("--servers", type=int, default=1); ap.add_argument("--threads", type=int, default=2); ap.add_argument("--modes", default="single,pack")
+    ap.add_argument("--servers", type=int, default=1); ap.add_argument("--threads", type=int, default=2); ap.add_argument("--modes", default="single,pack"); ap.add_argument("--extra", default="")
     a = ap.parse_args()
     truth = json.load(open(os.path.join(a.set, "truth.json")))
     lines = [read(os.path.join(a.set, t["file"])) for t in truth]
@@ -54,7 +63,7 @@ def main():
     t0 = time.time()
     for _ in range(a.servers):
         p = free_port(); ports.append(p)
-        procs.append(subprocess.Popen([a.server, "-m", a.model, "--host", "127.0.0.1", "--port", str(p), "-t", str(a.threads)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        procs.append(subprocess.Popen([a.server, "-m", a.model, "--host", "127.0.0.1", "--port", str(p), "-t", str(a.threads)] + a.extra.split(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     for p in ports:
         while True:
             try: urllib.request.urlopen(f"http://127.0.0.1:{p}/health", timeout=1); break
@@ -74,7 +83,8 @@ def main():
                 def run(k):
                     w = wins[k]; samples = [0] * w["n"]
                     for i, st, e in w["items"]: s = int(st * 16000); samples[s:s + len(lines[i])] = lines[i]
-                    return assign(w, post(ports[k % a.servers], samples).get("segments", []))
+                    segs = post(ports[k % a.servers], samples).get("segments", [])
+                    return assign_words(w, segs) if mode == "words" else assign(w, segs)
                 with cf.ThreadPoolExecutor(a.servers) as ex:
                     for got in ex.map(run, range(len(wins))): texts.update(got)
             rc = [recall(t["text"], texts.get(i, "")) for i, t in enumerate(truth)]

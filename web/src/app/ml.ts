@@ -11,10 +11,10 @@ import * as E from '../core/edit';
 import type { Tier } from './device';
 
 export type MlTask = 'asr' | 'translate' | 'speaker';
-export interface ModelEntry { id: string; task: MlTask; hf: string; approxMb: number; tiers: Tier[]; license: string; note: string; dtype: string }
+export interface ModelEntry { id: string; task: MlTask; hf: string; approxMb: number; tiers: Tier[]; license: string; note: string; dtype: string | Record<string, string> }
 
 export const MODEL_REGISTRY: ModelEntry[] = [
-  { id: 'whisper-tiny', task: 'asr', hf: 'onnx-community/whisper-tiny', approxMb: 45, tiers: ['lite', 'standard', 'pro'], license: 'Apache-2.0 (openai/whisper-tiny)', note: 'Fastest, lowest accuracy; multilingual. Checked in a real browser (CI): loads, transcribes', dtype: 'q8' },
+  { id: 'whisper-tiny', task: 'asr', hf: 'onnx-community/whisper-tiny', approxMb: 70, tiers: ['lite', 'standard', 'pro'], license: 'Apache-2.0 (openai/whisper-tiny)', note: 'Fastest, lowest accuracy; multilingual. Checked in a real browser (CI): loads, transcribes', dtype: { encoder_model: 'fp32', decoder_model_merged: 'q8' } },
   { id: 'whisper-base', task: 'asr', hf: 'onnx-community/whisper-base', approxMb: 80, tiers: ['standard', 'pro'], license: 'Apache-2.0 (openai/whisper-base)', note: 'Balanced', dtype: 'q8' },
   { id: 'whisper-small', task: 'asr', hf: 'onnx-community/whisper-small', approxMb: 250, tiers: ['pro'], license: 'Apache-2.0 (openai/whisper-small)', note: 'Best quality here; slow on weak devices', dtype: 'q8' },
   { id: 'opus-mt-en-uk', task: 'translate', hf: 'Xenova/opus-mt-en-uk', approxMb: 110, tiers: ['standard', 'pro'], license: 'Apache-2.0 (Helsinki-NLP/opus-mt-en-uk)', note: 'English → Ukrainian. Checked in a real browser (CI): loads, translates', dtype: 'q8' },
@@ -22,7 +22,7 @@ export const MODEL_REGISTRY: ModelEntry[] = [
 ];
 
 export function defaultAsr(_tier: 'lite' | 'standard' | 'pro'): string { return 'whisper-base'; }
-export const packFor = (id: string) => id !== 'whisper-tiny';
+export const packFor = (_id: string) => true;
 
 let worker: Worker | null = null;
 const listeners = new Set<(m: any) => void>();

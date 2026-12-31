@@ -15,6 +15,9 @@ CONFIGS = {
     "base_par": dict(model="whisper-base", pack=True, workers=0),
     "base_single_par": dict(model="whisper-base", pack=False, workers=0),
     "tiny_par": dict(model="whisper-tiny", pack=False, workers=0),
+    "tiny_single1": dict(model="whisper-tiny", pack=False, workers=1),
+    "tiny_pack1": dict(model="whisper-tiny", pack=True, workers=1),
+    "tiny_pack_par": dict(model="whisper-tiny", pack=True, workers=0),
     "small_par": dict(model="whisper-small", pack=True, workers=0),
 }
 

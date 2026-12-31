@@ -48,7 +48,7 @@
       "kind": "transformers",
       "repo": "onnx-community/whisper-tiny",
       "bundle": false,
-      "approxMb": 45,
+      "approxMb": 70,
       "license": "Apache-2.0 (upstream openai/whisper-tiny)",
       "source": "https://huggingface.co/openai/whisper-tiny",
       "files": [
@@ -57,7 +57,7 @@
         "preprocessor_config.json",
         "tokenizer.json",
         "tokenizer_config.json",
-        "onnx/encoder_model_quantized.onnx",
+        "onnx/encoder_model.onnx",
         "onnx/decoder_model_merged_quantized.onnx"
       ]
     },

@@ -45,7 +45,7 @@ jobs:
         run: |
           node scripts/serve.mjs 8766 > /dev/null 2>&1 &
           sleep 2
-          python tests/bench/bench_asr.py --url=http://127.0.0.1:8766/ --set=/tmp/speech_set --configs=base_single1,base_pack1,base_par,tiny_par,small_par --out=bench_wasm.json
+          python tests/bench/bench_asr.py --url=http://127.0.0.1:8766/ --set=/tmp/speech_set --configs=base_single1,base_pack1,base_par,tiny_pack_par,small_par --out=bench_wasm.json
           echo "::notice title=Benchmark built-in (36 lines)::$(python -c "import json;r=json.load(open('bench_wasm.json'));print(json.dumps({k:{'s':v['s'],'recall':v['recall'],'workers':(v['stats'] or {}).get('workers')} for k,v in r.items()}))")"
       - name: Cache the native recognition engine
         if: always()

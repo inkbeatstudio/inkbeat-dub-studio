@@ -33,9 +33,9 @@ describe('packing short lines for speech recognition', () => {
 
 import { defaultAsr, packFor } from '../src/app/ml';
 describe('recognition defaults (from the CI measurements)', () => {
-  it('base on weak and standard devices, small on powerful; tiny line by line, the others packed', () => {
+  it('base on weak and standard devices, small on powerful; all packed', () => {
     expect(defaultAsr('lite')).toBe('whisper-base'); expect(defaultAsr('standard')).toBe('whisper-base'); expect(defaultAsr('pro')).toBe('whisper-base');
-    expect(packFor('whisper-tiny')).toBe(false); expect(packFor('whisper-base')).toBe(true); expect(packFor('whisper-small')).toBe(true);
+    expect(packFor('whisper-tiny')).toBe(true); expect(packFor('whisper-base')).toBe(true); expect(packFor('whisper-small')).toBe(true);
   });
 });
 
