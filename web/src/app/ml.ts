@@ -343,6 +343,17 @@ export async function translateCues(entry: ModelEntry, onProgress?: (s: string, 
   return n;
 }
 
+export async function translateSome(entry: ModelEntry, ids: string[]): Promise<number> {
+  await ensure(entry);
+  const p = store.state.project!; const want = new Set(ids);
+  const items = p.cues.filter(c => want.has(c.id) && c.original.trim() && !c.translation.trim()).map(c => ({ id: c.id, text: c.original }));
+  if (!items.length) return 0;
+  const r = await call({ type: 'translate', model: entry.hf, device: 'wasm', dtype: entry.dtype, items }, []);
+  let n = 0;
+  edit('MT: translate cues', d => { n = applyTexts(d, r.items.map((x: any) => ({ cueId: x.id, text: x.text })), 'translation', `MT (${entry.id}) — adapt & approve`); }, 'asr-run');
+  return n;
+}
+
 export async function speakerEmbeddings(items: { id: string; pcm: Float32Array }[], entry: ModelEntry): Promise<{ id: string; vec: number[] }[]> {
   const r = await call({ type: 'speaker', model: entry.hf, device: 'wasm', dtype: entry.dtype, items }, items.map(i => i.pcm.buffer));
   return r.items;

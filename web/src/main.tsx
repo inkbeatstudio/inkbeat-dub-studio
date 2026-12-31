@@ -15,6 +15,8 @@ if (new URLSearchParams(location.search).has('selftest')) (window as unknown as 
   return { modules: st, speaker: Array.isArray(v) ? v[0]?.vec?.length ?? 0 : v };
 };
 
+if (new URLSearchParams(location.search).has('selftest')) (window as unknown as { __inkbeatPipelineBench: unknown }).__inkbeatPipelineBench = (url: string, exportToo = true) => import('./app/pipelinebench').then(m => m.pipelineBench(url, exportToo));
+
 render(<App />, document.getElementById('app')!);
 boot();
 

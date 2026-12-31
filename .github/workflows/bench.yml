@@ -1,0 +1,60 @@
+name: Speed benchmark (30-minute film)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/auto-dub-pipeline]
+    paths: ['tests/bench/**', 'web/src/app/pipelinebench.ts', 'web/src/app/analysisClient.ts', 'web/src/engine/analysis.worker.ts', 'web/src/core/spleeter.ts', 'web/src/core/loudness.ts', 'web/src/app/videoexport.ts', 'web/src/engine/render.ts', 'web/src/app/textjob.ts', '.github/workflows/bench.yml']
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng ffmpeg xvfb > /dev/null
+          pip install -q playwright numpy && python -m playwright install --with-deps chromium > /dev/null
+      - name: Build web app
+        run: (cd web && npm ci --ignore-scripts) && node scripts/build.mjs
+      - name: 30-minute test film (326 different lines, two voices, music, scene changes)
+        run: python tests/bench/make_bench_film.py /tmp/film30.mp4 30
+      - name: Browser
+        timeout-minutes: 50
+        run: |
+          (node scripts/serve.mjs 8799 > /dev/null 2>&1 &) ; sleep 2
+          python tests/bench/bench_pipeline.py --film=/tmp/film30.mp4 | tee /tmp/browser.json
+          echo "::notice title=Browser, $(nproc) cores::$(tail -1 /tmp/browser.json | cut -c1-900)"
+      - name: Cache the models shipped with the installer
+        uses: actions/cache@v4
+        with:
+          path: desktop/bundled-models
+          key: bundled-models-${{ hashFiles('web/src/core/model-files.json', 'scripts/fetch_models.mjs') }}
+      - name: Models shipped with the installer
+        run: node scripts/fetch_models.mjs desktop/bundled-models
+      - name: Cache the native recognition engine
+        uses: actions/cache@v4
+        with:
+          path: desktop/native-bin
+          key: whisper-v1.9.6-${{ runner.os }}-${{ hashFiles('scripts/build_whisper.sh') }}
+      - name: Native recognition engine
+        run: test -f desktop/native-bin/linux-x64/whisper/whisper-server || bash scripts/build_whisper.sh linux-x64
+      - name: Desktop app
+        working-directory: desktop
+        timeout-minutes: 50
+        run: |
+          npm ci
+          INKBEAT_SELFTEST=ml INKBEAT_SELFTEST_BENCH=/tmp/film30.mp4 INKBEAT_SELFTEST_BENCH_OUT=/tmp/desktop.json xvfb-run -a npx electron . --no-sandbox 2>&1 | grep -E "selftest" | cut -c1-300 || true
+          python - <<'EOF'
+          import json, sys
+          sys.argv = ['x']
+          exec(open('../tests/bench/bench_pipeline.py').read().split('async def main')[0])
+          r = json.load(open('/tmp/desktop.json')); r['recall'] = score('/tmp/film30.mp4.json', r.pop('texts'))
+          s = json.dumps(r); print(s)
+          print(f"::notice title=Desktop app::{s[:900]}")
+          EOF

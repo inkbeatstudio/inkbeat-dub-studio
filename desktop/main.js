@@ -126,6 +126,7 @@ app.whenReady().then(async () => {
   const ISOLATION = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' };
   const isolate = (r) => { try { for (const [k, v] of Object.entries(ISOLATION)) r.headers.set(k, v); return r; } catch { return new Response(r.body, { status: r.status, headers: { ...Object.fromEntries(r.headers), ...ISOLATION } }); } };
   protocol.handle('app', async (req) => {
+    if (SELFTEST && process.env.INKBEAT_SELFTEST_BENCH && new URL(req.url).pathname === '/__bench_film.mp4') return new Response(await fs.promises.readFile(process.env.INKBEAT_SELFTEST_BENCH), { status: 200, headers: { 'Content-Type': 'video/mp4', ...ISOLATION } });
     if (new URL(req.url).pathname.startsWith('/__hf/')) return isolate(await serveModel(req, [BUNDLED_MODELS, MODELS.dir], (u, init) => net.fetch(u, init), process.env.INKBEAT_OFFLINE === '1'));
     const file = resolveAppUrl(WEB_ROOT, req.url);
     if (!file) return new Response('Forbidden', { status: 403 });
@@ -144,7 +145,7 @@ app.whenReady().then(async () => {
   } else Menu.setApplicationMenu(null);
   if (SELFTEST) {
     const ML = process.env.INKBEAT_SELFTEST === 'ml';
-    setTimeout(() => { console.error('selftest: timed out'); app.exit(3); }, ML ? 15 * 60000 : 60000);
+    setTimeout(() => { console.error('selftest: timed out'); app.exit(3); }, ML ? (process.env.INKBEAT_SELFTEST_BENCH ? 90 : 15) * 60000 : 60000);
     createWindow();
     win.webContents.on('did-fail-load', (_e, code, desc) => { console.error('selftest: load failed', code, desc); app.exit(2); });
     win.webContents.on('did-finish-load', async () => {
@@ -156,6 +157,13 @@ app.whenReady().then(async () => {
               const m = await win.webContents.executeJavaScript(`window.__inkbeatNativeSelftest(${JSON.stringify(process.env.INKBEAT_SELFTEST_NATIVE)})`);
               console.log('selftest native:', JSON.stringify(m));
               app.exit(m.recall >= 0.6 ? 0 : 7); return;
+            }
+            if (process.env.INKBEAT_SELFTEST_BENCH) {
+              const m = await win.webContents.executeJavaScript(`window.__inkbeatPipelineBench('__bench_film.mp4', true)`);
+              const out = JSON.stringify(m);
+              console.log('selftest bench:', out.slice(0, 2000));
+              if (process.env.INKBEAT_SELFTEST_BENCH_OUT) fs.writeFileSync(process.env.INKBEAT_SELFTEST_BENCH_OUT, out);
+              app.exit(m.cues > 0 ? 0 : 8); return;
             }
             if (process.env.INKBEAT_SELFTEST_MODULES === '1') {
               const m = await win.webContents.executeJavaScript('window.__inkbeatModulesSelftest()');

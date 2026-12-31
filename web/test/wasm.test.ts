@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { IbWasm } from '../src/engine/wasm';
 import { fxDefaults, FX, FX_COUNT, FX_PRESETS, applyPreset } from '../src/engine/fxparams';
-import { renderProject, encodeVerified } from '../src/engine/render';
+import { renderProject, encodeVerified, renderBlocks } from '../src/engine/render';
 import { buildGraph, applyGraph } from '../src/engine/graph';
 import { createProject, MediaAsset } from '../src/core/model';
 import * as E from '../src/core/edit';
@@ -43,6 +43,21 @@ describe('wasm engine (shared C++)', () => {
     expect(pk.length).toBe(20);
     expect(Math.max(...pk)).toBeCloseTo(0.5, 2);
     expect(() => w.denoise(new Float32Array(100), 0, 50, 12)).toThrow();
+  });
+  it('skipping silent stretches gives the same mix as rendering everything (clips far apart, reverb tails kept)', () => {
+    const p = createProject('w');
+    const t = E.addTrack(p, 'VO');
+    const m: MediaAsset = { id: 'm1', name: 'a', kind: 'audio', mime: 'audio/wav', size: 0, sampleRate: 48000, channels: 1, frames: 48000, durationSec: 1, source: 'fixture', createdAt: '' };
+    E.addMedia(p, m);
+    const pcm = new Float32Array(48000).map((_, i) => 0.4 * Math.sin(i * 0.05));
+    for (const st of [48000 * 3, 48000 * 40, 48000 * 41]) E.addClip(p, { trackId: t.id, mediaId: 'm1', name: 'c', start: st, srcOffset: 0, length: 48000, gainDb: 0, fadeIn: 0, fadeOut: 0, muted: false });
+    const end = 48000 * 70;
+    const skipped: Float32Array[] = [];
+    for (const b of renderBlocks(w, p, () => [pcm], 0, end)) skipped.push(b.channels[0]);
+    const full = renderProject(w, p, () => [pcm], 0, end).channels[0];
+    const s2 = new Float32Array(end); let o = 0; for (const b of skipped) { s2.set(b, o); o += b.length; }
+    let d = 0; for (let i = 0; i < end; i++) d = Math.max(d, Math.abs(s2[i] - full[i]));
+    expect(d).toBeLessThan(1e-6);
   });
   it('renders a project: sample-accurate clip, gain, export WAV verified', () => {
     const p = createProject('w');

@@ -1,0 +1,33 @@
+import argparse, asyncio, json, os, re, sys, time
+from playwright.async_api import async_playwright
+
+def words(s): return re.findall(r"[a-z']+", s.lower())
+
+def score(film_json, texts):
+    truth = json.load(open(film_json))["lines"]
+    hit = tot = 0
+    for ln in truth:
+        got = " ".join(t for s, e, t in texts if s < ln["end"] + 0.5 and e > ln["start"] - 0.5)
+        w = words(ln["text"]); g = set(words(got))
+        tot += len(w); hit += sum(1 for x in w if x in g)
+    return round(hit / max(1, tot), 3)
+
+async def main():
+    ap = argparse.ArgumentParser(); ap.add_argument("--url", default="http://127.0.0.1:8799/"); ap.add_argument("--film", required=True); ap.add_argument("--no-export", action="store_true")
+    a = ap.parse_args()
+    async with async_playwright() as p:
+        b = await p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
+        ctx = await b.new_context()
+        film = open(a.film, "rb").read()
+        await ctx.route("**/__bench_film.mp4", lambda r: r.fulfill(status=200, body=film, headers={"content-type": "video/mp4"}))
+        pg = await ctx.new_page()
+        pg.on("console", lambda m: print("console:", m.text[:200]) if m.type == "error" else None)
+        await pg.goto(a.url + "?lang=en&tour=0&selftest=1&autojobs=1")
+        await pg.wait_for_function("!!window.__inkbeatPipelineBench", timeout=30000)
+        t0 = time.time()
+        r = await pg.evaluate("(x) => window.__inkbeatPipelineBench('__bench_film.mp4', x)", not a.no_export)
+        r["recall"] = score(a.film + ".json", r.pop("texts"))
+        r["wall_s"] = round(time.time() - t0, 1)
+        print(json.dumps(r))
+        await b.close()
+asyncio.run(main())

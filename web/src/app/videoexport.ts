@@ -108,7 +108,7 @@ async function exportCopy(opts: ExportOpts): Promise<VideoExportResult | null> {
   let norm: StreamNormaliser | null = null, loud: LoudnessReport | undefined;
   if (p.settings.normalizeExport !== false) {
     opts.onProgress?.(0, 'Measuring loudness');
-    const meter = new LoudnessMeter(p.sampleRate, 2);
+    const meter = new LoudnessMeter(p.sampleRate, 2, false);
     const ms = mixSource(); let done = 0;
     for (let b = await ms.next(); b; b = await ms.next()) {
       if (opts.signal?.aborted) throw new DOMException('Export cancelled', 'AbortError');
@@ -116,7 +116,7 @@ async function exportCopy(opts: ExportOpts): Promise<VideoExportResult | null> {
     }
     const before = meter.integrated(), tp = meter.truePeakDb();
     const plan = normalisationPlan(before, tp, prof.targetLufs, prof.maxTruePeak);
-    if (Number.isFinite(before)) { norm = new StreamNormaliser(p.sampleRate, plan.gainDb, plan.ceilingDb); loud = { profile: prof.name, target: prof.targetLufs, before, after: before, truePeakDb: tp, gainDb: plan.gainDb, limited: plan.limit }; }
+    if (Number.isFinite(before)) { norm = new StreamNormaliser(p.sampleRate, plan.gainDb, plan.ceilingDb); loud = { profile: prof.name, target: prof.targetLufs, before, after: before, truePeakDb: tp, gainDb: plan.gainDb, limited: false }; }
   }
   const mix = mixSource();
   let outPos = 0;

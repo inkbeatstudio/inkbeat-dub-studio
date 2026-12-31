@@ -26,3 +26,28 @@ export function splitBalanced<T>(items: T[], k: number, size: (t: T) => number):
   }
   return groups.filter(g => g.length);
 }
+
+export interface TimeRange { base: number; from: number; to: number; end: number }
+
+export function separationWorkers(o: { cores: number; memoryGb?: number; mobile?: boolean; durationSec: number }): number {
+  const cores = o.cores || 2;
+  let n = Math.max(1, Math.min(4, cores > 2 ? cores - 1 : cores));
+  if (o.memoryGb) n = Math.max(1, Math.min(n, Math.floor((o.memoryGb * 1024 * 0.35) / 300)));
+  if (o.mobile) n = Math.min(n, 2);
+  return Math.max(1, Math.min(n, Math.ceil(o.durationSec / 180)));
+}
+
+export function planRanges(durationSec: number, n: number, frame: number, rate: number, padSec = 4): TimeRange[] {
+  const q = (sec: number) => Math.round(sec * rate / frame) * frame / rate;
+  const pad = q(padSec);
+  const cuts = [0];
+  for (let i = 1; i < n; i++) cuts.push(q(durationSec * i / n));
+  cuts.push(durationSec);
+  const out: TimeRange[] = [];
+  for (let i = 0; i < n; i++) {
+    const from = cuts[i], to = i === n - 1 ? Number.POSITIVE_INFINITY : cuts[i + 1];
+    if (i < n - 1 && to <= from) continue;
+    out.push({ base: Math.max(0, from - pad), from, to, end: Math.min(durationSec, (i === n - 1 ? durationSec : cuts[i + 1]) + pad) });
+  }
+  return out;
+}

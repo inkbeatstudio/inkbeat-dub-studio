@@ -779,4 +779,6 @@ export const UA: Record<string, string> = {
   'Volume, pan and effects of each track.': 'Гучність, панорама й ефекти кожної доріжки.',
   'Worth a look before saving': 'Варто глянути перед збереженням',
   'The text and the translation can be filled in automatically (step 1, “Get the text of the lines”); check them here. Workflow: Original → Translation → Adapted (lip-sync) → Approved.': 'Текст і переклад можна заповнити автоматично (крок 1, «Отримати текст реплік»); перевірте їх тут. Порядок: Оригінал → Переклад → Адаптація (ліпсинк) → Затверджено.',
+  'Long video': 'Довге відео',
+  'the file is read in parts; the original sound plays from the video and is included in the exported video.': 'файл читається частинами; оригінальний звук грає з відео і потрапляє в збережене відео.',
 };
