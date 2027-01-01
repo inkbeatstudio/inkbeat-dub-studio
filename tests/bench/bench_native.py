@@ -25,7 +25,7 @@ def post(port, samples, lang="en"):
     req = urllib.request.Request(f"http://127.0.0.1:{port}/inference", data=b"".join(parts), headers={"Content-Type": f"multipart/form-data; boundary={bd}"})
     return json.loads(urllib.request.urlopen(req, timeout=600).read())
 
-def pack(lines, max_s=28, gap_s=1.0):
+def pack(lines, max_s=28, gap_s=0.5):
     wins, cur, gap = [], None, int(gap_s * 16000)
     for i, x in enumerate(lines):
         if cur is None or cur["n"] + gap + len(x) + gap > max_s * 16000: cur = {"items": [], "n": 0}; wins.append(cur)

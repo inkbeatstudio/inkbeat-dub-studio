@@ -3,13 +3,13 @@ import { packItems, buildWindow, assignChunks } from '../src/core/asrpack';
 
 const R = 16000;
 describe('packing short lines for speech recognition', () => {
-  it('packs lines with 1 s silence into windows of at most 28 s; long lines stay alone', () => {
+  it('packs lines with 0.5 s silence into windows of at most 28 s; long lines stay alone', () => {
     const items = [3, 2, 5, 4, 6, 7, 2, 40].map((s, i) => ({ id: 'c' + i, samples: s * R }));
     const w = packItems(items, R);
     for (const x of w) expect(x.samples / R).toBeLessThanOrEqual(40);
     expect(w.filter(x => x.items.length > 1).every(x => x.samples / R <= 28)).toBe(true);
     expect(w.flatMap(x => x.items.map(i => i.id))).toEqual(items.map(i => i.id));
-    expect(w[0].items[0].start).toBe(1); expect(w[0].items[1].start).toBe(5);
+    expect(w[0].items[0].start).toBe(0.5); expect(w[0].items[1].start).toBe(4);
     expect(w[w.length - 1].items).toEqual([{ id: 'c7', start: 0, end: 40 }]);
     expect(w.length).toBe(3);
   });

@@ -2,7 +2,7 @@ export interface PackItem { id: string; samples: number }
 export interface PackedItem { id: string; start: number; end: number }
 export interface PackWindow { items: PackedItem[]; samples: number }
 
-export function packItems(items: PackItem[], rate: number, maxSec = 28, gapSec = 1.0): PackWindow[] {
+export function packItems(items: PackItem[], rate: number, maxSec = 28, gapSec = 0.5): PackWindow[] {
   const out: PackWindow[] = [];
   const gap = Math.round(gapSec * rate), max = Math.round(maxSec * rate);
   let cur: PackWindow | null = null;
