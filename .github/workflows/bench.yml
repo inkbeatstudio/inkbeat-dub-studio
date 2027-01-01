@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [feature/auto-dub-pipeline]
-    paths: ['tests/bench/**', 'web/src/app/pipelinebench.ts', 'web/src/app/analysisClient.ts', 'web/src/engine/analysis.worker.ts', 'web/src/core/spleeter.ts', 'web/src/core/loudness.ts', 'web/src/app/videoexport.ts', 'web/src/engine/render.ts', 'web/src/app/textjob.ts', '.github/workflows/bench.yml']
+    paths: ['tests/bench/**', 'web/src/app/pipelinebench.ts', 'web/src/app/analysisClient.ts', 'web/src/engine/analysis.worker.ts', 'web/src/core/spleeter.ts', 'web/src/core/loudness.ts', 'web/src/app/videoexport.ts', 'web/src/engine/render.ts', 'web/src/app/textjob.ts', 'web/src/core/asrpack.ts', '.github/workflows/bench.yml']
 
 jobs:
   bench:
